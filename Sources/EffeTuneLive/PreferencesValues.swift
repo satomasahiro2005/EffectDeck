@@ -182,9 +182,9 @@ enum PreferencesValues {
         return min(max(db, silenceRange.lowerBound), silenceRange.upperBound)
     }
 
-    /// 保存した取り込み元。無い・知らない値なら Media Device。
+    /// 保存した取り込み元。ScreenCaptureKit のデモ版は無い・知らない値なら Screen Capture。
     static func audioSource(_ stored: Any?) -> ETAudioSource {
-        ETAudioSource(rawValue: stored as? String ?? "") ?? .mediaDevice
+        ETAudioSource(rawValue: stored as? String ?? "") ?? .screenCapture
     }
 
     /// 保存した canvas の貼り方。無い・知らない値なら Adaptive。

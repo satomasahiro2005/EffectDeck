@@ -19,7 +19,7 @@
 	<key>CFBundleDevelopmentRegion</key>
 	<string>$(DEVELOPMENT_LANGUAGE)</string>
 	<key>CFBundleDisplayName</key>
-	<string>EffectDeck</string>
+	<string>EffectDeck SCK</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>EffectDeck uses playAndRecord so it can send the processed sound back to the built-in speaker. It never records or stores audio.</string>
 	<key>UISupportedInterfaceOrientations</key>

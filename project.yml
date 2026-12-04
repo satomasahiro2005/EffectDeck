@@ -81,12 +81,12 @@ targets:
     settings:
       base:
         <<: *dspSettings
-        PRODUCT_BUNDLE_IDENTIFIER: ai.nemut.effetune
+        PRODUCT_BUNDLE_IDENTIFIER: ai.nemut.effetune.sck
         PRODUCT_NAME: EffectDeck
         INFOPLIST_FILE: Sources/EffeTuneLive/Info.plist
         # 既定は青。書庫を作るときに Scripts/archive.sh が
         # ET_APPICON=EffectDeckPublicBeta を渡すと紫になる。
-        ET_APPICON: EffeTuneLive
+        ET_APPICON: EffectDeckPublicBeta
         ASSETCATALOG_COMPILER_APPICON_NAME: $(ET_APPICON)
         CODE_SIGN_ENTITLEMENTS: Sources/EffeTuneLive/EffeTuneLive.entitlements
         SWIFT_OBJC_BRIDGING_HEADER: Sources/EffeTuneLive/EffeTuneLive-Bridging-Header.h
@@ -109,13 +109,7 @@ targets:
       # 同梱している .appex の有無でも Info.plist でもない。
       # だから**本体の entitlement から落とし、.appex 側にだけ残す**と通る。
       # 2026-09-16 に実機で確かめた。
-      - target: EffeTuneLiveExtension
-        embed: true
-        codeSign: true
-      # 共有シートの受け口。Safari の raw リンクを落として App Group へ置く。
-      - target: EffectDeckShare
-        embed: true
-        codeSign: true
+      # ScreenCaptureKit のデモ版は拡張を同梱しない（MDE の entitlement があると SCK が -3801）。
 
   # JSFX parser/runtime. EEL_TARGET_PORTABLE is mandatory on iOS: executable
   # memory/JIT is neither required nor permitted for this host.
