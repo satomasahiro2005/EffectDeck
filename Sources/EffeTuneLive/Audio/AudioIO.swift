@@ -352,8 +352,10 @@ final class AudioIO: ObservableObject {
             // 真犯人は AVRoutePickerView を画面に置いていたことで、
             // このアプリが共有の出力コンテキストへ参加してしまっていた。
             // ピッカーを外して解決したので、BT も override も戻す。
+            // ScreenCaptureKit のデモ版は .duckOthers も付ける。
+            // 元のアプリの音量を下げるだけで、原音は消えないことを見せるため。
             try session.setCategory(.playAndRecord, mode: .default,
-                                    options: [.defaultToSpeaker, .mixWithOthers,
+                                    options: [.defaultToSpeaker, .mixWithOthers, .duckOthers,
                                               .allowBluetoothA2DP])
             try session.setPreferredSampleRate(48000)
             try session.setPreferredIOBufferDuration(prefs.latency.bufferDuration)
