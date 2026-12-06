@@ -1,9 +1,9 @@
 // effetune-sfz.js: 生成物。Tools/sfzjs/build.mjs が作る。手で直さない。
-// pin: 0ffa5c709ed1f1c99e5c94149ccd45c15e501e9d
+// pin: cd107a416b7a56c0a6e705b966afc3c8b39ea5c1
 // esbuild: 0.28.2
 // patch: effetune-js-sfz-pool-writer.diff sha256=7eb3d033f4255212b6ee31d9251ea13221fcfe2a8c912796407e38cef1baa157
 // patch: effetune-js-sfz-stream-table.diff sha256=8621db54b9a534a7c462959f068d3862cc0581d9d235b697b7f519a13ae6a179
-// sha256: 16b9539c65e88e630143f98336938594cbee1b42cffd94c77f759b124f19e5ef
+// sha256: f26bc1f018979119fab8e4eaf35763ba181bf74540bbdde5cc468588dd88fc78
 var ETSFZ = (() => {
   var __defProp = Object.defineProperty;
   var __getOwnPropDesc = Object.getOwnPropertyDescriptor;
@@ -3405,6 +3405,144 @@ var ETSFZ = (() => {
     }
   });
 
+  // js/diagnostics/diagnostic-redaction.js
+  function assetLocation(value, origin) {
+    const normalized = value.replaceAll("\\", "/");
+    const position = normalized.match(/:\d+(?::\d+)?$/)?.[0] || "";
+    const location = (position ? normalized.slice(0, -position.length) : normalized).split(/[?#]/, 1)[0];
+    let path;
+    if (/^(?:file:|[a-z]:\/|\/)/i.test(location) && location.includes("/app.asar/")) {
+      path = location.split("/app.asar/").pop();
+    } else if (/^https?:/i.test(location) && origin) {
+      try {
+        const url = new URL(location);
+        const base = new URL(".", origin);
+        if (url.origin === base.origin && url.pathname.startsWith(base.pathname)) {
+          path = url.pathname.slice(base.pathname.length);
+        }
+      } catch {
+      }
+    }
+    return /^(?:effetune\.html|(?:js|plugins|features|electron)\/[\w./-]+\.(?:m?js|cjs|html|wasm))$/.test(path) ? path + position : null;
+  }
+  function locationEnd(text2, match, isUrl) {
+    const before = text2[match.index - 1];
+    const closing = { "(": ")", "[": "]", '"': '"', "'": "'", "<": ">" }[before];
+    let end = match.index + match[0].length;
+    while (end < text2.length && !(isUrl ? /[\s"<>]/ : /[\r\n]/).test(text2[end])) end++;
+    if (closing) {
+      const line = text2.slice(match.index, end);
+      const delimiter = line.lastIndexOf(closing);
+      if (delimiter >= 0 && /^[\s)\]},;.!]*$/.test(line.slice(delimiter + 1))) {
+        return match.index + delimiter;
+      }
+    }
+    return end;
+  }
+  function replaceRanges(text2, ranges) {
+    ranges.sort((a, b2) => a.start - b2.start || b2.end - a.end);
+    let result = "";
+    let end = 0;
+    for (const range of ranges) {
+      if (range.start >= end) {
+        result += text2.slice(end, range.start) + range.replacement;
+      }
+      end = Math.max(end, range.end);
+    }
+    return result + text2.slice(end);
+  }
+  function redactDiagnosticText(text2, dictionary = [], origin = globalThis.location?.href) {
+    if (typeof text2 !== "string" || !text2) return text2;
+    const ranges = [];
+    for (const [word, replacement] of dictionary) {
+      if (!word) continue;
+      let start = text2.indexOf(word);
+      while (start !== -1) {
+        const end = start + word.length;
+        const quote = text2[start - 1];
+        if (word.length >= 3 || text2 === word || (quote === '"' || quote === "'") && text2[end] === quote) {
+          ranges.push({ start, end, replacement });
+        }
+        start = text2.indexOf(word, end);
+      }
+    }
+    const locations = new RegExp(LOCATION_START);
+    let location;
+    while (location = locations.exec(text2)) {
+      const isUrl = Boolean(location[1]);
+      const end = locationEnd(text2, location, isUrl);
+      const value = text2.slice(location.index, end);
+      ranges.push({ start: location.index, end, replacement: assetLocation(value, origin) || (isUrl ? "<url>" : "<path>") });
+      locations.lastIndex = end;
+    }
+    for (const [pattern, replacement] of SIMPLE_RULES) {
+      for (const match of text2.matchAll(pattern)) {
+        ranges.push({ start: match.index, end: match.index + match[0].length, replacement });
+      }
+    }
+    return ranges.length ? replaceRanges(text2, ranges) : text2;
+  }
+  function addDiagnosticWord(dictionary, word, type, origin) {
+    if (typeof word !== "string" || !word.trim() || type === "id" && ["default", "none"].includes(word)) return;
+    for (const form of [word, JSON.stringify(word).slice(1, -1)]) {
+      dictionary.set(form, `<${type}>`);
+      const redacted = redactDiagnosticText(form, [], origin);
+      if (redacted !== form && !/^<\w+>$/.test(redacted)) dictionary.set(redacted, `<${type}>`);
+    }
+  }
+  var LOCATION_START, SIMPLE_RULES;
+  var init_diagnostic_redaction = __esm({
+    "js/diagnostics/diagnostic-redaction.js"() {
+      LOCATION_START = /(\b(?:https?|file|ftp|wss?):\/\/|\b(?:blob|data|content):)|\b[a-z]:[\\/]|\\\\[^\\\s"']+\\|(?<![\w/:])\/(?=[\w.-]+\/)/gi;
+      SIMPLE_RULES = [
+        [/(?<![\w.%+-])[\w.%+-]+@[\w.-]+\.[a-z]{2,}/gi, "<email>"],
+        [/\b(?:\d{1,3}\.){3}\d{1,3}\b/g, "<ip>"],
+        [/(?<![\w:])(?:[\da-f]{0,4}:){2,7}[\da-f]{0,4}(?![\w:])/gi, "<ip>"],
+        [/\b[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}\b|\b[\da-f]{16,}\b/gi, "<id>"]
+      ];
+    }
+  });
+
+  // js/diagnostics/diagnostic-log.js
+  function storeNames(type, names, selection) {
+    if (!recording || !names) return;
+    let recent = recording.names.get(type);
+    if (!recent) recording.names.set(type, recent = /* @__PURE__ */ new Map());
+    for (const name of names) {
+      if (typeof name !== "string" || !name.trim()) continue;
+      const forms = recent.get(name) || /* @__PURE__ */ new Map();
+      if (!forms.size) addDiagnosticWord(forms, name, type, recording.origin);
+      if (!forms.size) continue;
+      recent.delete(name);
+      recent.set(name, forms);
+      if (recent.size > NAME_LIMIT) recent.delete(recent.keys().next().value);
+      if (selection) for (const [word, token] of forms) selection.set(word, token);
+    }
+    recording.dictionary = null;
+  }
+  function rememberDiagnosticNames(type, names) {
+    storeNames(type, names);
+  }
+  function beginDiagnosticSelection(type, names) {
+    if (!recording) return () => {
+    };
+    const session = recording;
+    const selection = /* @__PURE__ */ new Map();
+    session.selections.add(selection);
+    storeNames(type, names, selection);
+    return () => {
+      session.selections.delete(selection);
+      session.dictionary = null;
+    };
+  }
+  var NAME_LIMIT, recording;
+  var init_diagnostic_log = __esm({
+    "js/diagnostics/diagnostic-log.js"() {
+      init_diagnostic_redaction();
+      NAME_LIMIT = 200;
+    }
+  });
+
   // js/ir-library/ir-library-limits.js
   function maxIrLibraryBytesForName(name, namespace = "ir-library") {
     if (name === "index.json") return IR_LIBRARY_MAX_INDEX_BYTES;
@@ -5965,13 +6103,16 @@ var ETSFZ = (() => {
   }
   async function page(read, offset, size, serial = null) {
     if (offset < 0 || offset + 27 > size) throw failure2("sample-format");
-    const header = await read(offset, 27), view = new DataView(header.buffer, header.byteOffset, header.length);
+    const bytes = await read(offset, Math.min(MAX_PAGE, size - offset));
+    if (bytes.length < 27) throw failure2("sample-format");
+    const header = bytes.subarray(0, 27), view = new DataView(header.buffer, header.byteOffset, header.length);
     if (!signature(header) || header[4] !== 0 || header[5] & ~7 || !header[26] || serial !== null && view.getUint32(14, true) !== serial) throw failure2("sample-format");
-    const laces = await read(offset + 27, header[26]);
+    const laceBytes = header[26];
+    if (27 + laceBytes > bytes.length) throw failure2("sample-format");
+    const laces = bytes.subarray(27, 27 + laceBytes);
     const length = 27 + laces.length + laces.reduce((sum, value) => sum + value, 0);
-    if (offset + length > size) throw failure2("sample-format");
-    const bytes = await read(offset, length);
-    if (checksum(bytes) !== view.getUint32(22, true)) throw failure2("sample-format");
+    if (offset + length > size || length > bytes.length) throw failure2("sample-format");
+    if (checksum(bytes.subarray(0, length)) !== view.getUint32(22, true)) throw failure2("sample-format");
     const granule = view.getBigUint64(6, true);
     if (granule !== 0xffffffffffffffffn && granule > BigInt(Number.MAX_SAFE_INTEGER)) throw failure2("sample-format");
     return {
@@ -5982,7 +6123,7 @@ var ETSFZ = (() => {
       sequence: view.getUint32(18, true),
       granule: granule === 0xffffffffffffffffn ? -1 : Number(granule),
       laces,
-      body: bytes.subarray(27 + laces.length)
+      body: bytes.subarray(27 + laces.length, length)
     };
   }
   async function findPage(read, offset, size, serial) {
@@ -6041,12 +6182,13 @@ var ETSFZ = (() => {
     if (identification.length !== 30 || info.getUint32(7, true) !== 0 || identification[11] !== 1 || !(identification[29] & 1)) throw failure2("sample-format");
     const sampleRate = info.getUint32(12, true), smallBlock = identification[28] & 15, largeBlock = identification[28] >> 4;
     if (sampleRate < 1 || sampleRate > 768e3 || smallBlock < 6 || largeBlock < smallBlock || largeBlock > 13) throw failure2("sample-format");
-    const tail = await read(Math.max(offset, size - MAX_PAGE - 1), size - Math.max(offset, size - MAX_PAGE - 1));
+    const tailStart = Math.max(offset, size - MAX_PAGE - 1), tail = await read(tailStart, size - tailStart);
+    const readTail = async (offset2, length) => tail.subarray(offset2 - tailStart, offset2 - tailStart + length);
     let final;
     for (let at2 = 0; at2 + 27 <= tail.length; at2++) {
       if (!signature(tail, at2)) continue;
       try {
-        const candidate = await page(read, Math.max(offset, size - MAX_PAGE - 1) + at2, size, serial);
+        const candidate = await page(readTail, tailStart + at2, size, serial);
         if (candidate.flags & 4 && size - candidate.next <= 1 && candidate.granule > 0) {
           final = candidate;
           break;
@@ -6176,10 +6318,12 @@ var ETSFZ = (() => {
   // js/sf2/source.js
   async function openSf2Source(reader) {
     const parsed = await parseSf2(reader);
-    for (const sample of parsed.tables.shdr.slice(0, -1)) {
+    const tableSamples = parsed.tables.shdr.slice(0, -1);
+    let nextSample = 0;
+    const prepareSample = async (sample) => {
       if (!(sample.sampleType & 16)) {
         if (parsed.sm24Offset !== null && sample.end > parsed.sm24Bytes) throw sf2Error("Incomplete PCM low-byte pool");
-        continue;
+        return;
       }
       if (parsed.version.major !== 3 || sample.start >= sample.end || sample.end > parsed.smplBytes) throw sf2Error("Invalid compressed sample bounds");
       const dataOffset = parsed.smplOffset + sample.start, dataBytes = Math.min(sample.end + 1, parsed.smplBytes) - sample.start;
@@ -6188,7 +6332,18 @@ var ETSFZ = (() => {
       sample.compressed = { dataOffset, dataBytes: metadata.endOffset, frames: metadata.frames };
       sample.start = 0;
       sample.end = metadata.frames;
-    }
+    };
+    await Promise.all(Array.from({ length: Math.min(8, tableSamples.length) }, async () => {
+      while (nextSample < tableSamples.length) {
+        try {
+          const sample = tableSamples[nextSample++];
+          await prepareSample(sample);
+        } catch (error2) {
+          nextSample = tableSamples.length;
+          throw error2;
+        }
+      }
+    }));
     const compiled = compileSf2(parsed), views = /* @__PURE__ */ new Map();
     for (const region of compiled.regions) {
       const { sampleId, sample } = region;
@@ -6507,6 +6662,9 @@ var ETSFZ = (() => {
 
   // js/audio/plugin-execution-capabilities.js
   function getPluginExecutionChannelMode(channel, outputChannelCount) {
+    return getPluginExecutionChannelSelection(channel, outputChannelCount)?.mode ?? null;
+  }
+  function getPluginExecutionChannelSelection(channel, outputChannelCount) {
     if (!Number.isInteger(outputChannelCount) || outputChannelCount < 1) return null;
     let mode;
     let firstChannel;
@@ -6557,7 +6715,7 @@ var ETSFZ = (() => {
         break;
       }
     }
-    return firstChannel + requiredChannels <= outputChannelCount ? mode : null;
+    return firstChannel + requiredChannels <= outputChannelCount ? { mode, firstChannel, requiredChannels } : null;
   }
   var STANDARD_DSP_SAMPLE_RATES, STANDARD_WASM_EXECUTION_CAPABILITIES, UNBOUNDED_WASM_EXECUTION_CAPABILITIES;
   var init_plugin_execution_capabilities = __esm({
@@ -6652,8 +6810,10 @@ var ETSFZ = (() => {
     const result = /* @__PURE__ */ new Map();
     for (const file of entries) {
       let path = pathsByFile.get(file) || file.webkitRelativePath || file.name;
+      rememberDiagnosticNames("file", [path, file.name]);
       if (!pathsByFile.has(file) && stripRoot) path = path.slice(path.indexOf("/") + 1);
       path = normalizeSfzPath(path);
+      rememberDiagnosticNames("file", [path]);
       if (!path || result.has(path)) throw sfzError("prepare", "The SFZ folder contains duplicate file paths.");
       result.set(path, file);
     }
@@ -6953,6 +7113,7 @@ var ETSFZ = (() => {
   var pathsByFile, decoder4, encoder6, VALID_ID, SfzLibraryService;
   var init_service = __esm({
     "js/sfz/service.js"() {
+      init_diagnostic_log();
       init_ir_library_factory();
       init_audio_header_metadata();
       init_bank();
@@ -7007,6 +7168,15 @@ var ETSFZ = (() => {
           return this.entries.map((entry) => ({ ...entry }));
         }
         async importFolderFiles(files, selectedPath, options = {}) {
+          const entries = Array.from(files || []);
+          const finishSelection = beginDiagnosticSelection("file", [selectedPath, ...entries.flatMap((file) => [pathsByFile.get(file), file.webkitRelativePath, file.name])]);
+          try {
+            return await this._importFolderFiles(entries, selectedPath, options);
+          } finally {
+            finishSelection();
+          }
+        }
+        async _importFolderFiles(files, selectedPath, options) {
           const maxBytes = requireSfzMaxBytes(this.getMaxBytes());
           const selectedFiles = fileMap(files);
           selectedPath = normalizeSfzPath(selectedPath);
@@ -7309,30 +7479,2201 @@ var ETSFZ = (() => {
     AudioSampleSource: () => w0,
     BufferTarget: () => I0,
     FlacOutputFormat: () => M0,
-    Output: () => G0
+    Output: () => O0
   });
   function l(e8) {
     if (!e8) throw new Error("Assertion failed.");
   }
-  async function At(e8, x) {
-    if (typeof Worker < "u" && typeof Bun > "u") {
-      if (!x.url) {
-        let r = new Blob([e8], { type: "text/javascript" });
-        x.url = URL.createObjectURL(r);
-      }
-      return new Worker(x.url, { type: typeof Deno < "u" ? "module" : void 0 });
-    } else {
-      let t;
-      try {
-        t = (await Promise.resolve().then(() => Se(me(), 1))).Worker;
-      } catch {
-        t = nt("worker_threads").Worker;
-      }
-      return new t(e8, { eval: true });
-    }
+  function L0(e8) {
+    if (!e8) throw new Error("Assertion failed.");
   }
-  function st() {
-    return At(`var Nr=Object.defineProperty;var xr=(k,B,j)=>B in k?Nr(k,B,{enumerable:!0,configurable:!0,writable:!0,value:j}):k[B]=j;var lA=(k=>typeof require!="undefined"?require:typeof Proxy!="undefined"?new Proxy(k,{get:(B,j)=>(typeof require!="undefined"?require:B)[j]}):k)(function(k){if(typeof require!="undefined")return require.apply(this,arguments);throw Error('Dynamic require of "'+k+'" is not supported')});var aA=(k,B,j)=>xr(k,typeof B!="symbol"?B+"":B,j);async function Qr(k={}){var eA,GA,qA;var B,j=k,$=!!globalThis.window,G=!!globalThis.WorkerGlobalScope,l=((GA=(eA=globalThis.process)==null?void 0:eA.versions)==null?void 0:GA.node)&&((qA=globalThis.process)==null?void 0:qA.type)!="renderer",o=[],u="./this.program",D=(A,r)=>{throw r},_A="",mA="",MA,TA;if($||G){try{mA=new URL(".",_A).href}catch(A){}G&&(TA=A=>{var r=new XMLHttpRequest;return r.open("GET",A,!1),r.responseType="arraybuffer",r.send(null),new Uint8Array(r.response)}),MA=async A=>{var r=await fetch(A,{credentials:"same-origin"});if(r.ok)return r.arrayBuffer();throw new Error(r.status+" : "+r.url)}}var b=console.log.bind(console),m=console.error.bind(console),y,M=!1,T;function OA(A){for(var r=0,n=A.length,t=new Uint8Array(n),E;r<n;++r)E=A.charCodeAt(r),t[r]=~E>>8&E;return t}var O,L,V,c,LA,dA,HA,d,hA,wA,JA,gA,R=!1;function X(){var A=h.buffer;V=new Int8Array(A),LA=new Int16Array(A),j.HEAPU8=c=new Uint8Array(A),dA=new Uint16Array(A),HA=new Int32Array(A),d=new Uint32Array(A),hA=new Float32Array(A),wA=new Float64Array(A),JA=new BigInt64Array(A),gA=new BigUint64Array(A)}function bA(){if(j.preRun)for(typeof j.preRun=="function"&&(j.preRun=[j.preRun]);j.preRun.length;)WA(j.preRun.shift());N(Q)}function yA(){R=!0,f.k()}function VA(){if(j.postRun)for(typeof j.postRun=="function"&&(j.postRun=[j.postRun]);j.postRun.length;)QA(j.postRun.shift());N(x)}function S(A){var n;(n=j.onAbort)==null||n.call(j,A),A="Aborted("+A+")",m(A),M=!0,A+=". Build with -sASSERTIONS for more info.";var r=new WebAssembly.RuntimeError(A);throw L==null||L(r),r}var H;function RA(){return OA(\`\\0asm\\0\\0\\0\\xFA#\\\`\\x7F\\x7F\\x7F\\0\\\`\\x7F\\x7F\\x7F\\x7F\\\`\\x7F\\x7F\\\`\\x7F\\x7F\\x7F\\\`\\x7F\\x7F\\x7F\\x7F\\x7F\\\`\\x7F\\0\\\`\\x7F~\\x7F\\x7F\\\`\\x7F\\x7F\\x7F\\x7F\\x7F\\x7F\\x7F\\\`\\x7F~~~~\\0\\\`\\x7F\\x7F\\0\\\`\\0\\0\\\`\\x7F\\x7F\\x7F\\x7F\\x7F\\x7F\\0\\\`\\x7F\\x7F\\x7F\\x7F\\0\\\`||\\\`\\x7F~~\\x7F\\0\\\`\\x7F~\\x7F~\\\`\\x7F|\\0\\\`|\\x7F|\\\`|}\\\`|\\x7F\\\`\\x7F\\x7F\\x7F\\x7F\\x7F\\x7F\\\`\\x07\\x7F\\x7F\\x7F\\x7F\\x7F\\x7F\\x7F\\0\\\`\\x7F|\\x7F\\\`\\x7F~\\x7F\\x7F\\x7F\\\`}}\\\`\\x7F|\\\`~~~~\\x7F\\\`\\f\\x7F\\x7F\\x7F\\x7F\\x7F\\x7F\\x7F\\x7F\\x7F\\x7F\\x7F\\x7F\\0\\\`\\b\\x7F\\x7F\\x7F\\x7F\\x7F\\x7F\\x7F\\x7F\\x7F\\\`\\r\\x7F\\x7F\\x7F\\x7F\\x7F\\x7F\\x7F\\x7F\\x7F\\x7F\\x7F\\x7F\\x7F\\x7F\\\`\\x7F\\x7F}\\0\\\`~~~\\x7F\\\`\\x7F~~~\\0\\\`\\x7F~\\\`\\0\\x7F7	aa\\0ab\\0
+  var je, mx, ge, we, ke, ye, N, Te, _e, Se, me, lt, ut, D0, R, g, Ie, H, N0, H0, W0, F0, O, K0, V, h0, px, b, Ex, X0, Pe, bx, Z, v0, $0, W, z0, B0, U0, Cx, jx, Me, $, gx, wx, kx, J0, L, yx, P2, C, Q0, Y0, Tx, Z0, _x, k, tx, Px, qe, Mx, xx, ex, qx, Sx, Ix, rx, Re, Ge, Oe, Le, Ve, Rx, Gx, Ox, It, Lx, Vx, x0, $x, Pt, Mt, qt, zx, Ux, Nx, Hx, nx, Wx, Ht, m0, z, T, M, K2, Kx, Xx, f0, Jx, Ne, Qx, xe, ee, ix, He, te, e0, Yx, We, Ax, Zx, re, b0, n0, sx, C0, ox, Ae, S, j0, ie, se, oe, A0, Fx, X, G, ax, fx, ae, i0, c0, J, cx, g0, lx, Xe, Fe, fe, w0, k0, l0, t0, q, ue, U, r0, u0, ux, ne, ce, de, le, p0, E0, Je, Qe, Ye, Ze, xt, ve, et, d0, y0, dx, De, tt, rt, T0, _0, S0, y, vx, Dx, I0, hn, P0, Q, s0, M0, he, o0, q0, R0, G0, a0, hx, O0, Be, nt, At, it, st, ot, at, Ft, pe, Ee, ft, be;
+  var init_offline_audio_encoders = __esm({
+    "js/vendor/offline-audio-encoders.mjs"() {
+      je = Object.create;
+      mx = Object.defineProperty;
+      ge = Object.getOwnPropertyDescriptor;
+      we = Object.getOwnPropertyNames;
+      ke = Object.getPrototypeOf;
+      ye = Object.prototype.hasOwnProperty;
+      N = ((e8) => typeof __require < "u" ? __require : typeof Proxy < "u" ? new Proxy(e8, { get: (x, t) => (typeof __require < "u" ? __require : x)[t] }) : e8)(function(e8) {
+        if (typeof __require < "u") return __require.apply(this, arguments);
+        throw Error('Dynamic require of "' + e8 + '" is not supported');
+      });
+      Te = (e8, x) => () => {
+        try {
+          return x || e8((x = { exports: {} }).exports, x), x.exports;
+        } catch (t) {
+          throw x = 0, t;
+        }
+      };
+      _e = (e8, x, t, r) => {
+        if (x && typeof x == "object" || typeof x == "function") for (let n of we(x)) !ye.call(e8, n) && n !== t && mx(e8, n, { get: () => x[n], enumerable: !(r = ge(x, n)) || r.enumerable });
+        return e8;
+      };
+      Se = (e8, x, t) => (t = e8 != null ? je(ke(e8)) : {}, _e(x || !e8 || !e8.__esModule ? mx(t, "default", { value: e8, enumerable: true }) : t, e8));
+      me = Te(() => {
+      });
+      lt = Math.PI / 180;
+      ut = 180 / Math.PI;
+      D0 = (e8) => e8 && e8[e8.length - 1];
+      R = (e8) => e8.constructor === Uint8Array ? e8 : ArrayBuffer.isView(e8) ? new Uint8Array(e8.buffer, e8.byteOffset, e8.byteLength) : new Uint8Array(e8);
+      g = (e8) => e8.constructor === DataView ? e8 : ArrayBuffer.isView(e8) ? new DataView(e8.buffer, e8.byteOffset, e8.byteLength) : new DataView(e8);
+      Ie = typeof globalThis.TextEncoder < "u" ? globalThis.TextEncoder : class {
+        constructor() {
+          this.encoding = "utf-8";
+        }
+        encode(x = "") {
+          let t = new Uint8Array(3 * x.length), r = 0;
+          for (let n = 0; n < x.length; n++) {
+            let A = x.charCodeAt(n);
+            if (A < 128) t[r++] = A;
+            else if (A < 2048) t[r++] = 192 | A >> 6, t[r++] = 128 | A & 63;
+            else if (A < 55296 || A > 57343) t[r++] = 224 | A >> 12, t[r++] = 128 | A >> 6 & 63, t[r++] = 128 | A & 63;
+            else {
+              let i = n + 1 < x.length ? x.charCodeAt(n + 1) : 0;
+              A < 56320 && i >= 56320 && i <= 57343 ? (A = 65536 + (A - 55296 << 10) + (i - 56320), n++, t[r++] = 240 | A >> 18, t[r++] = 128 | A >> 12 & 63, t[r++] = 128 | A >> 6 & 63, t[r++] = 128 | A & 63) : (t[r++] = 239, t[r++] = 191, t[r++] = 189);
+            }
+          }
+          return t.slice(0, r);
+        }
+      };
+      H = new Ie();
+      N0 = { bt709: 1, bt470bg: 5, smpte170m: 6, bt2020: 9, smpte432: 12 };
+      H0 = { bt709: 1, smpte170m: 6, linear: 8, "iec61966-2-1": 13, pq: 16, hlg: 18 };
+      W0 = { rgb: 0, bt709: 1, bt470bg: 5, smpte170m: 6, "bt2020-ncl": 9 };
+      F0 = (e8) => e8 instanceof ArrayBuffer || typeof SharedArrayBuffer < "u" && e8 instanceof SharedArrayBuffer || ArrayBuffer.isView(e8);
+      O = class {
+        constructor() {
+          this.currentPromise = Promise.resolve(), this.pending = 0;
+        }
+        async acquire() {
+          let x, t = new Promise((n) => {
+            let A = false;
+            x = () => {
+              A || (n(), this.pending--, A = true);
+            };
+          }), r = this.currentPromise;
+          return this.currentPromise = t, this.pending++, await r, x;
+        }
+      };
+      K0 = () => {
+        let e8, x;
+        return { promise: new Promise((r, n) => {
+          e8 = r, x = n;
+        }), resolve: e8, reject: x };
+      };
+      V = (e8) => {
+        throw new Error(`Unexpected value: ${e8}`);
+      };
+      h0 = (e8, x, t, r) => {
+        t = t >>> 0, t = t & 16777215, r ? (e8.setUint8(x, t & 255), e8.setUint8(x + 1, t >>> 8 & 255), e8.setUint8(x + 2, t >>> 16 & 255)) : (e8.setUint8(x, t >>> 16 & 255), e8.setUint8(x + 1, t >>> 8 & 255), e8.setUint8(x + 2, t & 255));
+      };
+      px = (e8, x, t, r) => {
+        t = b(t, -8388608, 8388607), t < 0 && (t = t + 16777216 & 16777215), h0(e8, x, t, r);
+      };
+      b = (e8, x, t) => Math.max(x, Math.min(t, e8));
+      Ex = (e8, x, t) => e8 + (x - e8) * t;
+      X0 = (e8, x) => Math.round(e8 * x) / x;
+      Pe = /^[a-z]{3}$/;
+      bx = (e8) => Pe.test(e8);
+      Z = 1e6 * (1 + Number.EPSILON);
+      v0 = class {
+        constructor() {
+          this.currentPromise = Promise.resolve();
+        }
+        call(x) {
+          let t = this.currentPromise.then(x);
+          return this.currentPromise = t.catch(() => {
+          }), t;
+        }
+      };
+      $0 = null;
+      W = () => $0 !== null ? $0 : $0 = !!(typeof navigator < "u" && (navigator.vendor?.match(/apple/i) || /AppleWebKit/.test(navigator.userAgent) && !/Chrome/.test(navigator.userAgent) || /\b(iPad|iPhone|iPod)\b/.test(navigator.userAgent)));
+      z0 = null;
+      B0 = () => z0 !== null ? z0 : z0 = typeof navigator < "u" && navigator.userAgent?.includes("Firefox");
+      U0 = null;
+      Cx = () => {
+        if (U0 !== null) return U0;
+        if (typeof navigator > "u") return null;
+        let e8 = /\bChrome\/(\d+)/.exec(navigator.userAgent);
+        return e8 ? U0 = Number(e8[1]) : null;
+      };
+      jx = (e8) => typeof globalThis.isSecureContext < "u" && !globalThis.isSecureContext ? `${e8} is not available in this environment; this may be because this page is running in an insecure context. Try serving your page over HTTPS or use localhost.` : `${e8} is not available in this environment.`;
+      Me = (async () => {
+      })().constructor;
+      $ = (e8) => e8 instanceof Me || e8 instanceof Promise ? true : typeof e8?.then == "function";
+      gx = function* (e8) {
+        for (let x in e8) {
+          let t = e8[x];
+          t !== void 0 && (yield { key: x, value: t });
+        }
+      };
+      wx = (e8) => {
+        let x = "";
+        for (let t = 0; t < e8.length; t++) x += String.fromCharCode(e8[t]);
+        return btoa(x);
+      };
+      kx = () => {
+        Symbol.dispose ??= /* @__PURE__ */ Symbol("Symbol.dispose");
+      };
+      J0 = (e8) => Array.isArray(e8) ? e8 : [e8];
+      L = class {
+        constructor() {
+          this._listeners = /* @__PURE__ */ new Map();
+        }
+        on(x, t, r) {
+          this._listeners.has(x) || this._listeners.set(x, /* @__PURE__ */ new Set());
+          let n = { fn: t, once: r?.once ?? false };
+          return this._listeners.get(x).add(n), () => {
+            this._listeners.get(x)?.delete(n);
+          };
+        }
+        _emit(...x) {
+          let [t, r] = x, n = this._listeners.get(t);
+          if (n) {
+            for (let A of [...n]) if (n.has(A)) {
+              A.once && n.delete(A);
+              try {
+                A.fn(r);
+              } catch (i) {
+                console.error(i);
+              }
+            }
+          }
+        }
+      };
+      yx = (e8) => e8 !== null && typeof e8 == "object" && Object.getPrototypeOf(e8) === Object.prototype && Object.values(e8).every((x) => typeof x == "string");
+      (function(e8) {
+        e8[e8.Silent = 0] = "Silent", e8[e8.Errors = 1] = "Errors", e8[e8.Warnings = 2] = "Warnings", e8[e8.Info = 3] = "Info";
+      })(P2 || (P2 = {}));
+      C = class e {
+        constructor() {
+        }
+        static get level() {
+          return e._level;
+        }
+        static set level(x) {
+          if (x !== P2.Silent && x !== P2.Errors && x !== P2.Warnings && x !== P2.Info) throw new TypeError("Invalid log level. Use one of the values of the LogLevel enum.");
+          e._level = x;
+        }
+        static get _emitter() {
+          return e._emitterInstance ??= new L();
+        }
+        static on(x, t, r) {
+          return e._emitter.on(x, t, r);
+        }
+        static _error(...x) {
+          e._emitter._emit("error", x), e._level >= P2.Errors && console.error(...x);
+        }
+        static _warn(...x) {
+          e._emitter._emit("warn", x), e._level >= P2.Warnings && console.warn(...x);
+        }
+        static _info(...x) {
+          e._emitter._emit("info", x), e._level >= P2.Info && console.info(...x);
+        }
+      };
+      C._level = P2.Info;
+      C._emitterInstance = null;
+      Q0 = class {
+        constructor(x, t) {
+          if (this.data = x, this.mimeType = t, !(x instanceof Uint8Array)) throw new TypeError("data must be a Uint8Array.");
+          if (typeof t != "string") throw new TypeError("mimeType must be a string.");
+        }
+      };
+      Y0 = class {
+        constructor(x, t, r, n) {
+          if (this.data = x, this.mimeType = t, this.name = r, this.description = n, !(x instanceof Uint8Array)) throw new TypeError("data must be a Uint8Array.");
+          if (t !== void 0 && typeof t != "string") throw new TypeError("mimeType, when provided, must be a string.");
+          if (r !== void 0 && typeof r != "string") throw new TypeError("name, when provided, must be a string.");
+          if (n !== void 0 && typeof n != "string") throw new TypeError("description, when provided, must be a string.");
+        }
+      };
+      Tx = (e8) => {
+        if (!e8 || typeof e8 != "object") throw new TypeError("tags must be an object.");
+        if (e8.title !== void 0 && typeof e8.title != "string") throw new TypeError("tags.title, when provided, must be a string.");
+        if (e8.description !== void 0 && typeof e8.description != "string") throw new TypeError("tags.description, when provided, must be a string.");
+        if (e8.artist !== void 0 && typeof e8.artist != "string") throw new TypeError("tags.artist, when provided, must be a string.");
+        if (e8.album !== void 0 && typeof e8.album != "string") throw new TypeError("tags.album, when provided, must be a string.");
+        if (e8.albumArtist !== void 0 && typeof e8.albumArtist != "string") throw new TypeError("tags.albumArtist, when provided, must be a string.");
+        if (e8.trackNumber !== void 0 && (!Number.isInteger(e8.trackNumber) || e8.trackNumber <= 0)) throw new TypeError("tags.trackNumber, when provided, must be a positive integer.");
+        if (e8.tracksTotal !== void 0 && (!Number.isInteger(e8.tracksTotal) || e8.tracksTotal <= 0)) throw new TypeError("tags.tracksTotal, when provided, must be a positive integer.");
+        if (e8.discNumber !== void 0 && (!Number.isInteger(e8.discNumber) || e8.discNumber <= 0)) throw new TypeError("tags.discNumber, when provided, must be a positive integer.");
+        if (e8.discsTotal !== void 0 && (!Number.isInteger(e8.discsTotal) || e8.discsTotal <= 0)) throw new TypeError("tags.discsTotal, when provided, must be a positive integer.");
+        if (e8.genre !== void 0 && typeof e8.genre != "string") throw new TypeError("tags.genre, when provided, must be a string.");
+        if (e8.date !== void 0 && (!(e8.date instanceof Date) || Number.isNaN(e8.date.getTime()))) throw new TypeError("tags.date, when provided, must be a valid Date.");
+        if (e8.creationTime !== void 0 && e8.creationTime !== null && (!(e8.creationTime instanceof Date) || Number.isNaN(e8.creationTime.getTime()))) throw new TypeError("tags.creationTime, when provided, must be a valid Date or null.");
+        if (e8.beatsPerMinute !== void 0 && (!Number.isInteger(e8.beatsPerMinute) || e8.beatsPerMinute <= 0)) throw new TypeError("tags.beatsPerMinute, when provided, must be a positive integer.");
+        if (e8.lyrics !== void 0 && typeof e8.lyrics != "string") throw new TypeError("tags.lyrics, when provided, must be a string.");
+        if (e8.images !== void 0) {
+          if (!Array.isArray(e8.images)) throw new TypeError("tags.images, when provided, must be an array.");
+          for (let x of e8.images) {
+            if (!x || typeof x != "object") throw new TypeError("Each image in tags.images must be an object.");
+            if (!(x.data instanceof Uint8Array)) throw new TypeError("Each image.data must be a Uint8Array.");
+            if (typeof x.mimeType != "string") throw new TypeError("Each image.mimeType must be a string.");
+            if (!["coverFront", "coverBack", "unknown"].includes(x.kind)) throw new TypeError("Each image.kind must be 'coverFront', 'coverBack', or 'unknown'.");
+            if (x.name !== void 0 && typeof x.name != "string") throw new TypeError("Each image.name, when provided, must be a string.");
+            if (x.description !== void 0 && typeof x.description != "string") throw new TypeError("Each image.description, when provided, must be a string.");
+          }
+        }
+        if (e8.comment !== void 0 && typeof e8.comment != "string") throw new TypeError("tags.comment, when provided, must be a string.");
+        if (e8.raw !== void 0) {
+          if (!e8.raw || typeof e8.raw != "object") throw new TypeError("tags.raw, when provided, must be an object.");
+          for (let x of Object.values(e8.raw)) if (x !== null && typeof x != "string" && !(Array.isArray(x) && x.every((t) => typeof t == "string")) && !(x instanceof Uint8Array) && !(Array.isArray(x) && x.every((t) => t instanceof Uint8Array)) && !(x instanceof Q0) && !(x instanceof Y0) && !yx(x)) throw new TypeError("Each value in tags.raw must be a string, string array, Uint8Array, Uint8Array array, RichImageData, AttachedFile, Record<string, string>, or null.");
+        }
+      };
+      Z0 = (e8) => e8.title === void 0 && e8.description === void 0 && e8.artist === void 0 && e8.album === void 0 && e8.albumArtist === void 0 && e8.trackNumber === void 0 && e8.tracksTotal === void 0 && e8.discNumber === void 0 && e8.discsTotal === void 0 && e8.genre === void 0 && e8.beatsPerMinute === void 0 && e8.date === void 0 && e8.lyrics === void 0 && (!e8.images || e8.images.length === 0) && e8.comment === void 0 && (e8.raw === void 0 || Object.keys(e8.raw).length === 0);
+      _x = (e8) => {
+        if (!e8 || typeof e8 != "object") throw new TypeError("disposition must be an object.");
+        if (e8.default !== void 0 && typeof e8.default != "boolean") throw new TypeError("disposition.default must be a boolean.");
+        if (e8.primary !== void 0 && typeof e8.primary != "boolean") throw new TypeError("disposition.primary must be a boolean.");
+        if (e8.forced !== void 0 && typeof e8.forced != "boolean") throw new TypeError("disposition.forced must be a boolean.");
+        if (e8.original !== void 0 && typeof e8.original != "boolean") throw new TypeError("disposition.original must be a boolean.");
+        if (e8.commentary !== void 0 && typeof e8.commentary != "boolean") throw new TypeError("disposition.commentary must be a boolean.");
+        if (e8.hearingImpaired !== void 0 && typeof e8.hearingImpaired != "boolean") throw new TypeError("disposition.hearingImpaired must be a boolean.");
+        if (e8.visuallyImpaired !== void 0 && typeof e8.visuallyImpaired != "boolean") throw new TypeError("disposition.visuallyImpaired must be a boolean.");
+      };
+      k = class e2 {
+        constructor(x) {
+          this.bytes = x, this.pos = 0;
+        }
+        seekToByte(x) {
+          this.pos = 8 * x;
+        }
+        readBit() {
+          let x = Math.floor(this.pos / 8), t = this.bytes[x] ?? 0, r = 7 - (this.pos & 7), n = (t & 1 << r) >> r;
+          return this.pos++, n;
+        }
+        readBits(x) {
+          if (x === 1) return this.readBit();
+          let t = 0;
+          for (let r = 0; r < x; r++) t = 2 * t + this.readBit();
+          return t;
+        }
+        writeBits(x, t) {
+          let r = this.pos + x;
+          for (let n = this.pos; n < r; n++) {
+            let A = Math.floor(n / 8), i = this.bytes[A], s = 7 - (n & 7), o = Math.floor(t / 2 ** (r - n - 1)) & 1;
+            i &= ~(1 << s), i |= o << s, this.bytes[A] = i;
+          }
+          this.pos = r;
+        }
+        copyBits(x, t) {
+          let r = 0;
+          for (r; r < x - 7; r += 8) this.writeBits(8, t.readBits(8));
+          let n = x - r;
+          n > 0 && this.writeBits(n, t.readBits(n));
+        }
+        readAlignedByte() {
+          if (this.pos % 8 !== 0) throw new Error("Bitstream is not byte-aligned.");
+          let x = this.pos / 8, t = this.bytes[x] ?? 0;
+          return this.pos += 8, t;
+        }
+        skipBits(x) {
+          this.pos += x;
+        }
+        getBitsLeft() {
+          return this.bytes.length * 8 - this.pos;
+        }
+        clone() {
+          let x = new e2(this.bytes);
+          return x.pos = this.pos, x;
+        }
+      };
+      tx = [96e3, 88200, 64e3, 48e3, 44100, 32e3, 24e3, 22050, 16e3, 12e3, 11025, 8e3, 7350];
+      Px = [-1, 1, 2, 3, 4, 5, 6, 8];
+      qe = [1, 2, 3, 4, 6, 7, 17, 19, 20, 21, 22];
+      Mx = (e8) => {
+        if (!e8 || e8.byteLength < 2) throw new TypeError("AAC description must be at least 2 bytes long.");
+        let x = new k(e8), t = xx(x), { frequencyIndex: r, sampleRate: n } = ex(x), A = x.readBits(4), i = null;
+        A >= 1 && A <= 7 && (i = Px[A]);
+        let s = t, o = false, a = n;
+        (t === 5 || t === 29) && (o = t === 29, a = ex(x).sampleRate, s = xx(x), s === 22 && x.skipBits(4));
+        let F = 1024, c = null;
+        if (qe.includes(s) && (F = x.readBits(1) ? 960 : 1024, A === 0 && (x.readBits(1) && x.skipBits(14), x.skipBits(1), c = Oe(x), i = Le(c))), t !== 5 && t !== 29) for (; x.getBitsLeft() > 15; ) {
+          let v = x.pos;
+          if (x.readBits(11) !== 695) {
+            x.pos = v + 1;
+            continue;
+          }
+          xx(x) === 5 && x.readBits(1) && (a = ex(x).sampleRate, x.getBitsLeft() > 11 && x.readBits(11) === 1352 && (o = !!x.readBits(1)));
+          break;
+        }
+        return i !== null && i > 1 && (o = false), { objectType: t, coreObjectType: s, frequencyIndex: r, channelConfiguration: A, coreSampleRate: n, outputSampleRate: a, outputNumberOfChannels: o && i === 1 ? 2 : i, frameLength: F, programConfigElement: c };
+      };
+      xx = (e8) => {
+        let x = e8.readBits(5);
+        return x === 31 ? 32 + e8.readBits(6) : x;
+      };
+      ex = (e8) => {
+        let x = e8.readBits(4);
+        return x === 15 ? { frequencyIndex: x, sampleRate: e8.readBits(24) } : { frequencyIndex: x, sampleRate: x < tx.length ? tx[x] : null };
+      };
+      qx = (e8) => {
+        let x = e8.objectType === 5 || e8.objectType === 29, t = e8.objectType === 29, r = x ? e8.outputSampleRate / 2 : e8.outputSampleRate, n = t ? 1 : e8.outputNumberOfChannels, A = e8.programConfigElement ? 0 : Px.indexOf(n);
+        if (A === -1) throw new TypeError(`Unsupported number of channels: ${e8.outputNumberOfChannels}`);
+        let i = 16;
+        e8.objectType >= 32 && (i += 6), rx(r) === 15 && (i += 24), x && (i += 9, rx(e8.outputSampleRate) === 15 && (i += 24));
+        let s = Math.ceil(i / 8) + (e8.programConfigElement ? Re(e8.programConfigElement) : 0), o = new Uint8Array(s), a = new k(o);
+        return Sx(a, e8.objectType), Ix(a, r), a.writeBits(4, A), x && (Ix(a, e8.outputSampleRate), Sx(a, 2)), a.writeBits(3, 0), e8.programConfigElement && Ge(a, e8.programConfigElement), o.subarray(0, Math.ceil(a.pos / 8));
+      };
+      Sx = (e8, x) => {
+        x < 32 ? e8.writeBits(5, x) : (e8.writeBits(5, 31), e8.writeBits(6, x - 32));
+      };
+      Ix = (e8, x) => {
+        let t = rx(x);
+        e8.writeBits(4, t), t === 15 && e8.writeBits(24, x);
+      };
+      rx = (e8) => {
+        let x = tx.indexOf(e8);
+        return x === -1 ? 15 : x;
+      };
+      Re = (e8) => 64 + e8.comment.byteLength;
+      Ge = (e8, x) => {
+        e8.writeBits(4, x.elementInstanceTag), e8.writeBits(2, x.objectType), e8.writeBits(4, x.samplingFrequencyIndex), e8.writeBits(4, x.frontElements.length), e8.writeBits(4, x.sideElements.length), e8.writeBits(4, x.backElements.length), e8.writeBits(2, x.lfeElementTags.length), e8.writeBits(3, x.assocDataElementTags.length), e8.writeBits(4, x.ccElements.length), e8.writeBits(1, +(x.monoMixdownElementNumber !== null)), x.monoMixdownElementNumber !== null && e8.writeBits(4, x.monoMixdownElementNumber), e8.writeBits(1, +(x.stereoMixdownElementNumber !== null)), x.stereoMixdownElementNumber !== null && e8.writeBits(4, x.stereoMixdownElementNumber), e8.writeBits(1, +(x.matrixMixdown !== null)), x.matrixMixdown && (e8.writeBits(2, x.matrixMixdown.index), e8.writeBits(1, +x.matrixMixdown.pseudoSurroundEnabled));
+        for (let t of [...x.frontElements, ...x.sideElements, ...x.backElements]) e8.writeBits(1, +t.isCpe), e8.writeBits(4, t.tagSelect);
+        for (let t of [...x.lfeElementTags, ...x.assocDataElementTags]) e8.writeBits(4, t);
+        for (let t of x.ccElements) e8.writeBits(1, +t.isIndependentlySwitched), e8.writeBits(4, t.tagSelect);
+        e8.pos = 8 * Math.ceil(e8.pos / 8), e8.writeBits(8, x.comment.byteLength), e8.bytes.set(x.comment, e8.pos / 8), e8.pos += 8 * x.comment.byteLength;
+      };
+      Oe = (e8) => {
+        let x = e8.readBits(4), t = e8.readBits(2), r = e8.readBits(4), n = e8.readBits(4), A = e8.readBits(4), i = e8.readBits(4), s = e8.readBits(2), o = e8.readBits(3), a = e8.readBits(4), F = e8.readBits(1) ? e8.readBits(4) : null, c = e8.readBits(1) ? e8.readBits(4) : null, v = e8.readBits(1) ? { index: e8.readBits(2), pseudoSurroundEnabled: !!e8.readBits(1) } : null, D = (j) => Array.from({ length: j }, () => ({ isCpe: !!e8.readBits(1), tagSelect: e8.readBits(4) })), f = D(n), d = D(A), u = D(i), B = Array.from({ length: s }, () => e8.readBits(4)), h = Array.from({ length: o }, () => e8.readBits(4)), m = Array.from({ length: a }, () => ({ isIndependentlySwitched: !!e8.readBits(1), tagSelect: e8.readBits(4) }));
+        e8.pos = 8 * Math.ceil(e8.pos / 8);
+        let p = e8.readBits(8), _ = e8.bytes.slice(e8.pos / 8, e8.pos / 8 + p);
+        return e8.pos += 8 * p, { elementInstanceTag: x, objectType: t, samplingFrequencyIndex: r, frontElements: f, sideElements: d, backElements: u, lfeElementTags: B, assocDataElementTags: h, ccElements: m, monoMixdownElementNumber: F, stereoMixdownElementNumber: c, matrixMixdown: v, comment: _ };
+      };
+      Le = (e8) => [...e8.frontElements, ...e8.sideElements, ...e8.backElements].reduce((t, r) => t + (r.isCpe ? 2 : 1), e8.lfeElementTags.length);
+      Ve = "1.66.5";
+      Rx = `Mediabunny v${Ve}`;
+      (function(e8) {
+        e8[e8.NON_IDR_SLICE = 1] = "NON_IDR_SLICE", e8[e8.SLICE_DPA = 2] = "SLICE_DPA", e8[e8.SLICE_DPB = 3] = "SLICE_DPB", e8[e8.SLICE_DPC = 4] = "SLICE_DPC", e8[e8.IDR = 5] = "IDR", e8[e8.SEI = 6] = "SEI", e8[e8.SPS = 7] = "SPS", e8[e8.PPS = 8] = "PPS", e8[e8.AUD = 9] = "AUD", e8[e8.SPS_EXT = 13] = "SPS_EXT";
+      })(Gx || (Gx = {}));
+      (function(e8) {
+        e8[e8.RASL_N = 8] = "RASL_N", e8[e8.RASL_R = 9] = "RASL_R", e8[e8.BLA_W_LP = 16] = "BLA_W_LP", e8[e8.RSV_IRAP_VCL23 = 23] = "RSV_IRAP_VCL23", e8[e8.VPS_NUT = 32] = "VPS_NUT", e8[e8.SPS_NUT = 33] = "SPS_NUT", e8[e8.PPS_NUT = 34] = "PPS_NUT", e8[e8.AUD_NUT = 35] = "AUD_NUT", e8[e8.PREFIX_SEI_NUT = 39] = "PREFIX_SEI_NUT", e8[e8.SUFFIX_SEI_NUT = 40] = "SUFFIX_SEI_NUT";
+      })(Ox || (Ox = {}));
+      It = new Uint8Array([0, 0, 0, 1]);
+      (function(e8) {
+        e8[e8.audAllowed = 0] = "audAllowed", e8[e8.beforeFirstVcl = 1] = "beforeFirstVcl", e8[e8.afterFirstVcl = 2] = "afterFirstVcl", e8[e8.eoBitstreamAllowed = 3] = "eoBitstreamAllowed", e8[e8.noMoreDataAllowed = 4] = "noMoreDataAllowed";
+      })(Lx || (Lx = {}));
+      Vx = (e8) => {
+        if (e8.byteLength < 19) throw new Error("Invalid Opus identification header: too short.");
+        let x = g(e8), t = x.getUint8(9), r = x.getUint16(10, true), n = x.getUint32(12, true), A = x.getInt16(16, true), i = x.getUint8(18), s = null;
+        return i && (s = e8.subarray(19)), { outputChannelCount: t, preSkip: r, inputSampleRate: n, outputGain: A, channelMappingFamily: i, channelMappingTable: s };
+      };
+      (function(e8) {
+        e8[e8.STREAMINFO = 0] = "STREAMINFO", e8[e8.VORBIS_COMMENT = 4] = "VORBIS_COMMENT", e8[e8.PICTURE = 6] = "PICTURE";
+      })(x0 || (x0 = {}));
+      $x = (e8, x, t) => {
+        let r = [e8], n = H.encode(Rx), A = new Uint8Array(4 + n.length), i = new DataView(A.buffer);
+        i.setUint32(0, n.length, true), A.set(n, 4), r.push(A);
+        let s = [], o = (D, f) => {
+          let d = `${D}=${f}`, u = H.encode(d);
+          A = new Uint8Array(4 + u.length), i = new DataView(A.buffer), i.setUint32(0, u.length, true), A.set(u, 4), r.push(A), s.push(D);
+        };
+        for (let { key: D, value: f } of gx(x)) switch (D) {
+          case "title":
+            o("TITLE", f);
+            break;
+          case "description":
+            o("DESCRIPTION", f);
+            break;
+          case "artist":
+            o("ARTIST", f);
+            break;
+          case "album":
+            o("ALBUM", f);
+            break;
+          case "albumArtist":
+            o("ALBUMARTIST", f);
+            break;
+          case "genre":
+            o("GENRE", f);
+            break;
+          case "date":
+            o("DATE", f.toISOString().slice(0, 10));
+            break;
+          case "comment":
+            o("COMMENT", f);
+            break;
+          case "lyrics":
+            o("LYRICS", f);
+            break;
+          case "trackNumber":
+            o("TRACKNUMBER", f.toString());
+            break;
+          case "tracksTotal":
+            o("TRACKTOTAL", f.toString());
+            break;
+          case "discNumber":
+            o("DISCNUMBER", f.toString());
+            break;
+          case "discsTotal":
+            o("DISCTOTAL", f.toString());
+            break;
+          case "beatsPerMinute":
+            o("BPM", f.toString());
+            break;
+          case "images":
+            {
+              if (!t) break;
+              for (let d of f) {
+                let u = d.kind === "coverFront" ? 3 : d.kind === "coverBack" ? 4 : 0, B = new Uint8Array(d.mimeType.length);
+                for (let j = 0; j < d.mimeType.length; j++) B[j] = d.mimeType.charCodeAt(j);
+                let h = H.encode(d.description ?? ""), m = new Uint8Array(8 + B.length + 4 + h.length + 16 + 4 + d.data.length), p = g(m);
+                p.setUint32(0, u, false), p.setUint32(4, B.length, false), m.set(B, 8), p.setUint32(8 + B.length, h.length, false), m.set(h, 12 + B.length), p.setUint32(28 + B.length + h.length, d.data.length, false), m.set(d.data, 32 + B.length + h.length);
+                let _ = wx(m);
+                o("METADATA_BLOCK_PICTURE", _);
+              }
+            }
+            break;
+          case "raw":
+            break;
+          case "creationTime":
+            break;
+          default:
+            V(D);
+        }
+        if (x.raw) for (let D in x.raw) {
+          let f = x.raw[D] ?? x.raw[D.toLowerCase()];
+          if (!(D === "vendor" || f == null || s.includes(D)) && !(D === "METADATA_BLOCK_PICTURE" && !t && (x.images?.length ?? 0) > 0)) {
+            if (typeof f == "string") o(D, f);
+            else if (Array.isArray(f) && f.every((u) => typeof u == "string")) for (let u of f) o(D, u);
+          }
+        }
+        let a = new Uint8Array(4);
+        g(a).setUint32(0, s.length, true), r.splice(2, 0, a);
+        let F = r.reduce((D, f) => D + f.length, 0), c = new Uint8Array(F), v = 0;
+        for (let D of r) c.set(D, v), v += D.length;
+        return c;
+      };
+      Pt = [128, 138, 192, 128, 140, 192, 160, 174, 240, 160, 176, 240, 192, 208, 288, 192, 210, 288, 224, 242, 336, 224, 244, 336, 256, 278, 384, 256, 280, 384, 320, 348, 480, 320, 350, 480, 384, 416, 288 * 2, 384, 418, 288 * 2, 448, 486, 336 * 2, 448, 488, 336 * 2, 256 * 2, 278 * 2, 384 * 2, 256 * 2, 279 * 2, 384 * 2, 320 * 2, 348 * 2, 480 * 2, 320 * 2, 349 * 2, 480 * 2, 384 * 2, 417 * 2, 576 * 2, 384 * 2, 418 * 2, 576 * 2, 448 * 2, 487 * 2, 672 * 2, 448 * 2, 488 * 2, 672 * 2, 512 * 2, 557 * 2, 768 * 2, 512 * 2, 558 * 2, 768 * 2, 640 * 2, 696 * 2, 960 * 2, 640 * 2, 697 * 2, 960 * 2, 768 * 2, 835 * 2, 1152 * 2, 768 * 2, 836 * 2, 1152 * 2, 896 * 2, 975 * 2, 1344 * 2, 896 * 2, 976 * 2, 1344 * 2, 1024 * 2, 1114 * 2, 1536 * 2, 1024 * 2, 1115 * 2, 1536 * 2, 1152 * 2, 1253 * 2, 1728 * 2, 1152 * 2, 1254 * 2, 1728 * 2, 1280 * 2, 1393 * 2, 1920 * 2, 1280 * 2, 1394 * 2, 1920 * 2];
+      Mt = new Uint8Array([5, 4, 65, 67, 45, 51]);
+      qt = new Uint8Array([5, 4, 69, 65, 67, 51]);
+      zx = (e8) => {
+        let r = e8 >> 2, n = 4096, A = 0, i = 12, s = 0;
+        for (r < 0 && (r = -r, A = 128), r += 33, r > 8191 && (r = 8191); (r & n) !== n && i >= 5; ) n >>= 1, i--;
+        return s = r >> i - 4 & 15, ~(A | i - 5 << 4 | s) & 255;
+      };
+      Ux = (e8) => {
+        let t = 2048, r = 0, n = 11, A = 0, i = e8 >> 3;
+        for (i < 0 ? i = -i - 1 : r = 128, i > 4095 && (i = 4095); (i & t) !== t && n >= 5; ) t >>= 1, n--;
+        return A = i >> (n === 4 ? 1 : n - 4) & 15, (r | n - 4 << 4 | A) ^ 85;
+      };
+      kx();
+      Nx = -1 / 0;
+      Hx = -1 / 0;
+      nx = null;
+      typeof FinalizationRegistry < "u" && (nx = new FinalizationRegistry((e8) => {
+        let x = performance.now();
+        e8.type === "video" ? (x - Nx >= 1e3 && (C._error("A VideoSample was garbage collected without first being closed. For proper resource management, make sure to call close() on all your VideoSamples as soon as you're done using them."), Nx = x), typeof VideoFrame < "u" && e8.data instanceof VideoFrame && e8.data.close()) : (x - Hx >= 1e3 && (C._error("An AudioSample was garbage collected without first being closed. For proper resource management, make sure to call close() on all your AudioSamples as soon as you're done using them."), Hx = x), typeof AudioData < "u" && e8.data instanceof AudioData && e8.data.close());
+      }));
+      Wx = ["I420", "I420P10", "I420P12", "I420A", "I420AP10", "I420AP12", "I422", "I422P10", "I422P12", "I422A", "I422AP10", "I422AP12", "I444", "I444P10", "I444P12", "I444A", "I444AP10", "I444AP12", "NV12", "RGBA", "RGBX", "BGRA", "BGRX"];
+      Ht = new Set(Wx);
+      m0 = /* @__PURE__ */ new Set(["f32", "f32-planar", "s16", "s16-planar", "s32", "s32-planar", "u8", "u8-planar"]);
+      z = class {
+        constructor() {
+          this._referenceCount = 0;
+        }
+      };
+      T = class e3 {
+        get microsecondTimestamp() {
+          return Math.trunc(Z * this.timestamp);
+        }
+        get microsecondDuration() {
+          return Math.trunc(Z * this.duration);
+        }
+        constructor(x) {
+          if (this._closed = false, f0(x)) {
+            if (x.format === null) throw new TypeError("AudioData with null format is not supported.");
+            this._data = x, this.format = x.format, this.sampleRate = x.sampleRate, this.numberOfFrames = x.numberOfFrames, this.numberOfChannels = x.numberOfChannels, this.timestamp = x.timestamp / 1e6, this.duration = x.numberOfFrames / x.sampleRate;
+          } else if (x instanceof z) {
+            if (this.format = x.getFormat(), !m0.has(this.format)) throw new TypeError("getFormat() must return an AudioSampleFormat.");
+            if (this.sampleRate = x.getSampleRate(), !Number.isInteger(this.sampleRate) || this.sampleRate <= 0) throw new TypeError("getSampleRate() must return a positive integer.");
+            if (this.numberOfFrames = x.getNumberOfFrames(), !Number.isInteger(this.numberOfFrames) || this.numberOfFrames < 0) throw new TypeError("getNumberOfFrames() must return a non-negative integer.");
+            if (this.numberOfChannels = x.getNumberOfChannels(), !Number.isInteger(this.numberOfChannels) || this.numberOfChannels <= 0) throw new TypeError("getNumberOfChannels() must return a positive integer.");
+            if (this.timestamp = x.getTimestamp(), !Number.isFinite(this.timestamp)) throw new TypeError("getTimestamp() must return a finite number.");
+            this.duration = this.numberOfFrames / this.sampleRate, this._data = x, x._referenceCount++;
+          } else {
+            if (!x || typeof x != "object") throw new TypeError("Invalid AudioDataInit: must be an object.");
+            if (!m0.has(x.format)) throw new TypeError("Invalid AudioDataInit: invalid format.");
+            if (!Number.isFinite(x.sampleRate) || x.sampleRate <= 0) throw new TypeError("Invalid AudioDataInit: sampleRate must be > 0.");
+            if (!Number.isInteger(x.numberOfChannels) || x.numberOfChannels <= 0) throw new TypeError("Invalid AudioDataInit: numberOfChannels must be an integer > 0.");
+            if (!Number.isFinite(x?.timestamp)) throw new TypeError("init.timestamp must be a number.");
+            let t = x.data.byteLength / (M(x.format) * x.numberOfChannels);
+            if (!Number.isInteger(t)) throw new TypeError("Invalid AudioDataInit: data size is not a multiple of frame size.");
+            this.format = x.format, this.sampleRate = x.sampleRate, this.numberOfFrames = t, this.numberOfChannels = x.numberOfChannels, this.timestamp = x.timestamp, this.duration = t / x.sampleRate;
+            let r;
+            if (x.data instanceof ArrayBuffer || typeof SharedArrayBuffer < "u" && x.data instanceof SharedArrayBuffer) r = new Uint8Array(x.data);
+            else if (ArrayBuffer.isView(x.data)) r = new Uint8Array(x.data.buffer, x.data.byteOffset, x.data.byteLength);
+            else throw new TypeError("Invalid AudioDataInit: data is not a BufferSource.");
+            let n = this.numberOfFrames * this.numberOfChannels * M(this.format);
+            if (r.byteLength < n) throw new TypeError("Invalid AudioDataInit: insufficient data size.");
+            this._data = x._doNotCopy ? r : r.slice();
+          }
+          nx?.register(this, { type: "audio", data: this._data }, this);
+        }
+        allocationSize(x) {
+          if (!x || typeof x != "object") throw new TypeError("options must be an object.");
+          if (!Number.isInteger(x.planeIndex) || x.planeIndex < 0) throw new TypeError("planeIndex must be a non-negative integer.");
+          if (x.format !== void 0 && !m0.has(x.format)) throw new TypeError("Invalid format.");
+          if (x.frameOffset !== void 0 && (!Number.isInteger(x.frameOffset) || x.frameOffset < 0)) throw new TypeError("frameOffset must be a non-negative integer.");
+          if (x.frameCount !== void 0 && (!Number.isInteger(x.frameCount) || x.frameCount < 0)) throw new TypeError("frameCount must be a non-negative integer.");
+          if (this._closed) throw new Error("AudioSample is closed.");
+          let t = x.format ?? this.format, r = x.frameOffset ?? 0;
+          if (r > 0 && r >= this.numberOfFrames) throw new RangeError("frameOffset out of range");
+          let n = x.frameCount !== void 0 ? x.frameCount : this.numberOfFrames - r;
+          if (n > this.numberOfFrames - r) throw new RangeError("frameCount out of range");
+          let A = M(t), i = K2(t);
+          if (i && x.planeIndex >= this.numberOfChannels) throw new RangeError("planeIndex out of range");
+          if (!i && x.planeIndex !== 0) throw new RangeError("planeIndex out of range");
+          return (i ? n : n * this.numberOfChannels) * A;
+        }
+        copyTo(x, t) {
+          if (!F0(x)) throw new TypeError("destination must be an ArrayBuffer or an ArrayBuffer view.");
+          if (!t || typeof t != "object") throw new TypeError("options must be an object.");
+          if (!Number.isInteger(t.planeIndex) || t.planeIndex < 0) throw new TypeError("planeIndex must be a non-negative integer.");
+          if (t.format !== void 0 && !m0.has(t.format)) throw new TypeError("Invalid format.");
+          if (t.frameOffset !== void 0 && (!Number.isInteger(t.frameOffset) || t.frameOffset < 0)) throw new TypeError("frameOffset must be a non-negative integer.");
+          if (t.frameCount !== void 0 && (!Number.isInteger(t.frameCount) || t.frameCount < 0)) throw new TypeError("frameCount must be a non-negative integer.");
+          if (this._closed) throw new Error("AudioSample is closed.");
+          let { format: r, frameCount: n, frameOffset: A } = t, { planeIndex: i } = t, s = this.format, o = r ?? this.format;
+          if (!o) throw new Error("Destination format not determined");
+          let a = this.numberOfFrames, F = this.numberOfChannels, c = A ?? 0;
+          if (c > 0 && c >= a) throw new RangeError("frameOffset out of range");
+          let v = n !== void 0 ? n : a - c;
+          if (v > a - c) throw new RangeError("frameCount out of range");
+          let D = M(o), f = K2(o);
+          if (f && i >= F) throw new RangeError("planeIndex out of range");
+          if (!f && i !== 0) throw new RangeError("planeIndex out of range");
+          let u = (f ? v : v * F) * D;
+          if (x.byteLength < u) throw new RangeError("Destination buffer is too small");
+          let B = g(x), h = Xx(o);
+          if (f0(this._data)) if (W() && F > 2 && o !== s) {
+            Ne(this._data, B, s, o, F, i, c, v);
+            return;
+          } else try {
+            this._data.copyTo(x, { planeIndex: i, frameOffset: c, frameCount: v, format: o });
+            return;
+          } catch (E) {
+            if (o === "f32-planar") throw E;
+            s = "f32-planar";
+          }
+          let m = Kx(s), p = M(s), _ = K2(s), j;
+          if (this._data instanceof z) {
+            let E = (w) => {
+              let I = this._data.getDataPlane(w);
+              if (!(I instanceof Uint8Array)) throw new TypeError("getDataPlane() must return a Uint8Array.");
+              let Y = a * p * (_ ? 1 : F);
+              if (I.byteLength !== Y) throw new TypeError(`Data plane ${w} has invalid size. Expected exactly ${Y} bytes, got ${I.byteLength} bytes.`);
+              return I;
+            };
+            if (_) if (f) j = E(i), i = 0;
+            else {
+              j = new Uint8Array(a * p * F);
+              for (let w = 0; w < F; w++) {
+                let I = E(w);
+                j.set(I, w * a * p);
+              }
+            }
+            else j = E(0);
+          } else if (this._data instanceof Uint8Array) j = this._data;
+          else if (l(s === "f32-planar"), f) j = new Uint8Array(this._data.allocationSize({ format: "f32-planar", planeIndex: i })), this._data.copyTo(j, { format: "f32-planar", planeIndex: i }), i = 0;
+          else {
+            j = new Uint8Array(this._data.allocationSize({ format: "f32-planar", planeIndex: 0 }) * F);
+            for (let E = 0; E < F; E++) this._data.copyTo(j.subarray(E * a * p, (E + 1) * a * p), { format: "f32-planar", planeIndex: E });
+          }
+          let Bx = g(j);
+          for (let E = 0; E < v; E++) if (f) {
+            let w = E * D, I;
+            _ ? I = (i * a + (E + c)) * p : I = ((E + c) * F + i) * p;
+            let Y = m(Bx, I);
+            h(B, w, Y);
+          } else for (let w = 0; w < F; w++) {
+            let Y = (E * F + w) * D, V0;
+            _ ? V0 = (w * a + (E + c)) * p : V0 = ((E + c) * F + w) * p;
+            let Ce = m(Bx, V0);
+            h(B, Y, Ce);
+          }
+        }
+        clone() {
+          if (this._closed) throw new Error("AudioSample is closed.");
+          if (this._data instanceof z) {
+            let x = new e3(this._data);
+            return x.setTimestamp(this.timestamp), x;
+          } else if (f0(this._data)) {
+            let x = new e3(this._data.clone());
+            return x.setTimestamp(this.timestamp), x;
+          } else return new e3({ format: this.format, sampleRate: this.sampleRate, numberOfFrames: this.numberOfFrames, numberOfChannels: this.numberOfChannels, timestamp: this.timestamp, data: this._data, _doNotCopy: true });
+        }
+        trim(x, t = this.numberOfFrames) {
+          if (!Number.isInteger(x) || x < 0) throw new TypeError("startFrame must be a non-negative integer.");
+          if (!Number.isInteger(t) || t < 0) throw new TypeError("endFrame must be a non-negative integer.");
+          if (x > this.numberOfFrames) throw new RangeError("startFrame out of range.");
+          if (t > this.numberOfFrames) throw new RangeError("endFrame out of range.");
+          if (t < x) throw new RangeError("endFrame must not be less than startFrame.");
+          if (this._closed) throw new Error("AudioSample is closed.");
+          let r = t - x, n = M(this.format), A;
+          if (K2(this.format)) {
+            let i = r * n;
+            if (A = new Uint8Array(i * this.numberOfChannels), r > 0) for (let s = 0; s < this.numberOfChannels; s++) this.copyTo(A.subarray(s * i, (s + 1) * i), { planeIndex: s, format: this.format, frameOffset: x, frameCount: r });
+          } else A = new Uint8Array(r * this.numberOfChannels * n), r > 0 && this.copyTo(A, { planeIndex: 0, format: this.format, frameOffset: x, frameCount: r });
+          return new e3({ data: A, format: this.format, sampleRate: this.sampleRate, numberOfChannels: this.numberOfChannels, timestamp: this.timestamp + x / this.sampleRate, _doNotCopy: true });
+        }
+        close() {
+          this._closed || (nx?.unregister(this), this._data instanceof z ? (this._data._referenceCount--, this._data._referenceCount === 0 && this._data.close()) : f0(this._data) ? this._data.close() : this._data = new Uint8Array(0), this._closed = true);
+        }
+        toAudioData() {
+          if (this._closed) throw new Error("AudioSample is closed.");
+          return this._data instanceof z ? this._createAudioDataFromData() : f0(this._data) ? this._data.timestamp === this.microsecondTimestamp ? this._data.clone() : this._createAudioDataFromData() : new AudioData({ format: this.format, sampleRate: this.sampleRate, numberOfFrames: this.numberOfFrames, numberOfChannels: this.numberOfChannels, timestamp: this.microsecondTimestamp, data: this._data.buffer instanceof ArrayBuffer ? this._data : this._data.slice() });
+        }
+        _createAudioDataFromData() {
+          if (K2(this.format)) {
+            let x = this.allocationSize({ planeIndex: 0, format: this.format }), t = new ArrayBuffer(x * this.numberOfChannels);
+            for (let r = 0; r < this.numberOfChannels; r++) this.copyTo(new Uint8Array(t, r * x, x), { planeIndex: r, format: this.format });
+            return new AudioData({ format: this.format, sampleRate: this.sampleRate, numberOfFrames: this.numberOfFrames, numberOfChannels: this.numberOfChannels, timestamp: this.microsecondTimestamp, data: t });
+          } else {
+            let x = new ArrayBuffer(this.allocationSize({ planeIndex: 0, format: this.format }));
+            return this.copyTo(x, { planeIndex: 0, format: this.format }), new AudioData({ format: this.format, sampleRate: this.sampleRate, numberOfFrames: this.numberOfFrames, numberOfChannels: this.numberOfChannels, timestamp: this.microsecondTimestamp, data: x });
+          }
+        }
+        toAudioBuffer() {
+          if (this._closed) throw new Error("AudioSample is closed.");
+          let x = new AudioBuffer({ numberOfChannels: this.numberOfChannels, length: this.numberOfFrames, sampleRate: this.sampleRate }), t = new Float32Array(this.allocationSize({ planeIndex: 0, format: "f32-planar" }) / 4);
+          for (let r = 0; r < this.numberOfChannels; r++) this.copyTo(t, { planeIndex: r, format: "f32-planar" }), x.copyToChannel(t, r);
+          return x;
+        }
+        setTimestamp(x) {
+          if (!Number.isFinite(x)) throw new TypeError("newTimestamp must be a number.");
+          this.timestamp = x;
+        }
+        [Symbol.dispose]() {
+          this.close();
+        }
+        static *_fromAudioBuffer(x, t) {
+          if (!(x instanceof AudioBuffer)) throw new TypeError("audioBuffer must be an AudioBuffer.");
+          let r = 48e3 * 5, n = x.numberOfChannels, A = x.sampleRate, i = x.length, s = Math.floor(r / n), o = 0, a = i;
+          for (; a > 0; ) {
+            let F = Math.min(s, a), c = new Float32Array(n * F);
+            for (let v = 0; v < n; v++) x.copyFromChannel(c.subarray(v * F, (v + 1) * F), v, o);
+            yield new e3({ format: "f32-planar", sampleRate: A, numberOfFrames: F, numberOfChannels: n, timestamp: t + o / A, data: c, _doNotCopy: true }), o += F, a -= F;
+          }
+        }
+        static fromAudioBuffer(x, t) {
+          if (!(x instanceof AudioBuffer)) throw new TypeError("audioBuffer must be an AudioBuffer.");
+          let r = 48e3 * 5, n = x.numberOfChannels, A = x.sampleRate, i = x.length, s = Math.floor(r / n), o = 0, a = i, F = [];
+          for (; a > 0; ) {
+            let c = Math.min(s, a), v = new Float32Array(n * c);
+            for (let f = 0; f < n; f++) x.copyFromChannel(v.subarray(f * c, (f + 1) * c), f, o);
+            let D = new e3({ format: "f32-planar", sampleRate: A, numberOfFrames: c, numberOfChannels: n, timestamp: t + o / A, data: v, _doNotCopy: true });
+            F.push(D), o += c, a -= c;
+          }
+          return F;
+        }
+      };
+      M = (e8) => {
+        switch (e8) {
+          case "u8":
+          case "u8-planar":
+            return 1;
+          case "s16":
+          case "s16-planar":
+            return 2;
+          case "s32":
+          case "s32-planar":
+            return 4;
+          case "f32":
+          case "f32-planar":
+            return 4;
+          default:
+            throw new Error("Unknown AudioSampleFormat");
+        }
+      };
+      K2 = (e8) => {
+        switch (e8) {
+          case "u8-planar":
+          case "s16-planar":
+          case "s32-planar":
+          case "f32-planar":
+            return true;
+          default:
+            return false;
+        }
+      };
+      Kx = (e8) => {
+        switch (e8) {
+          case "u8":
+          case "u8-planar":
+            return (x, t) => (x.getUint8(t) - 128) / 128;
+          case "s16":
+          case "s16-planar":
+            return (x, t) => x.getInt16(t, true) / 32768;
+          case "s32":
+          case "s32-planar":
+            return (x, t) => x.getInt32(t, true) / 2147483648;
+          case "f32":
+          case "f32-planar":
+            return (x, t) => x.getFloat32(t, true);
+        }
+      };
+      Xx = (e8) => {
+        switch (e8) {
+          case "u8":
+          case "u8-planar":
+            return (x, t, r) => x.setUint8(t, b(Math.round(r * 128) + 128, 0, 255));
+          case "s16":
+          case "s16-planar":
+            return (x, t, r) => x.setInt16(t, b(Math.round(r * 32768), -32768, 32767), true);
+          case "s32":
+          case "s32-planar":
+            return (x, t, r) => x.setInt32(t, b(Math.round(r * 2147483648), -2147483648, 2147483647), true);
+          case "f32":
+          case "f32-planar":
+            return (x, t, r) => x.setFloat32(t, r, true);
+        }
+      };
+      f0 = (e8) => typeof AudioData < "u" && e8 instanceof AudioData;
+      Jx = (e8) => {
+        switch (e8) {
+          case "u8-planar":
+            return "u8";
+          case "s16-planar":
+            return "s16";
+          case "s32-planar":
+            return "s32";
+          case "f32-planar":
+            return "f32";
+          default:
+            return e8;
+        }
+      };
+      Ne = (e8, x, t, r, n, A, i, s) => {
+        let o = Kx(t), a = Xx(r), F = M(t), c = M(r), v = K2(t);
+        if (K2(r)) if (v) {
+          let f = new ArrayBuffer(s * F), d = g(f);
+          e8.copyTo(f, { planeIndex: A, frameOffset: i, frameCount: s, format: t });
+          for (let u = 0; u < s; u++) {
+            let B = u * F, h = u * c, m = o(d, B);
+            a(x, h, m);
+          }
+        } else {
+          let f = new ArrayBuffer(s * n * F), d = g(f);
+          e8.copyTo(f, { planeIndex: 0, frameOffset: i, frameCount: s, format: t });
+          for (let u = 0; u < s; u++) {
+            let B = (u * n + A) * F, h = u * c, m = o(d, B);
+            a(x, h, m);
+          }
+        }
+        else if (v) {
+          let f = s * F, d = new ArrayBuffer(f), u = g(d);
+          for (let B = 0; B < n; B++) {
+            e8.copyTo(d, { planeIndex: B, frameOffset: i, frameCount: s, format: t });
+            for (let h = 0; h < s; h++) {
+              let m = h * F, p = (h * n + B) * c, _ = o(u, m);
+              a(x, p, _);
+            }
+          }
+        } else {
+          let f = new ArrayBuffer(s * n * F), d = g(f);
+          e8.copyTo(f, { planeIndex: 0, frameOffset: i, frameCount: s, format: t });
+          for (let u = 0; u < s; u++) for (let B = 0; B < n; B++) {
+            let h = u * n + B, m = h * F, p = h * c, _ = o(d, m);
+            a(x, p, _);
+          }
+        }
+      };
+      Qx = (e8, x) => {
+        let t = e8.allocationSize({ format: x, planeIndex: 0 }), r = new ArrayBuffer(t);
+        return e8.copyTo(r, { format: x, planeIndex: 0 }), new T({ data: r, format: x, numberOfChannels: e8.numberOfChannels, sampleRate: e8.sampleRate, timestamp: e8.timestamp, duration: e8.duration, _doNotCopy: true });
+      };
+      xe = /* @__PURE__ */ new Map();
+      ee = /* @__PURE__ */ new Map();
+      ix = (e8) => {
+        if (!e8 || typeof e8 != "object") throw new TypeError("Encoding config must be an object.");
+        if (!U.includes(e8.codec)) throw new TypeError(`Invalid audio codec '${e8.codec}'. Must be one of: ${U.join(", ")}.`);
+        let x = e8.bitrate;
+        if (e8.quality === void 0 && x === void 0 && !(q.includes(e8.codec) || e8.codec === "flac" || e8.codec === "truehd")) throw new TypeError("config.quality must be provided for compressed audio codecs.");
+        if (e8.quality !== void 0 && x !== void 0) throw new TypeError("config.quality and config.bitrate cannot both be provided.");
+        if (e8.quality !== void 0 && !(e8.quality instanceof e0)) throw new TypeError("config.quality, when provided, must be a Quality.");
+        if (x !== void 0 && !(x instanceof e0) && (!Number.isInteger(x) || x <= 0)) throw new TypeError("config.bitrate, when provided, must be a positive integer or a quality.");
+        if (e8.transform !== void 0) {
+          if (typeof e8.transform != "object" || !e8.transform) throw new TypeError("config.transform, when provided, must be an object.");
+          if (e8.transform.numberOfChannels !== void 0 && (!Number.isInteger(e8.transform.numberOfChannels) || e8.transform.numberOfChannels <= 0)) throw new TypeError("config.transform.numberOfChannels, when provided, must be a positive integer.");
+          if (e8.transform.sampleRate !== void 0 && (!Number.isInteger(e8.transform.sampleRate) || e8.transform.sampleRate <= 0)) throw new TypeError("config.transform.sampleRate, when provided, must be a positive integer.");
+          if (e8.transform.sampleFormat !== void 0 && !["u8", "s16", "s32", "f32"].includes(e8.transform.sampleFormat)) throw new TypeError("config.transform.sampleFormat, when provided, must be one of: u8, s16, s32, f32.");
+          if (e8.transform.process !== void 0 && typeof e8.transform.process != "function") throw new TypeError("config.transform.process, when provided, must be a function.");
+        }
+        if (e8.onEncodedPacket !== void 0 && typeof e8.onEncodedPacket != "function") throw new TypeError("config.onEncodedPacket, when provided, must be a function.");
+        if (e8.onEncoderConfig !== void 0 && typeof e8.onEncoderConfig != "function") throw new TypeError("config.onEncoderConfig, when provided, must be a function.");
+        if (e8.onEncodedSample !== void 0 && typeof e8.onEncodedSample != "function") throw new TypeError("config.onEncodedSample, when provided, must be a function.");
+        He(e8.codec, e8);
+      };
+      He = (e8, x) => {
+        if (!x || typeof x != "object") throw new TypeError("Encoding options must be an object.");
+        let t = x.bitrateMode;
+        if (t !== void 0 && !["constant", "variable"].includes(t)) throw new TypeError("bitrateMode, when provided, must be 'constant' or 'variable'.");
+        if (x.fullCodecString !== void 0 && typeof x.fullCodecString != "string") throw new TypeError("fullCodecString, when provided, must be a string.");
+        if (x.fullCodecString !== void 0 && p0(x.fullCodecString) !== e8) throw new TypeError(`fullCodecString, when provided, must be a string that matches the specified codec (${e8}).`);
+      };
+      te = (e8) => {
+        let x = e8.bitrateMode;
+        return { codec: e8.fullCodecString ?? ne(e8.codec), numberOfChannels: e8.numberOfChannels, sampleRate: e8.sampleRate, bitrate: e8.quality?._toAudioBitrate(e8.codec, e8.numberOfChannels), bitrateMode: e8.quality?._bitrateMode ?? x, ...E0(e8.codec) };
+      };
+      e0 = class {
+        constructor(x) {
+          if ((typeof x == "number" || typeof x == "string") && (x = { quality: x }), !x || typeof x != "object") throw new TypeError("options must be an object.");
+          if (x.bitrateMode !== void 0 && !["constant", "variable"].includes(x.bitrateMode)) throw new TypeError("options.bitrateMode, when provided, must be 'constant' or 'variable'.");
+          if ("quality" in x) {
+            if (typeof x.quality == "string" ? !Object.prototype.hasOwnProperty.call(Yx, x.quality) : typeof x.quality != "number" || Number.isNaN(x.quality)) throw new TypeError("options.quality must be a number, or one of 'very-low', 'low', 'medium', 'high' or 'very-high'.");
+            if (x.preferBitrate !== void 0 && typeof x.preferBitrate != "boolean") throw new TypeError("options.preferBitrate, when provided, must be a boolean.");
+            if ("bitrate" in x || "quantizer" in x) throw new TypeError("options.quality cannot be combined with options.bitrate or options.quantizer.");
+            this._quality = typeof x.quality == "string" ? Yx[x.quality] : x.quality, this._preferBitrate = x.preferBitrate ?? false, this._bitrate = void 0, this._quantizer = void 0;
+          } else {
+            if (x.bitrate !== void 0 && (!Number.isInteger(x.bitrate) || x.bitrate <= 0)) throw new TypeError("options.bitrate, when provided, must be a positive integer.");
+            if (x.quantizer !== void 0 && (!Number.isInteger(x.quantizer) || x.quantizer < 0)) throw new TypeError("options.quantizer, when provided, must be a non-negative integer.");
+            if (x.bitrate === void 0 && x.quantizer === void 0) throw new TypeError("At least one of options.bitrate or options.quantizer must be set.");
+            if ("preferBitrate" in x) throw new TypeError("options.preferBitrate can only be combined with options.quality.");
+            this._quality = void 0, this._preferBitrate = false, this._bitrate = x.bitrate, this._quantizer = x.quantizer;
+          }
+          this._bitrateMode = x.bitrateMode;
+        }
+        _toVideoRateControl(x, t, r, n) {
+          let A = We[x], i = null, s = this._bitrateMode ?? n ?? "variable";
+          if (this._quantizer !== void 0) {
+            if (A) if (this._quantizer < A.min || this._quantizer > A.max) {
+              if (this._bitrate === void 0) throw new Error(`Quantizer ${this._quantizer} is out of range for codec '${x}'; must be between ${A.min} and ${A.max}.`);
+            } else i = this._quantizer, this._bitrate === void 0 && (s = "quantizer");
+            else if (this._bitrate === void 0) throw new Error(`Codec '${x}' does not support quantizer-based encoding. Provide a bitrate in the Quality to define a fallback.`);
+          } else this._bitrate === void 0 && A && !this._preferBitrate && (l(this._quality !== void 0), i = b(Math.round(Ex(A.worst, A.best, this._quality)), A.min, A.max));
+          let o;
+          if (this._bitrate !== void 0) o = this._bitrate;
+          else {
+            let a = this._quality;
+            a === void 0 && (l(i !== null && A), a = b((i - A.worst) / (A.best - A.worst), 0, 1)), o = Zx(x, t, r, Ax(a));
+          }
+          return { quantizer: i, bitrate: o, bitrateMode: s };
+        }
+        _toVideoBitrate(x, t, r) {
+          return this._bitrate !== void 0 ? this._bitrate : (l(this._quality !== void 0), Zx(x, t, r, Ax(this._quality)));
+        }
+        _toAudioBitrate(x, t) {
+          if (q.includes(x) || x === "flac" || x === "truehd") return;
+          if (this._bitrate !== void 0) return this._bitrate;
+          if (this._quality === void 0) throw new Error("This Quality defines neither a quality level nor a bitrate and therefore cannot be used for audio encoding.");
+          let r = Ax(this._quality), A = { aac: 128e3, opus: 64e3, mp3: 16e4, vorbis: 64e3, ac3: 384e3, eac3: 192e3, dts: 768e3 }[x];
+          if (!A) throw new Error(`Unhandled codec: ${x}`);
+          let i = A * r;
+          return (x === "opus" || x === "vorbis") && (i *= t / 2), x === "aac" ? i = [96e3, 128e3, 16e4, 192e3].reduce((o, a) => Math.abs(a - i) < Math.abs(o - i) ? a : o) : x === "opus" || x === "vorbis" ? i = Math.max(6e3, i) : x === "mp3" && (i = [8e3, 16e3, 24e3, 32e3, 4e4, 48e3, 64e3, 8e4, 96e3, 112e3, 128e3, 16e4, 192e3, 224e3, 256e3, 32e4].reduce((o, a) => Math.abs(a - i) < Math.abs(o - i) ? a : o)), Math.round(i / 1e3) * 1e3;
+        }
+      };
+      Yx = { "very-low": 0, low: 0.25, medium: 0.5, high: 0.75, "very-high": 1 };
+      We = { avc: { min: 0, max: 51, worst: 41, best: 16 }, hevc: { min: 0, max: 51, worst: 41, best: 16 }, vp9: (Cx() ?? 1 / 0) < 145 ? { min: 0, max: 63, worst: 52, best: 20 } : { min: 0, max: 255, worst: 208, best: 80 }, av1: { min: 0, max: 255, worst: 208, best: 80 } };
+      Ax = (e8) => 0.3 * Math.exp(2.5538 * e8);
+      Zx = (e8, x, t, r) => {
+        let n = x * t, A = 1920 * 1080, i = 3e6, s = Math.pow(n / A, 0.95), o = i * s, a = { avc: 1, hevc: 0.6, vp9: 0.6, av1: 0.4, vp8: 1.2, prores: 22e7 / i }, c = o * a[e8] * r;
+        return Math.ceil(c / 1e3) * 1e3;
+      };
+      re = (e8, x) => {
+        if (e8 !== void 0) return e8;
+        if (x !== void 0) return x instanceof e0 ? x : new e0({ bitrate: x });
+      };
+      b0 = class {
+        static supports(x, t) {
+          return false;
+        }
+      };
+      n0 = class {
+        static supports(x, t) {
+          return false;
+        }
+      };
+      sx = [];
+      C0 = [];
+      ox = (e8) => {
+        if (e8.prototype instanceof b0) {
+          let x = e8;
+          if (sx.includes(x)) {
+            C._warn("Video encoder already registered.");
+            return;
+          }
+          sx.push(x), xe.clear();
+        } else if (e8.prototype instanceof n0) {
+          let x = e8;
+          if (C0.includes(x)) {
+            C._warn("Audio encoder already registered.");
+            return;
+          }
+          C0.push(x), ee.clear();
+        } else throw new TypeError("Encoder must be a CustomVideoEncoder or CustomAudioEncoder.");
+      };
+      Ae = new Uint8Array(0);
+      S = class e4 {
+        constructor(x, t, r, n, A = -1, i, s) {
+          if (this.data = x, this.type = t, this.timestamp = r, this.duration = n, this.sequenceNumber = A, x === Ae && i === void 0) throw new Error("Internal error: byteLength must be explicitly provided when constructing metadata-only packets.");
+          if (i === void 0 && (i = x.byteLength), !(x instanceof Uint8Array)) throw new TypeError("data must be a Uint8Array.");
+          if (t !== "key" && t !== "delta") throw new TypeError('type must be either "key" or "delta".');
+          if (!Number.isFinite(r)) throw new TypeError("timestamp must be a number.");
+          if (!Number.isFinite(n) || n < 0) throw new TypeError("duration must be a non-negative number.");
+          if (!Number.isFinite(A)) throw new TypeError("sequenceNumber must be a number.");
+          if (!Number.isInteger(i) || i < 0) throw new TypeError("byteLength must be a non-negative integer.");
+          if (s !== void 0 && (typeof s != "object" || !s)) throw new TypeError("sideData, when provided, must be an object.");
+          if (s?.alpha !== void 0 && !(s.alpha instanceof Uint8Array)) throw new TypeError("sideData.alpha, when provided, must be a Uint8Array.");
+          if (s?.alphaByteLength !== void 0 && (!Number.isInteger(s.alphaByteLength) || s.alphaByteLength < 0)) throw new TypeError("sideData.alphaByteLength, when provided, must be a non-negative integer.");
+          this.byteLength = i, this.sideData = s ?? {}, this.sideData.alpha && this.sideData.alphaByteLength === void 0 && (this.sideData.alphaByteLength = this.sideData.alpha.byteLength);
+        }
+        get isMetadataOnly() {
+          return this.data === Ae;
+        }
+        get microsecondTimestamp() {
+          return Math.trunc(Z * this.timestamp);
+        }
+        get microsecondDuration() {
+          return Math.trunc(Z * this.duration);
+        }
+        toEncodedVideoChunk() {
+          if (this.isMetadataOnly) throw new TypeError("Metadata-only packets cannot be converted to a video chunk.");
+          if (typeof EncodedVideoChunk > "u") throw new Error("EncodedVideoChunk is not available in this environment.");
+          return new EncodedVideoChunk({ data: this.data, type: this.type, timestamp: this.microsecondTimestamp, duration: this.microsecondDuration });
+        }
+        alphaToEncodedVideoChunk(x = this.type) {
+          if (!this.sideData.alpha) throw new TypeError("This packet does not contain alpha side data.");
+          if (this.isMetadataOnly) throw new TypeError("Metadata-only packets cannot be converted to a video chunk.");
+          if (typeof EncodedVideoChunk > "u") throw new Error("EncodedVideoChunk is not available in this environment.");
+          return new EncodedVideoChunk({ data: this.sideData.alpha, type: x, timestamp: this.microsecondTimestamp, duration: this.microsecondDuration });
+        }
+        toEncodedAudioChunk() {
+          if (this.isMetadataOnly) throw new TypeError("Metadata-only packets cannot be converted to an audio chunk.");
+          if (typeof EncodedAudioChunk > "u") throw new Error("EncodedAudioChunk is not available in this environment.");
+          return new EncodedAudioChunk({ data: this.data, type: this.type, timestamp: this.microsecondTimestamp, duration: this.microsecondDuration });
+        }
+        static fromEncodedChunk(x, t) {
+          if (!(x instanceof EncodedVideoChunk || x instanceof EncodedAudioChunk)) throw new TypeError("chunk must be an EncodedVideoChunk or EncodedAudioChunk.");
+          let r = new Uint8Array(x.byteLength);
+          return x.copyTo(r), new e4(r, x.type, x.timestamp / 1e6, (x.duration ?? 0) / 1e6, void 0, void 0, t);
+        }
+        clone(x) {
+          if (x !== void 0 && (typeof x != "object" || x === null)) throw new TypeError("options, when provided, must be an object.");
+          if (x?.data !== void 0 && !(x.data instanceof Uint8Array)) throw new TypeError("options.data, when provided, must be a Uint8Array.");
+          if (x?.type !== void 0 && x.type !== "key" && x.type !== "delta") throw new TypeError('options.type, when provided, must be either "key" or "delta".');
+          if (x?.timestamp !== void 0 && !Number.isFinite(x.timestamp)) throw new TypeError("options.timestamp, when provided, must be a number.");
+          if (x?.duration !== void 0 && !Number.isFinite(x.duration)) throw new TypeError("options.duration, when provided, must be a number.");
+          if (x?.sequenceNumber !== void 0 && !Number.isFinite(x.sequenceNumber)) throw new TypeError("options.sequenceNumber, when provided, must be a number.");
+          if (x?.sideData !== void 0 && (typeof x.sideData != "object" || x.sideData === null)) throw new TypeError("options.sideData, when provided, must be an object.");
+          return new e4(x?.data ?? this.data, x?.type ?? this.type, x?.timestamp ?? this.timestamp, x?.duration ?? this.duration, x?.sequenceNumber ?? this.sequenceNumber, x?.data?.byteLength ?? this.byteLength, x?.sideData ?? this.sideData);
+        }
+      };
+      j0 = class {
+        constructor(x) {
+          this.sourceSampleRate = null, this.sourceNumberOfChannels = null, this.startTime = null, this.bufferStartFrame = 0, this.maxWrittenFrame = null, this.targetSampleRate = x.targetSampleRate, this.targetNumberOfChannels = x.targetNumberOfChannels, this.onSample = x.onSample, this.bufferSizeInFrames = Math.floor(this.targetSampleRate * 5), this.bufferSizeInSamples = this.bufferSizeInFrames * this.targetNumberOfChannels;
+        }
+        doChannelMixerSetup() {
+          l(this.sourceNumberOfChannels !== null);
+          let x = this.sourceNumberOfChannels, t = this.targetNumberOfChannels;
+          x === 1 && t === 2 ? this.channelMixer = (r, n) => r[n * x] : x === 1 && t === 4 ? this.channelMixer = (r, n, A) => r[n * x] * +(A < 2) : x === 1 && t === 6 ? this.channelMixer = (r, n, A) => r[n * x] * +(A === 2) : x === 2 && t === 1 ? this.channelMixer = (r, n) => {
+            let A = n * x;
+            return 0.5 * (r[A] + r[A + 1]);
+          } : x === 2 && t === 4 ? this.channelMixer = (r, n, A) => A < 2 ? r[n * x + A] : 0 : x === 2 && t === 6 ? this.channelMixer = (r, n, A) => A < 2 ? r[n * x + A] : 0 : x === 4 && t === 1 ? this.channelMixer = (r, n) => {
+            let A = n * x;
+            return 0.25 * (r[A] + r[A + 1] + r[A + 2] + r[A + 3]);
+          } : x === 4 && t === 2 ? this.channelMixer = (r, n, A) => {
+            let i = n * x;
+            return 0.5 * (r[i + A] + r[i + A + 2]);
+          } : x === 4 && t === 6 ? this.channelMixer = (r, n, A) => {
+            let i = n * x;
+            return A < 2 ? r[i + A] : A === 2 || A === 3 ? 0 : r[i + A - 2];
+          } : x === 6 && t === 1 ? this.channelMixer = (r, n) => {
+            let A = n * x;
+            return Math.SQRT1_2 * (r[A] + r[A + 1]) + r[A + 2] + 0.5 * (r[A + 4] + r[A + 5]);
+          } : x === 6 && t === 2 ? this.channelMixer = (r, n, A) => {
+            let i = n * x;
+            return r[i + A] + Math.SQRT1_2 * (r[i + 2] + r[i + A + 4]);
+          } : x === 6 && t === 4 ? this.channelMixer = (r, n, A) => {
+            let i = n * x;
+            return A < 2 ? r[i + A] + Math.SQRT1_2 * r[i + 2] : r[i + A + 2];
+          } : this.channelMixer = (r, n, A) => A < x ? r[n * x + A] : 0;
+        }
+        ensureTempBufferSize(x) {
+          let t = this.tempSourceBuffer.length;
+          for (; t < x; ) t *= 2;
+          if (t !== this.tempSourceBuffer.length) {
+            let r = new Float32Array(t);
+            r.set(this.tempSourceBuffer), this.tempSourceBuffer = r;
+          }
+        }
+        async add(x) {
+          if (this.sourceSampleRate === null) {
+            this.sourceSampleRate = x.sampleRate, this.sourceNumberOfChannels = x.numberOfChannels, this.startTime = x.timestamp;
+            let a = Math.ceil(this.targetSampleRate / this.sourceSampleRate);
+            this.bufferCapacityInFrames = this.bufferSizeInFrames + a, this.outputBuffer = new Float32Array(this.bufferCapacityInFrames * this.targetNumberOfChannels), this.tempSourceBuffer = new Float32Array(this.sourceSampleRate * this.sourceNumberOfChannels), this.doChannelMixerSetup();
+          }
+          l(this.startTime !== null);
+          let t = x.numberOfFrames * x.numberOfChannels;
+          this.ensureTempBufferSize(t);
+          let r = x.allocationSize({ planeIndex: 0, format: "f32" }), n = new Float32Array(this.tempSourceBuffer.buffer, 0, r / 4);
+          x.copyTo(n, { planeIndex: 0, format: "f32" });
+          let A = Math.round((x.timestamp - this.startTime) * this.sourceSampleRate), i = A + x.numberOfFrames, s = Math.floor((A - 1) * this.targetSampleRate / this.sourceSampleRate) + 1, o = Math.ceil(i * this.targetSampleRate / this.sourceSampleRate);
+          for (let a = s; a < o; a++) {
+            if (a < this.bufferStartFrame) continue;
+            for (; a >= this.bufferStartFrame + this.bufferCapacityInFrames; ) await this.finalizeCurrentBuffer(), this.bufferStartFrame += this.bufferSizeInFrames;
+            let F = a - this.bufferStartFrame;
+            l(F < this.bufferCapacityInFrames);
+            let c = a * this.sourceSampleRate / this.targetSampleRate - A, v = Math.floor(c), D = Math.ceil(c), f = c - v;
+            for (let d = 0; d < this.targetNumberOfChannels; d++) {
+              let u = 0, B = 0;
+              v >= 0 && v < x.numberOfFrames && (u = this.channelMixer(n, v, d)), D >= 0 && D < x.numberOfFrames && (B = this.channelMixer(n, D, d));
+              let h = u + f * (B - u), m = F * this.targetNumberOfChannels + d;
+              this.outputBuffer[m] += h;
+            }
+            this.maxWrittenFrame === null ? this.maxWrittenFrame = F : this.maxWrittenFrame = Math.max(this.maxWrittenFrame, F);
+          }
+        }
+        async finalizeCurrentBuffer() {
+          if (this.maxWrittenFrame === null) return;
+          l(this.startTime !== null);
+          let x = Math.min(this.maxWrittenFrame + 1, this.bufferSizeInFrames) * this.targetNumberOfChannels, t = new Float32Array(x);
+          t.set(this.outputBuffer.subarray(0, x));
+          let r = new T({ format: "f32", sampleRate: this.targetSampleRate, numberOfChannels: this.targetNumberOfChannels, timestamp: this.startTime + this.bufferStartFrame / this.targetSampleRate, data: t, _doNotCopy: true });
+          await this.onSample(r), this.outputBuffer.copyWithin(0, this.bufferSizeInSamples), this.outputBuffer.fill(0, this.outputBuffer.length - this.bufferSizeInSamples), this.maxWrittenFrame = this.maxWrittenFrame >= this.bufferSizeInFrames ? this.maxWrittenFrame - this.bufferSizeInFrames : null;
+        }
+        async finalize() {
+          for (; this.maxWrittenFrame !== null; ) await this.finalizeCurrentBuffer(), this.bufferStartFrame += this.bufferSizeInFrames;
+        }
+      };
+      ie = (e8) => e8 === 0 ? null : e8 === 1 ? 192 : e8 >= 2 && e8 <= 5 ? 144 * 2 ** e8 : e8 === 6 ? "uncommon-u8" : e8 === 7 ? "uncommon-u16" : e8 >= 8 && e8 <= 15 ? 2 ** e8 : null;
+      se = (e8) => {
+        let x = 0, t = new k(X(e8, 1));
+        for (; t.readBits(1) === 1; ) x++;
+        if (x === 0) return t.readBits(7);
+        let r = [], n = x - 1, A = new k(X(e8, n)), i = 8 - x - 1;
+        for (let o = 0; o < i; o++) r.unshift(t.readBits(1));
+        for (let o = 0; o < n; o++) for (let a = 0; a < 8; a++) {
+          let F = A.readBits(1);
+          a < 2 || r.unshift(F);
+        }
+        return r.reduce((o, a, F) => o + a * 2 ** F, 0);
+      };
+      oe = (e8, x) => {
+        if (x === "uncommon-u16") return ax(e8) + 1;
+        if (x === "uncommon-u8") return G(e8) + 1;
+        if (typeof x == "number") return x;
+        V(x), l(false);
+      };
+      A0 = class e5 {
+        constructor(x, t, r, n, A) {
+          this.bytes = x, this.view = t, this.offset = r, this.start = n, this.end = A, this.bufferPos = n - r;
+        }
+        static tempFromBytes(x) {
+          return new e5(x, g(x), 0, 0, x.length);
+        }
+        get length() {
+          return this.end - this.start;
+        }
+        get filePos() {
+          return this.offset + this.bufferPos;
+        }
+        set filePos(x) {
+          this.bufferPos = x - this.offset;
+        }
+        get remainingLength() {
+          return Math.max(this.end - this.filePos, 0);
+        }
+        skip(x) {
+          this.bufferPos += x;
+        }
+        slice(x, t = this.end - x) {
+          if (x < this.start || x + t > this.end) throw new RangeError("Slicing outside of original slice.");
+          return new e5(this.bytes, this.view, this.offset, x, x + t);
+        }
+      };
+      Fx = (e8, x) => {
+        if (x < 0 || e8.filePos < e8.start || e8.filePos + x > e8.end) throw new RangeError(`Tried reading [${e8.filePos}, ${e8.filePos + x}), but slice is [${e8.start}, ${e8.end}). This is likely an internal error, please report it alongside the file that caused it.`);
+      };
+      X = (e8, x) => {
+        Fx(e8, x);
+        let t = e8.bytes.subarray(e8.bufferPos, e8.bufferPos + x);
+        return e8.bufferPos += x, t;
+      };
+      G = (e8) => (Fx(e8, 1), e8.view.getUint8(e8.bufferPos++));
+      ax = (e8) => {
+        Fx(e8, 2);
+        let x = e8.view.getUint16(e8.bufferPos, false);
+        return e8.bufferPos += 2, x;
+      };
+      fx = (e8) => {
+        let x = 0;
+        for (let t = 0; t < 4; t++) {
+          x <<= 7;
+          let r = G(e8);
+          if (x |= r & 127, (r & 128) === 0) break;
+        }
+        return x;
+      };
+      ae = (e8) => {
+        if (G(e8) !== 3) throw new Error("Invalid esds: expected ES_Descriptor.");
+        fx(e8), e8.skip(2);
+        let t = G(e8), r = (t & 128) !== 0, n = (t & 64) !== 0, A = (t & 32) !== 0;
+        if (r && e8.skip(2), n) {
+          let c = G(e8);
+          e8.skip(c);
+        }
+        if (A && e8.skip(2), G(e8) !== 4) throw new Error("Invalid esds: expected DecoderConfigDescriptor.");
+        let s = fx(e8), o = e8.filePos, a = G(e8);
+        e8.skip(12);
+        let F = null;
+        if (s > e8.filePos - o) {
+          if (G(e8) !== 5) throw new Error("Invalid esds: expected DecoderSpecificInfo.");
+          let v = fx(e8);
+          F = X(e8, v);
+        }
+        return { objectTypeIndication: a, decoderSpecificInfo: F };
+      };
+      i0 = class {
+        constructor() {
+          this._connectedTrack = null, this._closingPromise = null, this._nominalBitrate = null;
+        }
+        _ensureValidAdd() {
+          if (!this._connectedTrack) throw new Error("Source is not connected to an output track.");
+          if (this._connectedTrack.output.state === "canceled") throw new Error("Output has been canceled.");
+          if (this._connectedTrack.output.state === "finalizing" || this._connectedTrack.output.state === "finalized") throw new Error("Output has been finalized.");
+          if (this._connectedTrack.output.state === "pending") throw new Error("Output has not started.");
+          if (this._closingPromise) throw new Error("Source is closed.");
+        }
+        async _start() {
+        }
+        async _flushAndClose(x) {
+        }
+        close() {
+          if (this._closingPromise) return;
+          let x = this._connectedTrack;
+          if (!x) throw new Error("Cannot call close without connecting the source to an output track.");
+          if (x.output.state === "pending") throw new Error("Cannot call close before output has been started.");
+          this._closingPromise = (async () => {
+            await this._flushAndClose(false), !(x.output.state === "finalizing" || x.output.state === "finalized") && await x.output._muxer.onTrackClose(x);
+          })(), this._closingPromise.catch(() => {
+          });
+        }
+        async _flushOrWaitForOngoingClose(x) {
+          return this._closingPromise ??= this._flushAndClose(x);
+        }
+      };
+      c0 = class extends i0 {
+        constructor(x) {
+          if (super(), !t0.includes(x)) throw new TypeError(`Invalid video codec '${x}'. Must be one of: ${t0.join(", ")}.`);
+          this._codec = x;
+        }
+      };
+      J = class extends i0 {
+        constructor(x) {
+          if (super(), !U.includes(x)) throw new TypeError(`Invalid audio codec '${x}'. Must be one of: ${U.join(", ")}.`);
+          this._codec = x;
+        }
+      };
+      cx = 2048;
+      g0 = class {
+        setError(x) {
+          this.errorSet || (this.error = x, this.errorSet = true);
+        }
+        constructor(x, t) {
+          this.source = x, this.encodingConfig = t, this.ensureEncoderPromise = null, this.encoderInitialized = false, this.encoder = null, this.muxer = null, this.lastNumberOfChannels = null, this.lastSampleRate = null, this.addMutex = new O(), this.isPcmEncoder = false, this.outputSampleSize = null, this.writeOutputValue = null, this.pcmMeta = null, this.pcmStartTimestamp = 0, this.pcmEmittedFrames = 0, this.pcmReadBuffer = new ArrayBuffer(0), this.pcmScratchView = null, this.pcmScratchFrames = 0, this.customEncoder = null, this.customEncoderCallSerializer = new v0(), this.customEncoderQueueSize = 0, this.lastEndSampleIndex = null, this.resampler = null, this.error = null, this.errorSet = false, this.lastMuxerPromise = Promise.resolve(), this.closed = false;
+        }
+        async add(x, t) {
+          let r = null;
+          try {
+            if (this.checkForEncoderError(), r = await this.addMutex.acquire(), this.closed) return;
+            if (this.lastNumberOfChannels !== null && this.lastSampleRate !== null) {
+              if (x.numberOfChannels !== this.lastNumberOfChannels || x.sampleRate !== this.lastSampleRate) throw new Error(`Audio parameters must remain constant. Expected ${this.lastNumberOfChannels} channels at ${this.lastSampleRate} Hz, got ${x.numberOfChannels} channels at ${x.sampleRate} Hz.`);
+            } else this.lastNumberOfChannels = x.numberOfChannels, this.lastSampleRate = x.sampleRate;
+            let n = this.encodingConfig;
+            n.transform?.numberOfChannels !== void 0 || n.transform?.sampleRate !== void 0 ? (this.resampler || (this.resampler = new j0({ targetNumberOfChannels: n.transform.numberOfChannels ?? x.numberOfChannels, targetSampleRate: n.transform.sampleRate ?? x.sampleRate, onSample: async (i) => {
+              await this.processAndEncode(i, true);
+            } })), await this.resampler.add(x)) : await this.processAndEncode(x, t);
+          } finally {
+            r?.(), t && x.close();
+          }
+        }
+        async processAndEncode(x, t) {
+          let r = this.encodingConfig;
+          if (r.transform?.sampleFormat !== void 0 && Jx(x.format) !== r.transform.sampleFormat) {
+            let n = Qx(x, r.transform.sampleFormat);
+            t && x.close(), x = n, t = true;
+          }
+          if (r.transform?.process) try {
+            let n = r.transform.process(x);
+            if ($(n) && (n = await n), n === null) return;
+            Array.isArray(n) || (n = [n]);
+            try {
+              for (let A of n) if (!(A instanceof T)) throw new TypeError("The audio process function must return an AudioSample, null, or an array of AudioSamples.");
+              for (let A of n) await this.encodeSample(A, A !== x);
+            } finally {
+              for (let A of n) A instanceof T && A !== x && A.close();
+            }
+          } finally {
+            t && x.close();
+          }
+          else await this.encodeSample(x, t);
+        }
+        async encodeSample(x, t) {
+          try {
+            if (x.numberOfFrames === 0 || (this.encoderInitialized || (this.ensureEncoderPromise || this.ensureEncoder(x), this.encoderInitialized || await this.ensureEncoderPromise), l(this.encoderInitialized), this.closed)) return;
+            {
+              let r = Math.round(x.timestamp * x.sampleRate), n = Math.round((x.timestamp + x.duration) * x.sampleRate);
+              if (this.lastEndSampleIndex === null) this.lastEndSampleIndex = n;
+              else {
+                let A = r - this.lastEndSampleIndex;
+                if (A >= 64) {
+                  let i = M(x.format) * x.numberOfChannels, s = new Uint8Array(i * Math.min(A, x.sampleRate));
+                  (x.format === "u8" || x.format === "u8-planar") && s.fill(2 ** 7);
+                  let o = A;
+                  for (; o > 0; ) {
+                    let a = Math.min(o, x.sampleRate), F = new T({ data: s.subarray(0, i * a), _doNotCopy: true, format: x.format, sampleRate: x.sampleRate, numberOfChannels: x.numberOfChannels, numberOfFrames: a, timestamp: this.lastEndSampleIndex / x.sampleRate });
+                    await this.encodeSample(F, true), o -= a;
+                  }
+                }
+                this.lastEndSampleIndex += x.numberOfFrames;
+              }
+            }
+            if (this.encodingConfig.onEncodedSample?.(x), this.customEncoder) {
+              this.customEncoderQueueSize++;
+              let r = x.clone(), n = this.customEncoderCallSerializer.call(() => this.customEncoder.encode(r)).catch((A) => this.setError(A)).finally(() => {
+                this.customEncoderQueueSize--, r.close();
+              });
+              this.customEncoderQueueSize >= 4 && await n, await this.lastMuxerPromise;
+            } else if (this.isPcmEncoder) await this.doPcmEncoding(x, t);
+            else {
+              l(this.encoder), this.checkForEncoderError();
+              let r = x.toAudioData();
+              try {
+                this.encoder.encode(r);
+              } finally {
+                r.close();
+              }
+              t && x.close(), this.encoder.encodeQueueSize >= 4 && await new Promise((n) => this.encoder.addEventListener("dequeue", n, { once: true })), await this.lastMuxerPromise;
+            }
+          } finally {
+            t && x.close();
+          }
+        }
+        async doPcmEncoding(x, t) {
+          l(this.outputSampleSize), l(this.writeOutputValue);
+          let { numberOfChannels: r, numberOfFrames: n, sampleRate: A, timestamp: i } = x;
+          this.pcmMeta || (this.pcmMeta = { decoderConfig: { codec: this.encodingConfig.codec, numberOfChannels: r, sampleRate: A } }, this.pcmStartTimestamp = i);
+          let s = x.format === "s32" || x.format === "s32-planar", o = s ? "s32" : "f32", a = s ? 1 / 2147483648 : 1, F = x.allocationSize({ planeIndex: 0, format: o });
+          this.pcmReadBuffer.byteLength < F && (this.pcmReadBuffer = new ArrayBuffer(F));
+          let c = s ? new Int32Array(this.pcmReadBuffer, 0, F / 4) : new Float32Array(this.pcmReadBuffer, 0, F / 4);
+          x.copyTo(c, { planeIndex: 0, format: o }), t && x.close();
+          let v = 0;
+          for (; v < n; ) {
+            this.pcmScratchView ??= new DataView(new ArrayBuffer(cx * r * this.outputSampleSize));
+            let D = Math.min(cx - this.pcmScratchFrames, n - v), f = this.pcmScratchFrames * r, d = v * r;
+            for (let u = 0; u < D * r; u++) this.writeOutputValue(this.pcmScratchView, (f + u) * this.outputSampleSize, c[d + u] * a);
+            this.pcmScratchFrames += D, v += D, this.pcmScratchFrames === cx && await this.emitPcmScratchPacket();
+          }
+        }
+        async emitPcmScratchPacket() {
+          l(this.outputSampleSize), l(this.pcmScratchView), l(this.pcmMeta?.decoderConfig);
+          let { numberOfChannels: x, sampleRate: t } = this.pcmMeta.decoderConfig, r = this.pcmScratchFrames * x * this.outputSampleSize, n = new S(new Uint8Array(this.pcmScratchView.buffer, 0, r), "key", this.pcmStartTimestamp + this.pcmEmittedFrames / t, this.pcmScratchFrames / t);
+          this.pcmEmittedFrames += this.pcmScratchFrames, this.pcmScratchView = null, this.pcmScratchFrames = 0, this.encodingConfig.onEncodedPacket?.(n, this.pcmMeta), await this.muxer.addEncodedAudioPacket(this.source._connectedTrack, n, this.pcmMeta);
+        }
+        ensureEncoder(x) {
+          this.ensureEncoderPromise = (async () => {
+            let { format: t, numberOfChannels: r, sampleRate: n, timestamp: A } = x, i = re(this.encodingConfig.quality, this.encodingConfig.bitrate), s = te({ numberOfChannels: r, sampleRate: n, ...this.encodingConfig, quality: i });
+            this.encodingConfig.onEncoderConfig?.(s), this.source._nominalBitrate = s.bitrate ?? null;
+            let o = C0.find((a) => a.supports(this.encodingConfig.codec, s));
+            if (o) this.customEncoder = new o(), this.customEncoder.codec = this.encodingConfig.codec, this.customEncoder.config = s, this.customEncoder.onPacket = (a, F) => {
+              if (!(a instanceof S)) throw new TypeError("The first argument passed to onPacket must be an EncodedPacket.");
+              if (F !== void 0 && (!F || typeof F != "object")) throw new TypeError("The second argument passed to onPacket must be an object or undefined.");
+              this.encodingConfig.onEncodedPacket?.(a, F), this.lastMuxerPromise = this.muxer.addEncodedAudioPacket(this.source._connectedTrack, a, F).catch((c) => {
+                this.setError(c);
+              });
+            }, this.customEncoder.onError = (a) => {
+              this.setError(a);
+            }, await this.customEncoder.init();
+            else if (q.includes(this.encodingConfig.codec)) this.initPcmEncoder();
+            else {
+              if (typeof AudioEncoder > "u") throw new Error(jx("AudioEncoder"));
+              let a;
+              try {
+                a = (await AudioEncoder.isConfigSupported(s)).supported ?? false;
+              } catch {
+                a = false;
+              }
+              if (!a) throw new Error(`This specific encoder configuration (${s.codec}, ${s.bitrate} bps, ${s.numberOfChannels} channels, ${s.sampleRate} Hz) is not supported in this environment. Consider using another codec or changing your audio parameters.`);
+              let c = await Xe(this.encodingConfig.codec, s.codec) / s.sampleRate, v = 0, D = new Error("Encoding error").stack;
+              this.encoder = new AudioEncoder({ output: (f, d) => {
+                try {
+                  if (d?.decoderConfig && (fe(this.encodingConfig.codec, s, d.decoderConfig), this.encodingConfig.codec === "opus" && d.decoderConfig.description)) {
+                    let B = R(d.decoderConfig.description);
+                    v = Vx(B).preSkip / ce;
+                  }
+                  let u = S.fromEncodedChunk(f);
+                  u = u.clone({ timestamp: X0(u.timestamp - c - v, s.sampleRate), duration: f.duration != null ? X0(u.duration, s.sampleRate) : void 0 }), B0() && (v = 0), this.encodingConfig.onEncodedPacket?.(u, d), this.lastMuxerPromise = this.muxer.addEncodedAudioPacket(this.source._connectedTrack, u, d).catch((B) => {
+                    this.setError(B);
+                  });
+                } catch (u) {
+                  this.setError(u);
+                }
+              }, error: (f) => {
+                f.stack = D, this.setError(f);
+              } }), this.encoder.configure(s), this.encodingConfig.codec === "aac" && W() && Fe(this.encoder, t, r, n, A);
+            }
+            l(this.source._connectedTrack), this.muxer = this.source._connectedTrack.output._muxer, this.encoderInitialized = true;
+          })(), this.ensureEncoderPromise.catch((t) => this.setError(t));
+        }
+        initPcmEncoder() {
+          this.isPcmEncoder = true;
+          let x = this.encodingConfig.codec, { dataType: t, sampleSize: r, littleEndian: n } = le(x);
+          switch (this.outputSampleSize = r, r) {
+            case 1:
+              t === "unsigned" ? this.writeOutputValue = (A, i, s) => A.setUint8(i, b(Math.round(s * 128) + 128, 0, 255)) : t === "signed" ? this.writeOutputValue = (A, i, s) => {
+                A.setInt8(i, b(Math.round(s * 128), -128, 127));
+              } : t === "ulaw" ? this.writeOutputValue = (A, i, s) => {
+                let o = b(Math.round(s * 32768), -32768, 32767);
+                A.setUint8(i, zx(o));
+              } : t === "alaw" ? this.writeOutputValue = (A, i, s) => {
+                let o = b(Math.round(s * 32768), -32768, 32767);
+                A.setUint8(i, Ux(o));
+              } : l(false);
+              break;
+            case 2:
+              t === "unsigned" ? this.writeOutputValue = (A, i, s) => A.setUint16(i, b(Math.round(s * 32768) + 32768, 0, 65535), n) : t === "signed" ? this.writeOutputValue = (A, i, s) => A.setInt16(i, b(Math.round(s * 32768), -32768, 32767), n) : l(false);
+              break;
+            case 3:
+              t === "unsigned" ? this.writeOutputValue = (A, i, s) => h0(A, i, b(Math.round(s * 8388608) + 8388608, 0, 16777215), n) : t === "signed" ? this.writeOutputValue = (A, i, s) => px(A, i, b(Math.round(s * 8388608), -8388608, 8388607), n) : l(false);
+              break;
+            case 4:
+              t === "unsigned" ? this.writeOutputValue = (A, i, s) => A.setUint32(i, b(Math.round(s * 2147483648) + 2147483648, 0, 4294967295), n) : t === "signed" ? this.writeOutputValue = (A, i, s) => A.setInt32(i, b(Math.round(s * 2147483648), -2147483648, 2147483647), n) : t === "float" ? this.writeOutputValue = (A, i, s) => A.setFloat32(i, s, n) : l(false);
+              break;
+            case 8:
+              t === "float" ? this.writeOutputValue = (A, i, s) => A.setFloat64(i, s, n) : l(false);
+              break;
+            default:
+              V(r), l(false);
+          }
+        }
+        async flushAndClose(x) {
+          await this.ensureEncoderPromise?.catch(() => {
+          });
+          try {
+            if (!x) {
+              this.checkForEncoderError();
+              let t = await this.addMutex.acquire();
+              try {
+                this.resampler && await this.resampler.finalize(), this.pcmScratchFrames > 0 && await this.emitPcmScratchPacket();
+              } finally {
+                t();
+              }
+            }
+            this.closed = true, x || (this.customEncoder ? this.customEncoderCallSerializer.call(() => this.customEncoder.flush()).catch((t) => this.setError(t)) : this.encoder && await this.encoder.flush());
+          } finally {
+            this.closed = true, this.resampler = null, this.customEncoder ? await this.customEncoderCallSerializer.call(() => this.customEncoder.close()).catch((t) => this.setError(t)) : this.encoder && this.encoder.state !== "closed" && this.encoder.close();
+          }
+          x || (await this.lastMuxerPromise, this.checkForEncoderError());
+        }
+        getQueueSize() {
+          return this.customEncoder ? this.addMutex.pending + this.customEncoderQueueSize : this.isPcmEncoder ? this.addMutex.pending : this.addMutex.pending + (this.encoder?.encodeQueueSize ?? 0);
+        }
+        checkForEncoderError() {
+          if (this.errorSet) throw this.error;
+        }
+      };
+      lx = /* @__PURE__ */ new Map();
+      Xe = (e8, x) => {
+        let t = lx.get(x);
+        return t || (t = (async () => {
+          let A = { codec: x, numberOfChannels: 1, sampleRate: 48e3, ...E0(e8) }, i = 4096, s = 2 * i, o = "f32-planar", a = [], F = null, c = null, v = -1 / 0, D = 0, f = null, d = new AudioEncoder({ output: (h, m) => {
+            m?.decoderConfig && (F ??= m.decoderConfig), a.push(h);
+          }, error: (h) => {
+            f ??= h;
+          } }), u = new AudioDecoder({ output: (h) => {
+            let m = new Float32Array(h.numberOfFrames);
+            h.copyTo(m, { planeIndex: 0, format: o }), h.close();
+            for (let p = 0; p < m.length; p++) m[p] > v && (v = m[p], c = D + p);
+            D += m.length;
+          }, error: (h) => {
+            f ??= h;
+          } });
+          try {
+            d.configure(A), e8 === "aac" && W() && Fe(d, o, 1, 48e3, 0);
+            let h = new Float32Array(1 * s);
+            h[i] = 1;
+            let m = new AudioData({ data: h, format: o, numberOfChannels: 1, numberOfFrames: s, sampleRate: 48e3, timestamp: 0 });
+            d.encode(m), m.close(), await d.flush(), l(F), fe(e8, A, F), u.configure(F);
+            for (let p of a) u.decode(p);
+            await u.flush();
+          } catch (h) {
+            throw f ?? h;
+          } finally {
+            d.state !== "closed" && d.close(), u.state !== "closed" && u.close();
+          }
+          l(c !== null);
+          let B = Math.round(a[0].timestamp / 1e6 * 48e3);
+          return c - i + B;
+        })(), lx.set(x, t), t.catch(() => lx.delete(x)), t);
+      };
+      Fe = (e8, x, t, r, n) => {
+        let i = M(x), s = new Uint8Array(i * 1024 * t);
+        (x === "u8" || x === "u8-planar") && s.fill(2 ** 7);
+        let o = new AudioData({ data: s, format: x, numberOfChannels: t, numberOfFrames: 1024, sampleRate: r, timestamp: Math.round(1e6 * (n - 1024 / r)) });
+        e8.encode(o), o.close();
+      };
+      fe = (e8, x, t) => {
+        if (e8 === "aac") {
+          if (t.description && t.description.byteLength > 0 && R(t.description)[0] === 3) {
+            let { decoderSpecificInfo: n } = ae(A0.tempFromBytes(R(t.description)));
+            t.description = n ?? void 0;
+          }
+          let r = false;
+          if (!t.description || t.description.byteLength < 2 ? r = true : r = Mx(R(t.description)).objectType === 0, r) {
+            let n = Number(D0(x.codec.split(".")));
+            t.description = qx({ objectType: n, outputNumberOfChannels: t.numberOfChannels, outputSampleRate: t.sampleRate, programConfigElement: null });
+          }
+        }
+      };
+      w0 = class extends J {
+        constructor(x) {
+          ix(x), super(x.codec), this._encoder = new g0(this, x);
+        }
+        add(x) {
+          if (!(x instanceof T)) throw new TypeError("audioSample must be an AudioSample.");
+          return this._ensureValidAdd(), this._encoder.add(x, false);
+        }
+        _flushAndClose(x) {
+          return this._encoder.flushAndClose(x);
+        }
+      };
+      k0 = class extends J {
+        constructor(x, t = {}) {
+          if (ix(x), typeof t != "object" || !t) throw new TypeError("options must be an object.");
+          if (t.startTimestamp !== void 0 && !Number.isFinite(t.startTimestamp)) throw new TypeError("options.startTimestamp, when provided, must be a finite number.");
+          super(x.codec), this._addMutex = new O(), this._encoder = new g0(this, x), this._accumulatedTime = t.startTimestamp ?? 0;
+        }
+        async add(x) {
+          if (!(x instanceof AudioBuffer)) throw new TypeError("audioBuffer must be an AudioBuffer.");
+          this._ensureValidAdd();
+          let t = T._fromAudioBuffer(x, this._accumulatedTime);
+          this._accumulatedTime += x.duration;
+          let r = await this._addMutex.acquire();
+          try {
+            for (let n of t) await this._encoder.add(n, true);
+          } finally {
+            r();
+          }
+        }
+        async _flushAndClose(x) {
+          return x || (await this._addMutex.acquire())(), this._encoder.flushAndClose(x);
+        }
+      };
+      l0 = class extends i0 {
+        constructor(x) {
+          if (super(), !r0.includes(x)) throw new TypeError(`Invalid subtitle codec '${x}'. Must be one of: ${r0.join(", ")}.`);
+          this._codec = x;
+        }
+      };
+      t0 = ["avc", "hevc", "vp9", "av1", "vp8", "prores"];
+      q = ["pcm-s16", "pcm-s16be", "pcm-s24", "pcm-s24be", "pcm-s32", "pcm-s32be", "pcm-f32", "pcm-f32be", "pcm-f64", "pcm-f64be", "pcm-u8", "pcm-s8", "ulaw", "alaw"];
+      ue = ["aac", "opus", "mp3", "vorbis", "flac", "ac3", "eac3", "dts", "truehd"];
+      U = [...ue, ...q];
+      r0 = ["webvtt"];
+      u0 = ["ap4x", "ap4h", "apch", "apcn", "apcs", "apco"];
+      ux = ["dtsc", "dtsh", "dtsl", "dtse"];
+      ne = (e8) => {
+        if (e8 === "aac") return "mp4a.40.2";
+        if (e8 === "mp3") return "mp3";
+        if (e8 === "opus") return "opus";
+        if (e8 === "vorbis") return "vorbis";
+        if (e8 === "flac") return "flac";
+        if (e8 === "ac3") return "ac-3";
+        if (e8 === "eac3") return "ec-3";
+        if (e8 === "dts") return "dtsc";
+        if (e8 === "truehd") return "mlpa";
+        if (q.includes(e8)) return e8;
+        throw new TypeError(`Unhandled codec '${e8}'.`);
+      };
+      ce = 48e3;
+      de = /^pcm-([usf])(\d+)(be)?$/;
+      le = (e8) => {
+        if (l(q.includes(e8)), e8 === "ulaw") return { dataType: "ulaw", sampleSize: 1, littleEndian: true, silentValue: 255 };
+        if (e8 === "alaw") return { dataType: "alaw", sampleSize: 1, littleEndian: true, silentValue: 213 };
+        let x = de.exec(e8);
+        l(x);
+        let t;
+        x[1] === "u" ? t = "unsigned" : x[1] === "s" ? t = "signed" : t = "float";
+        let r = Number(x[2]) / 8, n = x[3] !== "be", A = e8 === "pcm-u8" ? 2 ** 7 : 0;
+        return { dataType: t, sampleSize: r, littleEndian: n, silentValue: A };
+      };
+      p0 = (e8) => e8.startsWith("avc1") || e8.startsWith("avc3") ? "avc" : e8.startsWith("hev1") || e8.startsWith("hvc1") ? "hevc" : e8 === "vp8" ? "vp8" : e8.startsWith("vp09") ? "vp9" : e8.startsWith("av01") ? "av1" : u0.includes(e8) ? "prores" : e8 === "mp3" || e8 === "mp4a.69" || e8 === "mp4a.6B" || e8 === "mp4a.6b" || e8 === "mp4a.40.34" ? "mp3" : e8.startsWith("mp4a.40.") || e8 === "mp4a.67" ? "aac" : e8 === "opus" || e8 === "Opus" ? "opus" : e8 === "vorbis" ? "vorbis" : e8 === "flac" || e8 === "fLaC" ? "flac" : e8 === "ac-3" || e8 === "ac3" ? "ac3" : e8 === "ec-3" || e8 === "eac3" ? "eac3" : ux.includes(e8) ? "dts" : e8 === "mlpa" ? "truehd" : e8 === "ulaw" ? "ulaw" : e8 === "alaw" ? "alaw" : de.test(e8) ? e8 : e8 === "webvtt" ? "webvtt" : null;
+      E0 = (e8) => e8 === "aac" ? { aac: { format: "aac" } } : e8 === "opus" ? { opus: { format: "opus" } } : {};
+      Je = ["avc1", "avc3", "hev1", "hvc1", "vp8", "vp09", "av01", ...u0];
+      Qe = /^(avc1|avc3)\.[0-9a-fA-F]{6}$/;
+      Ye = /^(hev1|hvc1)\.(?:[ABC]?\d+)\.[0-9a-fA-F]{1,8}\.[LH]\d+(?:\.[0-9a-fA-F]{1,2}){0,6}$/;
+      Ze = /^vp09(?:\.\d{2}){3}(?:(?:\.\d{2}){5})?$/;
+      xt = /^av01\.\d\.\d{2}[MH]\.\d{2}(?:\.\d\.\d{3}\.\d{2}\.\d{2}\.\d{2}\.\d)?$/;
+      ve = (e8, x) => {
+        if (!e8) throw new TypeError("Video chunk metadata must be provided.");
+        if (typeof e8 != "object") throw new TypeError("Video chunk metadata must be an object.");
+        if (!e8.decoderConfig) throw new TypeError("Video chunk metadata must include a decoder configuration.");
+        if (typeof e8.decoderConfig != "object") throw new TypeError("Video chunk metadata decoder configuration must be an object.");
+        if (typeof e8.decoderConfig.codec != "string") throw new TypeError("Video chunk metadata decoder configuration must specify a codec string.");
+        if (!Je.some((t) => e8.decoderConfig.codec.startsWith(t))) throw new TypeError("Video chunk metadata decoder configuration codec string must be a valid video codec string as specified in the Mediabunny Codec Registry.");
+        if (!Number.isInteger(e8.decoderConfig.codedWidth) || e8.decoderConfig.codedWidth <= 0) throw new TypeError("Video chunk metadata decoder configuration must specify a valid codedWidth (positive integer).");
+        if (!Number.isInteger(e8.decoderConfig.codedHeight) || e8.decoderConfig.codedHeight <= 0) throw new TypeError("Video chunk metadata decoder configuration must specify a valid codedHeight (positive integer).");
+        if (e8.decoderConfig.displayAspectWidth !== void 0 && (!Number.isInteger(e8.decoderConfig.displayAspectWidth) || e8.decoderConfig.displayAspectWidth <= 0)) throw new TypeError("Video chunk metadata decoder configuration displayAspectWidth, when defined, must be a positive integer.");
+        if (e8.decoderConfig.displayAspectHeight !== void 0 && (!Number.isInteger(e8.decoderConfig.displayAspectHeight) || e8.decoderConfig.displayAspectHeight <= 0)) throw new TypeError("Video chunk metadata decoder configuration displayAspectHeight, when defined, must be a positive integer.");
+        if (e8.decoderConfig.displayAspectWidth !== void 0 != (e8.decoderConfig.displayAspectHeight !== void 0)) throw new TypeError("Video chunk metadata decoder configuration must specify both displayAspectWidth and displayAspectHeight, or neither.");
+        if (e8.decoderConfig.description !== void 0 && !F0(e8.decoderConfig.description)) throw new TypeError("Video chunk metadata decoder configuration description, when defined, must be an ArrayBuffer or an ArrayBuffer view.");
+        if (e8.decoderConfig.colorSpace !== void 0) {
+          let { colorSpace: t } = e8.decoderConfig;
+          if (typeof t != "object") throw new TypeError("Video chunk metadata decoder configuration colorSpace, when provided, must be an object.");
+          let r = Object.keys(N0);
+          if (t.primaries != null && !r.includes(t.primaries)) throw new TypeError(`Video chunk metadata decoder configuration colorSpace primaries, when defined, must be one of ${r.join(", ")}.`);
+          let n = Object.keys(H0);
+          if (t.transfer != null && !n.includes(t.transfer)) throw new TypeError(`Video chunk metadata decoder configuration colorSpace transfer, when defined, must be one of ${n.join(", ")}.`);
+          let A = Object.keys(W0);
+          if (t.matrix != null && !A.includes(t.matrix)) throw new TypeError(`Video chunk metadata decoder configuration colorSpace matrix, when defined, must be one of ${A.join(", ")}.`);
+          if (t.fullRange != null && typeof t.fullRange != "boolean") throw new TypeError("Video chunk metadata decoder configuration colorSpace fullRange, when defined, must be a boolean.");
+        }
+        if (e8.decoderConfig.codec.startsWith("avc1") || e8.decoderConfig.codec.startsWith("avc3")) {
+          if (!Qe.test(e8.decoderConfig.codec)) throw new TypeError("Video chunk metadata decoder configuration codec string for AVC must be a valid AVC codec string as specified in Section 3.4 of RFC 6381.");
+        } else if (e8.decoderConfig.codec.startsWith("hev1") || e8.decoderConfig.codec.startsWith("hvc1")) {
+          if (!Ye.test(e8.decoderConfig.codec)) throw new TypeError("Video chunk metadata decoder configuration codec string for HEVC must be a valid HEVC codec string as specified in Section E.3 of ISO 14496-15.");
+        } else if (e8.decoderConfig.codec.startsWith("vp8")) {
+          if (e8.decoderConfig.codec !== "vp8") throw new TypeError('Video chunk metadata decoder configuration codec string for VP8 must be "vp8".');
+        } else if (e8.decoderConfig.codec.startsWith("vp09")) {
+          if (!Ze.test(e8.decoderConfig.codec)) throw new TypeError('Video chunk metadata decoder configuration codec string for VP9 must be a valid VP9 codec string as specified in Section "Codecs Parameter String" of https://www.webmproject.org/vp9/mp4/.');
+        } else if (e8.decoderConfig.codec.startsWith("av01")) {
+          if (!xt.test(e8.decoderConfig.codec)) throw new TypeError('Video chunk metadata decoder configuration codec string for AV1 must be a valid AV1 codec string as specified in Section "Codecs Parameter String" of https://aomediacodec.github.io/av1-isobmff/.');
+        } else if (u0.some((t) => e8.decoderConfig.codec.startsWith(t)) && !u0.some((t) => e8.decoderConfig.codec === t)) throw new TypeError(`Video chunk metadata decoder configuration codec string for ProRes must be one of the valid ProRes four-character codes: ${u0.join(", ")}.`);
+        if (x !== null && p0(e8.decoderConfig.codec) !== x) throw new TypeError(`Video chunk metadata decoder configuration codec string '${e8.decoderConfig.codec}' does not fit to the track codec '${x}'.`);
+      };
+      et = ["mp4a", "mp3", "opus", "vorbis", "flac", "ulaw", "alaw", "pcm", "ac-3", "ec-3", "dts", "mlpa"];
+      d0 = (e8, x) => {
+        if (!e8) throw new TypeError("Audio chunk metadata must be provided.");
+        if (typeof e8 != "object") throw new TypeError("Audio chunk metadata must be an object.");
+        if (!e8.decoderConfig) throw new TypeError("Audio chunk metadata must include a decoder configuration.");
+        if (typeof e8.decoderConfig != "object") throw new TypeError("Audio chunk metadata decoder configuration must be an object.");
+        if (typeof e8.decoderConfig.codec != "string") throw new TypeError("Audio chunk metadata decoder configuration must specify a codec string.");
+        if (!et.some((t) => e8.decoderConfig.codec.startsWith(t))) throw new TypeError("Audio chunk metadata decoder configuration codec string must be a valid audio codec string as specified in the Mediabunny Codec Registry.");
+        if (!Number.isInteger(e8.decoderConfig.sampleRate) || e8.decoderConfig.sampleRate <= 0) throw new TypeError("Audio chunk metadata decoder configuration must specify a valid sampleRate (positive integer).");
+        if (!Number.isInteger(e8.decoderConfig.numberOfChannels) || e8.decoderConfig.numberOfChannels <= 0) throw new TypeError("Audio chunk metadata decoder configuration must specify a valid numberOfChannels (positive integer).");
+        if (e8.decoderConfig.description !== void 0 && !F0(e8.decoderConfig.description)) throw new TypeError("Audio chunk metadata decoder configuration description, when defined, must be an ArrayBuffer or an ArrayBuffer view.");
+        if (e8.decoderConfig.codec.startsWith("mp4a") && e8.decoderConfig.codec !== "mp4a.69" && e8.decoderConfig.codec !== "mp4a.6B" && e8.decoderConfig.codec !== "mp4a.6b") {
+          if (!["mp4a.40.2", "mp4a.40.02", "mp4a.40.5", "mp4a.40.05", "mp4a.40.29", "mp4a.40.42", "mp4a.67"].includes(e8.decoderConfig.codec)) throw new TypeError("Audio chunk metadata decoder configuration codec string for AAC must be a valid AAC codec string as specified in https://www.w3.org/TR/webcodecs-aac-codec-registration/.");
+        } else if (e8.decoderConfig.codec.startsWith("mp3") || e8.decoderConfig.codec.startsWith("mp4a")) {
+          if (e8.decoderConfig.codec !== "mp3" && e8.decoderConfig.codec !== "mp4a.69" && e8.decoderConfig.codec !== "mp4a.6B" && e8.decoderConfig.codec !== "mp4a.6b") throw new TypeError('Audio chunk metadata decoder configuration codec string for MP3 must be "mp3", "mp4a.69" or "mp4a.6B".');
+        } else if (e8.decoderConfig.codec.startsWith("opus")) {
+          if (e8.decoderConfig.codec !== "opus") throw new TypeError('Audio chunk metadata decoder configuration codec string for Opus must be "opus".');
+          if (e8.decoderConfig.description && e8.decoderConfig.description.byteLength < 18) throw new TypeError("Audio chunk metadata decoder configuration description, when specified, is expected to be an Identification Header as specified in Section 5.1 of RFC 7845.");
+        } else if (e8.decoderConfig.codec.startsWith("vorbis")) {
+          if (e8.decoderConfig.codec !== "vorbis") throw new TypeError('Audio chunk metadata decoder configuration codec string for Vorbis must be "vorbis".');
+          if (!e8.decoderConfig.description) throw new TypeError("Audio chunk metadata decoder configuration for Vorbis must include a description, which is expected to adhere to the format described in https://www.w3.org/TR/webcodecs-vorbis-codec-registration/.");
+        } else if (e8.decoderConfig.codec.startsWith("flac")) {
+          if (e8.decoderConfig.codec !== "flac") throw new TypeError('Audio chunk metadata decoder configuration codec string for FLAC must be "flac".');
+          if (!e8.decoderConfig.description || e8.decoderConfig.description.byteLength < 42) throw new TypeError("Audio chunk metadata decoder configuration for FLAC must include a description, which is expected to adhere to the format described in https://www.w3.org/TR/webcodecs-flac-codec-registration/.");
+        } else if (e8.decoderConfig.codec.startsWith("ac-3") || e8.decoderConfig.codec.startsWith("ac3")) {
+          if (e8.decoderConfig.codec !== "ac-3") throw new TypeError('Audio chunk metadata decoder configuration codec string for AC-3 must be "ac-3".');
+        } else if (e8.decoderConfig.codec.startsWith("ec-3") || e8.decoderConfig.codec.startsWith("eac3")) {
+          if (e8.decoderConfig.codec !== "ec-3") throw new TypeError('Audio chunk metadata decoder configuration codec string for EC-3 must be "ec-3".');
+        } else if (e8.decoderConfig.codec.startsWith("dts")) {
+          if (!ux.includes(e8.decoderConfig.codec)) throw new TypeError(`Audio chunk metadata decoder configuration codec string for DTS must be one of the following four-character codes: ${ux.join(", ")}.`);
+        } else if (e8.decoderConfig.codec.startsWith("mlpa")) {
+          if (e8.decoderConfig.codec !== "mlpa") throw new TypeError('Audio chunk metadata decoder configuration codec string for TrueHD must be "mlpa".');
+        } else if ((e8.decoderConfig.codec.startsWith("pcm") || e8.decoderConfig.codec.startsWith("ulaw") || e8.decoderConfig.codec.startsWith("alaw")) && !q.includes(e8.decoderConfig.codec)) throw new TypeError(`Audio chunk metadata decoder configuration codec string for PCM must be one of the supported PCM codecs (${q.join(", ")}).`);
+        if (x !== null && p0(e8.decoderConfig.codec) !== x) throw new TypeError(`Audio chunk metadata decoder configuration codec string '${e8.decoderConfig.codec}' does not fit to the track codec '${x}'.`);
+      };
+      y0 = class {
+        constructor(x) {
+          this.mutex = new O(), this.trackPacketOrderValidators = /* @__PURE__ */ new WeakMap(), this.output = x;
+        }
+        async onTrackClose(x) {
+        }
+        validateTimestamp(x, t, r) {
+          let n = this.trackPacketOrderValidators.get(x);
+          n || (n = new dx(), this.trackPacketOrderValidators.set(x, n));
+          let A = r ? "key" : "delta";
+          if (n.digest(t, A)) return;
+          if (n.maxTimestamp === null) throw new Error("First packet must be a key packet.");
+          let i = A === "key" ? n.maxTimestamp : n.maxTimestampBeforeLastKeyPacket;
+          throw new Error(`Timestamps cannot be smaller than the largest timestamp of the previous GOP (a GOP begins with a key packet and ends right before the next key packet). Got ${t}s, but largest timestamp is ${i}s.`);
+        }
+      };
+      dx = class {
+        constructor() {
+          this.maxTimestamp = null, this.maxTimestampBeforeLastKeyPacket = null;
+        }
+        check(x, t) {
+          if (this.maxTimestamp === null) return t === "key";
+          let r = t === "key" ? this.maxTimestamp : this.maxTimestampBeforeLastKeyPacket;
+          return r === null || x >= r;
+        }
+        digest(x, t) {
+          return this.check(x, t) ? (t === "key" && (this.maxTimestampBeforeLastKeyPacket = this.maxTimestamp), this.maxTimestamp = Math.max(this.maxTimestamp ?? -1 / 0, x), true) : false;
+        }
+      };
+      De = new Uint8Array([102, 76, 97, 67]);
+      tt = 38;
+      rt = 34;
+      T0 = 2 ** 24 - 1;
+      _0 = class extends y0 {
+        constructor(x, t) {
+          super(x), this.metadataWritten = false, this.frameCount = 0, this.minimumBlockSize = 1 / 0, this.maximumBlockSize = 0, this.lastBlockSize = null, this.minimumFrameSize = 1 / 0, this.maximumFrameSize = 0, this.totalSamples = 0, this.sampleRate = null, this.channels = null, this.bitsPerSample = null, this.format = t;
+        }
+        async start() {
+          let x = await this.mutex.acquire();
+          try {
+            this.writer = await this.output._getRootWriter(!!this.format._options.appendOnly), this.writer.write(De);
+            let t = this.output.tracks[0];
+            l(t?.isAudioTrack()), t.metadata.decoderConfig && (d0({ decoderConfig: t.metadata.decoderConfig }, t.source._codec), this.applyDecoderConfig(t.metadata.decoderConfig));
+          } finally {
+            x();
+          }
+        }
+        applyDecoderConfig(x) {
+          l(x.description), this.sampleRate = x.sampleRate, this.channels = x.numberOfChannels;
+          let t = new k(R(x.description));
+          t.skipBits(167), this.bitsPerSample = t.readBits(5) + 1, this.format._options.appendOnly && this.writeHeader({ minimumBlockSize: 16, maximumBlockSize: 65535, minimumFrameSize: 0, maximumFrameSize: 0, sampleRate: this.sampleRate, channels: this.channels, bitsPerSample: this.bitsPerSample, totalSamples: 0 });
+        }
+        writeHeader({ bitsPerSample: x, minimumBlockSize: t, maximumBlockSize: r, minimumFrameSize: n, maximumFrameSize: A, sampleRate: i, channels: s, totalSamples: o }) {
+          l(this.writer.getPos() === 4);
+          let a = !Z0(this.output._metadataTags), F = new k(new Uint8Array(4));
+          F.writeBits(1, +!a), F.writeBits(7, x0.STREAMINFO), F.writeBits(24, rt), this.writer.write(F.bytes);
+          let c = new k(new Uint8Array(18));
+          c.writeBits(16, t), c.writeBits(16, r), c.writeBits(24, n), c.writeBits(24, A), c.writeBits(20, i), c.writeBits(3, s - 1), c.writeBits(5, x - 1), c.writeBits(36, o < 2 ** 36 ? o : 0), this.writer.write(c.bytes), this.writer.write(new Uint8Array(16));
+        }
+        writePictureBlock(x) {
+          let t = H.encode(x.mimeType), r = H.encode(x.description ?? ""), n = 32 + t.length + r.length + x.data.length;
+          if (n > T0) throw new Error(`Picture is too big for FLAC: its metadata block would take ${n} bytes, but FLAC metadata blocks can take at most ${T0} bytes.`);
+          let A = new Uint8Array(n), i = 0, s = g(A);
+          s.setUint32(i, x.kind === "coverFront" ? 3 : x.kind === "coverBack" ? 4 : 0), i += 4, s.setUint32(i, t.length), i += 4, A.set(t, i), i += t.length, s.setUint32(i, r.length), i += 4, A.set(r, i), i += r.length, i += 16, s.setUint32(i, x.data.length), i += 4, A.set(x.data, i), i += x.data.length, l(i === n);
+          let o = new k(new Uint8Array(4));
+          o.writeBits(1, 0), o.writeBits(7, x0.PICTURE), o.writeBits(24, n), this.writer.write(o.bytes), this.writer.write(A);
+        }
+        writeVorbisCommentAndPictureBlock() {
+          if (this.format._options.appendOnly || this.writer.seek(tt + De.byteLength), Z0(this.output._metadataTags)) {
+            this.metadataWritten = true;
+            return;
+          }
+          let x = this.output._metadataTags.images ?? [];
+          for (let n of x) this.writePictureBlock(n);
+          let t = $x(new Uint8Array(0), this.output._metadataTags, false);
+          if (t.length > T0) throw new Error(`Metadata tags are too big for FLAC: their Vorbis comment block would take ${t.length} bytes, but FLAC metadata blocks can take at most ${T0} bytes.`);
+          let r = new k(new Uint8Array(4));
+          r.writeBits(1, 1), r.writeBits(7, x0.VORBIS_COMMENT), r.writeBits(24, t.length), this.writer.write(r.bytes), this.writer.write(t), this.metadataWritten = true;
+        }
+        async getMimeType() {
+          return "audio/flac";
+        }
+        async addEncodedVideoPacket() {
+          throw new Error("FLAC does not support video.");
+        }
+        async addEncodedAudioPacket(x, t, r) {
+          let n = await this.mutex.acquire();
+          try {
+            this.validateTimestamp(x, t.timestamp, t.type === "key"), this.sampleRate === null && (d0(r, x.source._codec), l(r), l(r.decoderConfig), this.applyDecoderConfig(r.decoderConfig)), this.metadataWritten || this.writeVorbisCommentAndPictureBlock();
+            let A = A0.tempFromBytes(t.data);
+            A.skip(2);
+            let i = X(A, 2), s = new k(i), o = ie(s.readBits(4));
+            if (o === null) throw new Error("Invalid FLAC frame: Invalid block size.");
+            se(A);
+            let a = oe(A, o);
+            this.format._options.appendOnly || (this.lastBlockSize !== null && (this.minimumBlockSize = Math.min(this.minimumBlockSize, this.lastBlockSize)), this.frameCount++, this.maximumBlockSize = Math.max(this.maximumBlockSize, a), this.lastBlockSize = a, this.minimumFrameSize = Math.min(this.minimumFrameSize, t.data.length), this.maximumFrameSize = Math.max(this.maximumFrameSize, t.data.length), this.totalSamples += a);
+            let F = this.writer.getPos();
+            this.writer.write(t.data), this.format._options.onFrame && this.format._options.onFrame(t.data, F), await this.writer.flush();
+          } finally {
+            n();
+          }
+        }
+        addSubtitleCue() {
+          throw new Error("FLAC does not support subtitles.");
+        }
+        async finalize() {
+          let x = await this.mutex.acquire();
+          if (this.sampleRate === null) throw new Error("Cannot finalize an empty FLAC file: no packets were added and the track specified no decoderConfig in its metadata, so there's no telling what the file should look like.");
+          if (this.metadataWritten || this.writeVorbisCommentAndPictureBlock(), !this.format._options.appendOnly) {
+            let t = this.minimumBlockSize, r = this.maximumBlockSize, n = this.minimumFrameSize, A = this.maximumFrameSize;
+            this.frameCount === 0 ? (t = 16, r = 65535, n = 0, A = 0) : this.frameCount === 1 && (r = Math.max(r, 16), t = r), l(this.channels !== null), l(this.bitsPerSample !== null), this.writer.seek(4), this.writeHeader({ minimumBlockSize: t, maximumBlockSize: r, minimumFrameSize: n, maximumFrameSize: A, sampleRate: this.sampleRate, channels: this.channels, bitsPerSample: this.bitsPerSample, totalSamples: this.totalSamples });
+          }
+          x();
+        }
+      };
+      S0 = class {
+        constructor(x, t) {
+          if (this.finalized = false, this.started = false, this.pos = 0, this.trackedWrites = null, this.trackedStart = -1, this.trackedEnd = -1, x._writerAcquired) throw new Error("Can't have multiple Writers for the same Target.");
+          if (x._closed) throw new Error("Can't create a Writer for a Target that has already been closed.");
+          this.target = x, x._setMonotonicity(t), x._writerAcquired = true;
+        }
+        start() {
+          l(!this.started), this.target._start(), this.started = true;
+        }
+        write(x) {
+          l(this.started && !this.finalized), this.maybeTrackWrites(x), this.target._write(x, this.pos), this.pos += x.byteLength;
+        }
+        seek(x) {
+          this.pos = x;
+        }
+        getPos() {
+          return this.pos;
+        }
+        async flush() {
+          return l(this.started && !this.finalized), this.target._flush();
+        }
+        async finalize() {
+          l(this.started && !this.finalized), await this.target._finalize(), this.finalized = true;
+        }
+        maybeTrackWrites(x) {
+          if (!this.trackedWrites) return;
+          let t = this.getPos();
+          if (t < this.trackedStart) {
+            if (t + x.byteLength <= this.trackedStart) return;
+            x = x.subarray(this.trackedStart - t), t = this.trackedStart;
+          }
+          let r = t + x.byteLength - this.trackedStart, n = this.trackedWrites.byteLength;
+          for (; n < r; ) n *= 2;
+          if (n !== this.trackedWrites.byteLength) {
+            let A = new Uint8Array(n);
+            A.set(this.trackedWrites, 0), this.trackedWrites = A;
+          }
+          this.trackedWrites.set(x, t - this.trackedStart), this.trackedEnd = Math.max(this.trackedEnd, t + x.byteLength);
+        }
+        startTrackingWrites() {
+          this.trackedWrites = new Uint8Array(2 ** 10), this.trackedStart = this.getPos(), this.trackedEnd = this.trackedStart;
+        }
+        stopTrackingWrites() {
+          if (!this.trackedWrites) throw new Error("Internal error: Can't get tracked writes since nothing was tracked.");
+          let t = { data: this.trackedWrites.subarray(0, this.trackedEnd - this.trackedStart), start: this.trackedStart, end: this.trackedEnd };
+          return this.trackedWrites = null, t;
+        }
+      };
+      y = class extends L {
+        constructor() {
+          super(...arguments), this._writerAcquired = false, this._closed = false, this._monotonicity = null, this.onwrite = null;
+        }
+        _close() {
+          return this._closed = true, this._release();
+        }
+        _setMonotonicity(x) {
+          this._monotonicity !== false && (this._monotonicity = x);
+        }
+        _dispatchWrite(x, t) {
+          this.onwrite?.(x, t), this._emit("write", { start: x, end: t });
+        }
+        slice(x) {
+          if (!Number.isInteger(x) || x < 0) throw new TypeError("offset must be a non-negative integer.");
+          return new P0(this, x);
+        }
+      };
+      vx = 2 ** 16;
+      Dx = 2 ** 32;
+      I0 = class extends y {
+        constructor(x = {}) {
+          if (super(), this.buffer = null, this._maxPos = 0, !x || typeof x != "object") throw new TypeError("BufferTarget options, when provided, must be an object.");
+          if (x.onFinalize !== void 0 && typeof x.onFinalize != "function") throw new TypeError("options.onFinalize, when provided, must be a function.");
+          if (this._options = x, this._supportsResize = "resize" in new ArrayBuffer(0), this._supportsResize) try {
+            this._buffer = new ArrayBuffer(vx, { maxByteLength: Dx });
+          } catch {
+            this._buffer = new ArrayBuffer(vx), this._supportsResize = false;
+          }
+          else this._buffer = new ArrayBuffer(vx);
+          this._bytes = new Uint8Array(this._buffer);
+        }
+        _ensureSize(x) {
+          l(this._buffer), l(this._bytes);
+          let t = this._buffer.byteLength;
+          for (; t < x; ) t *= 2;
+          if (t !== this._buffer.byteLength) {
+            if (t > Dx) throw new Error(`ArrayBuffer exceeded maximum size of ${Dx} bytes. Please consider using another target.`);
+            if (this._supportsResize) this._buffer.resize(t);
+            else {
+              let r = new ArrayBuffer(t), n = new Uint8Array(r);
+              n.set(this._bytes, 0), this._buffer = r, this._bytes = n;
+            }
+          }
+        }
+        _start() {
+        }
+        _write(x, t) {
+          l(this._bytes), this._ensureSize(t + x.byteLength), this._bytes.set(x, t), this._maxPos = Math.max(this._maxPos, t + x.byteLength), this._dispatchWrite(t, t + x.byteLength);
+        }
+        async _flush() {
+        }
+        async _finalize() {
+          l(this._buffer), "transferToFixedLength" in this._buffer ? this.buffer = this._buffer.transferToFixedLength(this._maxPos) : this.buffer = this._buffer.slice(0, this._maxPos), this._buffer = null, this._bytes = null, this._options.onFinalize && await this._options.onFinalize(this.buffer), this._emit("finalized");
+        }
+        async _release() {
+        }
+        _getSlice(x, t) {
+          return l(this._bytes), this._bytes.slice(x, t);
+        }
+      };
+      hn = 2 ** 24;
+      P0 = class extends y {
+        constructor(x, t) {
+          super(), this._baseTarget = x, this._offset = t;
+        }
+        _start() {
+        }
+        _write(x, t) {
+          this._baseTarget._write(x, this._offset + t), this._dispatchWrite(t, t + x.byteLength);
+        }
+        _flush() {
+          return this._baseTarget._flush();
+        }
+        async _finalize() {
+          this._emit("finalized");
+        }
+        async _release() {
+        }
+        _setMonotonicity(x) {
+          super._setMonotonicity(x), this._baseTarget._setMonotonicity(x);
+        }
+      };
+      Q = class {
+        constructor(x, t) {
+          if (this.rootPath = x, this.getTarget = t, typeof x != "string") throw new TypeError("rootPath must be a string.");
+          if (typeof t != "function") throw new TypeError("getTarget must be a function.");
+        }
+      };
+      s0 = class {
+        get supportsVideoRotationMetadata() {
+          return this.supportsVideoTransformationMetadata;
+        }
+        get requiresMaximumPacketCount() {
+          return false;
+        }
+        getSupportedVideoCodecs() {
+          return this.getSupportedCodecs().filter((x) => t0.includes(x));
+        }
+        getSupportedAudioCodecs() {
+          return this.getSupportedCodecs().filter((x) => U.includes(x));
+        }
+        getSupportedSubtitleCodecs() {
+          return this.getSupportedCodecs().filter((x) => r0.includes(x));
+        }
+        _codecUnsupportedHint(x) {
+          return "";
+        }
+        _isFragmentedIsobmff() {
+          return false;
+        }
+        _withoutXingHeader() {
+          return this;
+        }
+      };
+      M0 = class extends s0 {
+        constructor(x = {}) {
+          if (!x || typeof x != "object") throw new TypeError("options must be an object.");
+          if (x.appendOnly !== void 0 && typeof x.appendOnly != "boolean") throw new TypeError("options.appendOnly, when provided, must be a boolean.");
+          if (x.onFrame !== void 0 && typeof x.onFrame != "function") throw new TypeError("options.onFrame, when provided, must be a function.");
+          super(), this._options = x;
+        }
+        _createMuxer(x) {
+          return new _0(x, this);
+        }
+        get _name() {
+          return "FLAC";
+        }
+        getSupportedTrackCounts() {
+          return { video: { min: 0, max: 0 }, audio: { min: 1, max: 1 }, subtitle: { min: 0, max: 0 }, total: { min: 1, max: 1 } };
+        }
+        get fileExtension() {
+          return ".flac";
+        }
+        get mimeType() {
+          return "audio/flac";
+        }
+        getSupportedCodecs() {
+          return ["flac"];
+        }
+        get supportsVideoTransformationMetadata() {
+          return false;
+        }
+        get supportsTimestampedMediaData() {
+          return false;
+        }
+        get negativeTimestampSupport() {
+          return null;
+        }
+      };
+      he = ["video", "audio", "subtitle"];
+      o0 = class e6 {
+        constructor(x, t, r, n, A) {
+          this.id = x, this.output = t, this.type = r, this.source = n, this.metadata = A;
+        }
+        isVideoTrack() {
+          return this.type === "video";
+        }
+        isAudioTrack() {
+          return this.type === "audio";
+        }
+        isSubtitleTrack() {
+          return this.type === "subtitle";
+        }
+        canBePairedWith(x) {
+          if (!(x instanceof e6)) throw new TypeError("other must be an OutputTrack.");
+          if (this === x) return false;
+          let t = J0(this.metadata.group), r = J0(x.metadata.group);
+          for (let n of t) if (this.type !== x.type && r.some((s) => n === s) || r.some((s) => n._pairedGroups.has(s))) return true;
+          return false;
+        }
+      };
+      q0 = class extends o0 {
+        constructor(x, t, r, n) {
+          super(x, t, "video", r, n);
+        }
+      };
+      R0 = class extends o0 {
+        constructor(x, t, r, n) {
+          super(x, t, "audio", r, n);
+        }
+      };
+      G0 = class extends o0 {
+        constructor(x, t, r, n) {
+          super(x, t, "subtitle", r, n);
+        }
+      };
+      a0 = class e7 {
+        constructor() {
+          this._pairedGroups = /* @__PURE__ */ new Set();
+        }
+        pairWith(x) {
+          if (!(x instanceof e7)) throw new TypeError("other must be an OutputTrackGroup.");
+          if (this === x) throw new TypeError("Cannot pair a group with itself.");
+          this._pairedGroups.add(x), x._pairedGroups.add(this);
+        }
+      };
+      hx = (e8) => {
+        if (!e8 || typeof e8 != "object") throw new TypeError("metadata must be an object.");
+        if (e8.languageCode !== void 0 && !bx(e8.languageCode)) throw new TypeError("metadata.languageCode, when provided, must be a three-letter, ISO 639-2/T language code.");
+        if (e8.name !== void 0 && typeof e8.name != "string") throw new TypeError("metadata.name, when provided, must be a string.");
+        if (e8.disposition !== void 0 && _x(e8.disposition), e8.maximumPacketCount !== void 0 && (!Number.isInteger(e8.maximumPacketCount) || e8.maximumPacketCount < 0)) throw new TypeError("metadata.maximumPacketCount, when provided, must be a non-negative integer.");
+        if (e8.bitrate !== void 0 && (!Number.isFinite(e8.bitrate) || e8.bitrate < 0)) throw new TypeError("metadata.bitrate, when provided, must be a non-negative number.");
+        if (e8.averageBitrate !== void 0 && (!Number.isFinite(e8.averageBitrate) || e8.averageBitrate < 0)) throw new TypeError("metadata.averageBitrate, when provided, must be a non-negative number.");
+        if (e8.group !== void 0 && !(e8.group instanceof a0) && (!Array.isArray(e8.group) || e8.group.some((x) => !(x instanceof a0)))) throw new TypeError("metadata.group, when provided, must be an OutputTrackGroup instance or an array of OutputTrackGroup instances.");
+      };
+      O0 = class extends L {
+        get target() {
+          let x = "Output.target cannot be used when using PathedTarget with an async callback. Use the 'target' event instead.";
+          if (this._rootTargetPromise) throw new TypeError(x);
+          let t = this._getRootTarget();
+          if ($(t)) throw t.catch(() => {
+          }), new TypeError(x);
+          return t;
+        }
+        constructor(x) {
+          if (super(), this.state = "pending", this.defaultTrackGroup = new a0(), this.tracks = [], this._onFinalize = null, this._unfinalizedTargets = /* @__PURE__ */ new Set(), this._targetsClosed = false, this._rootWriterPromise = null, this._startPromise = null, this._cancelPromise = null, this._canceled = K0(), this._finalizePromise = null, this._mutex = new O(), this._metadataTags = {}, this._rootTarget = null, this._rootTargetPromise = null, this._firstMediaStreamTimestamp = null, !x || typeof x != "object") throw new TypeError("options must be an object.");
+          if (!(x.format instanceof s0)) throw new TypeError("options.format must be an OutputFormat.");
+          if (!(x.target instanceof y || x.target instanceof Q)) throw new TypeError("options.target must be a Target or a PathedTarget.");
+          if (x.target instanceof y && this._rememberTarget(x.target), x.initTarget !== void 0 && !(x.initTarget instanceof y) && typeof x.initTarget != "function") throw new Error("options.initTarget, when provided, must be a Target or a function that returns or resolves to a Target.");
+          if (x.onFinalize !== void 0 && typeof x.onFinalize != "function") throw new TypeError("options.onFinalize, when provided, must be a function.");
+          this.format = x.format, this._target = x.target, this._onFinalize = x.onFinalize ?? null, this._initTarget = x.initTarget ?? null, this._initTarget instanceof y && this._rememberTarget(this._initTarget), this._muxer = x.format._createMuxer(this);
+        }
+        _getTargetValidated(x) {
+          l(this._target instanceof Q);
+          let t = this._target.getTarget(x), r = (n) => {
+            if (!(n instanceof y)) throw new TypeError("getTarget must return a Target.");
+            return n;
+          };
+          return $(t) ? t.then(r) : r(t);
+        }
+        async _getTarget(x) {
+          l(this._target instanceof Q);
+          let t = await this._getTargetValidated(x);
+          if (this._emit("target", { target: t, request: x, isRoot: x.isRoot }), this._targetsClosed) throw await t._close(), new Error(this.state === "canceled" ? "Output has been canceled." : "Output has already been finalized.");
+          return this._rememberTarget(t), t;
+        }
+        _rememberTarget(x) {
+          this._unfinalizedTargets.add(x), x.on("finalized", () => this._unfinalizedTargets.delete(x), { once: true });
+        }
+        async _getInitTarget() {
+          if (l(this._initTarget !== null), this._initTarget instanceof y) return this._initTarget;
+          let x = await this._initTarget();
+          if (!(x instanceof y)) throw new TypeError("initTarget must return or resolve to a Target.");
+          return this._targetsClosed ? await x._close() : this._rememberTarget(x), x;
+        }
+        _hasInitTarget() {
+          return this._initTarget !== null;
+        }
+        _getRootTarget() {
+          if (this._rootTarget) return this._rootTarget;
+          if (this._rootTargetPromise) return this._rootTargetPromise;
+          if (this._target instanceof y) return this._emit("target", { target: this._target, request: null, isRoot: true }), this._rootTarget = this._target, this._target;
+          let x = { path: this._target.rootPath, isRoot: true, mimeType: this.format.mimeType }, t = this._getTargetValidated(x), r = (n) => (this._targetsClosed ? n._close().catch(() => {
+          }) : this._rememberTarget(n), this._emit("target", { target: n, request: x, isRoot: true }), this._rootTarget = n, n);
+          return $(t) ? this._rootTargetPromise = t.then(r) : r(t);
+        }
+        _getRootWriter(x) {
+          return this._rootWriterPromise ??= (async () => {
+            let t = await this._getRootTarget(), r = new S0(t, typeof x == "boolean" ? x : x(t));
+            return r.start(), r;
+          })();
+        }
+        addVideoTrack(x, t = {}) {
+          if (!(x instanceof c0)) throw new TypeError("source must be a VideoSource.");
+          if (hx(t), t.rotation !== void 0 && ![0, 90, 180, 270].includes(t.rotation)) throw new TypeError(`Invalid video rotation: ${t.rotation}. Has to be 0, 90, 180 or 270.`);
+          if (t.flip !== void 0 && typeof t.flip != "boolean") throw new TypeError("metadata.flip, when provided, must be a boolean.");
+          if (t.transformationMatrix !== void 0 && (!Array.isArray(t.transformationMatrix) || t.transformationMatrix.length !== 9 || !t.transformationMatrix.every((n) => Number.isFinite(n)))) throw new TypeError("metadata.transformationMatrix, when provided, must be an array of 9 finite numbers.");
+          if (t.frameRate !== void 0 && (!Number.isFinite(t.frameRate) || t.frameRate <= 0)) throw new TypeError(`Invalid video frame rate: ${t.frameRate}. Must be a positive number.`);
+          if (t.hasOnlyKeyPackets !== void 0 && typeof t.hasOnlyKeyPackets != "boolean") throw new TypeError("metadata.hasOnlyKeyPackets, when provided, must be a boolean.");
+          if (t.canBeTransparent !== void 0 && typeof t.canBeTransparent != "boolean") throw new TypeError("metadata.canBeTransparent, when provided, must be a boolean.");
+          if (t.decoderConfig !== void 0 && ve({ decoderConfig: t.decoderConfig }, x._codec), t.primingPacket !== void 0) {
+            if (!(t.primingPacket instanceof S)) throw new TypeError("metadata.primingPacket, when provided, must be an EncodedPacket.");
+            if (t.decoderConfig === void 0) throw new TypeError("metadata.primingPacket can only be provided alongside metadata.decoderConfig.");
+          }
+          let r = { ...t };
+          return r.group ??= this.defaultTrackGroup, this._addTrack(new q0(this.tracks.length + 1, this, x, r));
+        }
+        addAudioTrack(x, t = {}) {
+          if (!(x instanceof J)) throw new TypeError("source must be an AudioSource.");
+          if (hx(t), t.decoderConfig !== void 0 && d0({ decoderConfig: t.decoderConfig }, x._codec), t.primingPacket !== void 0) {
+            if (!(t.primingPacket instanceof S)) throw new TypeError("metadata.primingPacket, when provided, must be an EncodedPacket.");
+            if (t.decoderConfig === void 0) throw new TypeError("metadata.primingPacket can only be provided alongside metadata.decoderConfig.");
+          }
+          let r = { ...t };
+          return r.group ??= this.defaultTrackGroup, this._addTrack(new R0(this.tracks.length + 1, this, x, r));
+        }
+        addSubtitleTrack(x, t = {}) {
+          if (!(x instanceof l0)) throw new TypeError("source must be a SubtitleSource.");
+          hx(t);
+          let r = { ...t };
+          return r.group ??= this.defaultTrackGroup, this._addTrack(new G0(this.tracks.length + 1, this, x, r));
+        }
+        setMetadataTags(x) {
+          if (Tx(x), this.state !== "pending") throw new Error("Cannot set metadata tags after output has been started or canceled.");
+          this._metadataTags = x;
+        }
+        _addTrack(x) {
+          if (this.state !== "pending") throw new Error("Cannot add track after output has been started or canceled.");
+          if (x.source._connectedTrack) throw new Error("Source is already used for a track.");
+          let t = this.format.getSupportedTrackCounts(), r = this.tracks.reduce((i, s) => i + (s.type === x.type ? 1 : 0), 0), n = t[x.type].max;
+          if (r === n) throw new Error(n === 0 ? `${this.format._name} does not support ${x.type} tracks.` : `${this.format._name} does not support more than ${n} ${x.type} track${n === 1 ? "" : "s"}.`);
+          let A = t.total.max;
+          if (this.tracks.length === A) throw new Error(`${this.format._name} does not support more than ${A} track${A === 1 ? "" : "s"} in total.`);
+          if (x.isVideoTrack()) {
+            let i = this.format.getSupportedVideoCodecs();
+            if (i.length === 0) throw new Error(`${this.format._name} does not support video tracks.` + this.format._codecUnsupportedHint(x.source._codec));
+            if (!i.includes(x.source._codec)) throw new Error(`Codec '${x.source._codec}' cannot be contained within ${this.format._name}. Supported video codecs are: ${i.map((s) => `'${s}'`).join(", ")}.` + this.format._codecUnsupportedHint(x.source._codec));
+          } else if (x.isAudioTrack()) {
+            let i = this.format.getSupportedAudioCodecs();
+            if (i.length === 0) throw new Error(`${this.format._name} does not support audio tracks.` + this.format._codecUnsupportedHint(x.source._codec));
+            if (!i.includes(x.source._codec)) throw new Error(`Codec '${x.source._codec}' cannot be contained within ${this.format._name}. Supported audio codecs are: ${i.map((s) => `'${s}'`).join(", ")}.` + this.format._codecUnsupportedHint(x.source._codec));
+          } else if (x.isSubtitleTrack()) {
+            let i = this.format.getSupportedSubtitleCodecs();
+            if (i.length === 0) throw new Error(`${this.format._name} does not support subtitle tracks.` + this.format._codecUnsupportedHint(x.source._codec));
+            if (!i.includes(x.source._codec)) throw new Error(`Codec '${x.source._codec}' cannot be contained within ${this.format._name}. Supported subtitle codecs are: ${i.map((s) => `'${s}'`).join(", ")}.` + this.format._codecUnsupportedHint(x.source._codec));
+          }
+          return this.tracks.push(x), x.source._connectedTrack = x, x;
+        }
+        hasEnoughTracks() {
+          let x = this.format.getSupportedTrackCounts();
+          for (let r of he) {
+            let n = this.tracks.reduce((i, s) => i + (s.type === r ? 1 : 0), 0), A = x[r].min;
+            if (n < A) return false;
+          }
+          let t = x.total.min;
+          return !(this.tracks.length < t);
+        }
+        async start() {
+          let x = this.format.getSupportedTrackCounts();
+          for (let r of he) {
+            let n = this.tracks.reduce((i, s) => i + (s.type === r ? 1 : 0), 0), A = x[r].min;
+            if (n < A) throw new Error(A === x[r].max ? `${this.format._name} requires exactly ${A} ${r} track${A === 1 ? "" : "s"}.` : `${this.format._name} requires at least ${A} ${r} track${A === 1 ? "" : "s"}.`);
+          }
+          let t = x.total.min;
+          if (this.tracks.length < t) throw new Error(t === x.total.max ? `${this.format._name} requires exactly ${t} track${t === 1 ? "" : "s"}.` : `${this.format._name} requires at least ${t} track${t === 1 ? "" : "s"}.`);
+          if (this._cancelPromise || this.state === "canceled") throw new Error("Output has been canceled.");
+          return this._startPromise ? (C._warn("Output has already been started."), this._startPromise) : this._startPromise = (async () => {
+            this.state = "started";
+            let r = this._mutex.acquire();
+            try {
+              try {
+                await this._muxer.start();
+                let n = this.tracks.map((A) => A.source._start());
+                await Promise.all(n);
+              } finally {
+                (await r)();
+              }
+            } catch (n) {
+              throw await this.cancel(), n;
+            }
+          })();
+        }
+        getMimeType() {
+          return Promise.race([this._muxer.getMimeType(), this._canceled.promise.then(() => {
+            throw new Error("Output has been canceled.");
+          })]);
+        }
+        async cancel() {
+          if (this._cancelPromise || this.state === "canceled") return this._cancelPromise ?? void 0;
+          if (this.state === "finalized") {
+            C._warn("Output has already been finalized.");
+            return;
+          } else if (this._finalizePromise) return this._finalizePromise.catch(() => {
+          });
+          return this._cancelPromise = (async () => {
+            let x = await this._mutex.acquire();
+            try {
+              this.state = "canceled", this._canceled.resolve();
+              let t = this.tracks.map((r) => r.source._flushOrWaitForOngoingClose(true).catch(() => {
+              }));
+              await Promise.all(t), this._targetsClosed = true, await Promise.all([...this._unfinalizedTargets].map((r) => r._close().catch(() => {
+              }))), this._unfinalizedTargets.clear();
+            } finally {
+              x();
+            }
+          })();
+        }
+        async finalize() {
+          if (this.state === "pending") throw new Error("Cannot finalize before starting.");
+          if (this._cancelPromise || this.state === "canceled") throw new Error("Cannot finalize after canceling.");
+          return this._finalizePromise ? (C._warn("Output has already been finalized."), this._finalizePromise) : this._finalizePromise = (async () => {
+            let x = await this._mutex.acquire();
+            try {
+              this.state = "finalizing";
+              let t = this.tracks.map((r) => r.source._flushOrWaitForOngoingClose(false));
+              if (await Promise.all(t), await this._muxer.finalize(), this._rootWriterPromise) {
+                let r = await this._rootWriterPromise;
+                r.finalized || (await r.flush(), await r.finalize());
+              }
+              this._onFinalize && await this._onFinalize(), this.state = "finalized";
+            } catch (t) {
+              throw this.state = "canceled", this._canceled.resolve(), t;
+            } finally {
+              this._targetsClosed = true, await Promise.all([...this._unfinalizedTargets].map((t) => t._close().catch(() => {
+              }))), this._unfinalizedTargets.clear(), x();
+            }
+          })();
+        }
+      };
+      Be = /* @__PURE__ */ Symbol.for("mediabunny loaded");
+      globalThis[Be] && C._error(`[WARNING]
+Mediabunny was loaded twice. This will likely cause Mediabunny not to work correctly. Check if multiple dependencies are importing different versions of Mediabunny, or if something is being bundled incorrectly.`);
+      globalThis[Be] = true;
+      nt = ((e8) => typeof N < "u" ? N : typeof Proxy < "u" ? new Proxy(e8, { get: (x, t) => (typeof N < "u" ? N : x)[t] }) : e8)(function(e8) {
+        if (typeof N < "u") return N.apply(this, arguments);
+        throw Error('Dynamic require of "' + e8 + '" is not supported');
+      });
+      At = async (e8, x, t) => {
+        let r = globalThis[Symbol.for(t)];
+        if (r !== void 0 && typeof r != "string" && !(r instanceof URL)) throw new TypeError("globalThis[Symbol.for('" + t + "')], when provided, must be a string or URL.");
+        if (typeof Worker < "u" && typeof Bun > "u") {
+          let n = { type: typeof Deno < "u" ? "module" : void 0 };
+          if (r !== void 0) return new Worker(r, n);
+          if (!x.url) {
+            let i = new Blob([e8], { type: "text/javascript" });
+            x.url = URL.createObjectURL(i);
+          }
+          return new Worker(x.url, n);
+        } else {
+          let n;
+          try {
+            n = (await Promise.resolve().then(() => Se(me(), 1))).Worker;
+          } catch {
+            n = nt("worker_threads").Worker;
+          }
+          return r !== void 0 ? new n(r) : new n(e8, { eval: true });
+        }
+      };
+      it = At;
+      st = {};
+      ot = () => it(`var Nr=Object.defineProperty;var xr=(k,B,j)=>B in k?Nr(k,B,{enumerable:!0,configurable:!0,writable:!0,value:j}):k[B]=j;var lA=(k=>typeof require!="undefined"?require:typeof Proxy!="undefined"?new Proxy(k,{get:(B,j)=>(typeof require!="undefined"?require:B)[j]}):k)(function(k){if(typeof require!="undefined")return require.apply(this,arguments);throw Error('Dynamic require of "'+k+'" is not supported')});var aA=(k,B,j)=>xr(k,typeof B!="symbol"?B+"":B,j);async function Qr(k={}){var eA,GA,qA;var B,j=k,$=!!globalThis.window,G=!!globalThis.WorkerGlobalScope,l=((GA=(eA=globalThis.process)==null?void 0:eA.versions)==null?void 0:GA.node)&&((qA=globalThis.process)==null?void 0:qA.type)!="renderer",o=[],u="./this.program",D=(A,r)=>{throw r},_A="",mA="",MA,TA;if($||G){try{mA=new URL(".",_A).href}catch(A){}G&&(TA=A=>{var r=new XMLHttpRequest;return r.open("GET",A,!1),r.responseType="arraybuffer",r.send(null),new Uint8Array(r.response)}),MA=async A=>{var r=await fetch(A,{credentials:"same-origin"});if(r.ok)return r.arrayBuffer();throw new Error(r.status+" : "+r.url)}}var b=console.log.bind(console),m=console.error.bind(console),y,M=!1,T;function OA(A){for(var r=0,n=A.length,t=new Uint8Array(n),E;r<n;++r)E=A.charCodeAt(r),t[r]=~E>>8&E;return t}var O,L,V,c,LA,dA,HA,d,hA,wA,JA,gA,R=!1;function X(){var A=h.buffer;V=new Int8Array(A),LA=new Int16Array(A),j.HEAPU8=c=new Uint8Array(A),dA=new Uint16Array(A),HA=new Int32Array(A),d=new Uint32Array(A),hA=new Float32Array(A),wA=new Float64Array(A),JA=new BigInt64Array(A),gA=new BigUint64Array(A)}function bA(){if(j.preRun)for(typeof j.preRun=="function"&&(j.preRun=[j.preRun]);j.preRun.length;)WA(j.preRun.shift());N(Q)}function yA(){R=!0,f.k()}function VA(){if(j.postRun)for(typeof j.postRun=="function"&&(j.postRun=[j.postRun]);j.postRun.length;)QA(j.postRun.shift());N(x)}function S(A){var n;(n=j.onAbort)==null||n.call(j,A),A="Aborted("+A+")",m(A),M=!0,A+=". Build with -sASSERTIONS for more info.";var r=new WebAssembly.RuntimeError(A);throw L==null||L(r),r}var H;function RA(){return OA(\`\\0asm\\0\\0\\0\\xFA#\\\`\\x7F\\x7F\\x7F\\0\\\`\\x7F\\x7F\\x7F\\x7F\\\`\\x7F\\x7F\\\`\\x7F\\x7F\\x7F\\\`\\x7F\\x7F\\x7F\\x7F\\x7F\\\`\\x7F\\0\\\`\\x7F~\\x7F\\x7F\\\`\\x7F\\x7F\\x7F\\x7F\\x7F\\x7F\\x7F\\\`\\x7F~~~~\\0\\\`\\x7F\\x7F\\0\\\`\\0\\0\\\`\\x7F\\x7F\\x7F\\x7F\\x7F\\x7F\\0\\\`\\x7F\\x7F\\x7F\\x7F\\0\\\`||\\\`\\x7F~~\\x7F\\0\\\`\\x7F~\\x7F~\\\`\\x7F|\\0\\\`|\\x7F|\\\`|}\\\`|\\x7F\\\`\\x7F\\x7F\\x7F\\x7F\\x7F\\x7F\\\`\\x07\\x7F\\x7F\\x7F\\x7F\\x7F\\x7F\\x7F\\0\\\`\\x7F|\\x7F\\\`\\x7F~\\x7F\\x7F\\x7F\\\`}}\\\`\\x7F|\\\`~~~~\\x7F\\\`\\f\\x7F\\x7F\\x7F\\x7F\\x7F\\x7F\\x7F\\x7F\\x7F\\x7F\\x7F\\x7F\\0\\\`\\b\\x7F\\x7F\\x7F\\x7F\\x7F\\x7F\\x7F\\x7F\\x7F\\\`\\r\\x7F\\x7F\\x7F\\x7F\\x7F\\x7F\\x7F\\x7F\\x7F\\x7F\\x7F\\x7F\\x7F\\x7F\\\`\\x7F\\x7F}\\0\\\`~~~\\x7F\\\`\\x7F~~~\\0\\\`\\x7F~\\\`\\0\\x7F7	aa\\0ab\\0
 ac\\0
 ad\\0ae\\0af\\0ag\\0ah\\0ai\\0}|\\b\\r\\b\\b	\\r			\\v	\\x1B\\b\\0\\0\\f\\x07\\b\\b\\r !	\\0\\0\\x07\\f\\v\\v"
 
@@ -8682,2186 +11023,17 @@ Z\\x8B\\0mm\\0\\xCF~6\\0	\\xCB'\\0FO\\xB7\\0\\x9Ef?\\0-\\xEA_\\0\\xBA'u\\0\\xE5
 \\0\\xB4\\xF9B\\0\\xDA\\xCB\\0}\\xBE\\xD0\\0\\x9B\\xDB\\xC1\\0\\xAB\\xBD\\0\\xCA\\xA2\\x81\\0\\bj\\\\\\0.U\\0'\\0U\\0\\x7F\\xF0\\0\\xE1\\x07\\x86\\0\\vd\\0\\x96A\\x8D\\0\\x87\\xBE\\xDE\\0\\xDA\\xFD*\\0k%\\xB6\\0{\\x894\\0\\xF3\\xFE\\0\\xB9\\xBF\\x9E\\0hjO\\0J*\\xA8\\0O\\xC4Z\\0-\\xF8\\xBC\\0\\xD7Z\\x98\\0\\xF4\\xC7\\x95\\0\\rM\\x8D\\0 :\\xA6\\0\\xA4W_\\0?\\xB1\\0\\x808\\x95\\0\\xCC \\0q\\xDD\\x86\\0\\xC9\\xDE\\xB6\\0\\xBF\\\`\\xF5\\0Me\\0\\x07k\\0\\x8C\\xB0\\xAC\\0\\xB2\\xC0\\xD0\\0QUH\\0\\xFB\\0\\x95r\\xC3\\0\\xA3;\\0\\xC0@5\\0\\xDC{\\0\\xE0E\\xCC\\0N)\\xFA\\0\\xD6\\xCA\\xC8\\0\\xE8\\xF3A\\0|d\\xDE\\0\\x9Bd\\xD8\\0\\xD9\\xBE1\\0\\xA4\\x97\\xC3\\0wX\\xD4\\0i\\xE3\\xC5\\0\\xF0\\xDA\\0\\xBA:<\\0FF\\0Uu_\\0\\xD2\\xBD\\xF5\\0n\\x92\\xC6\\0\\xAC.]\\0D\\xED\\0>B\\0a\\xC4\\x87\\0)\\xFD\\xE9\\0\\xE7\\xD6\\xF3\\0"|\\xCA\\0o\\x915\\0\\b\\xE0\\xC5\\0\\xFF\\xD7\\x8D\\0nj\\xE2\\0\\xB0\\xFD\\xC6\\0\\x93\\b\\xC1\\0|]t\\0k\\xAD\\xB2\\0\\xCDn\\x9D\\0>r{\\0\\xC6j\\0\\xF7\\xCF\\xA9\\0)s\\xDF\\0\\xB5\\xC9\\xBA\\0\\xB7\\0Q\\0\\xE2\\xB2\\r\\0t\\xBA$\\0\\xE5}\\\`\\0t\\xD8\\x8A\\0\\r,\\0\\x81\\f\\0~f\\x94\\0)\\0\\x9Fzv\\0\\xFD\\xFD\\xBE\\0VE\\xEF\\0\\xD9~6\\0\\xEC\\xD9\\0\\x8B\\xBA\\xB9\\0\\xC4\\x97\\xFC\\x001\\xA8'\\0\\xF1n\\xC3\\0\\x94\\xC56\\0\\xD8\\xA8V\\0\\xB4\\xA8\\xB5\\0\\xCF\\xCC\\0\\x89-\\0oW4\\0,V\\x89\\0\\x99\\xCE\\xE3\\0\\xD6 \\xB9\\0k^\\xAA\\0>*\\x9C\\0_\\xCC\\0\\xFD\\vJ\\0\\xE1\\xF4\\xFB\\0\\x8E;m\\0\\xE2\\x86,\\0\\xE9\\xD4\\x84\\0\\xFC\\xB4\\xA9\\0\\xEF\\xEE\\xD1\\0.5\\xC9\\0/9a\\x008!D\\0\\x1B\\xD9\\xC8\\0\\x81\\xFC
 \\0\\xFBJj\\0/\\xD8\\0S\\xB4\\x84\\0N\\x99\\x8C\\0T"\\xCC\\0*U\\xDC\\0\\xC0\\xC6\\xD6\\0\\v\\x96\\0p\\xB8\\0i\\x95d\\0&Z\\\`\\0?R\\xEE\\0\\x7F\\0\\xF4\\xB5\\0\\xFC\\xCB\\xF5\\x004\\xBC-\\x004\\xBC\\xEE\\0\\xE8]\\xCC\\0\\xDD^\\\`\\0g\\x8E\\x9B\\0\\x923\\xEF\\0\\xC9\\xB8\\0aX\\x9B\\0\\xE1W\\xBC\\0Q\\x83\\xC6\\0\\xD8>\\0\\xDDqH\\0-\\xDD\\0\\xAF\\xA1\\0!,F\\0Y\\xF3\\xD7\\0\\xD9z\\x98\\0\\x9ET\\xC0\\0O\\x86\\xFA\\0V\\xFC\\0\\xE5y\\xAE\\0\\x89"6\\x008\\xAD"\\0g\\x93\\xDC\\0U\\xE8\\xAA\\0\\x82&8\\0\\xCA\\xE7\\x9B\\0Q\\r\\xA4\\0\\x993\\xB1\\0\\xA9\\xD7\\0iH\\0e\\xB2\\xF0\\0\\x7F\\x88\\xA7\\0\\x88L\\x97\\0\\xF9\\xD16\\0!\\x92\\xB3\\0{\\x82J\\0\\x98\\xCF!\\0@\\x9F\\xDC\\0\\xDCGU\\0\\xE1t:\\0g\\xEBB\\0\\xFE\\x9D\\xDF\\0^\\xD4_\\0{g\\xA4\\0\\xBA\\xACz\\0U\\xF6\\xA2\\0+\\x88#\\0A\\xBAU\\0Yn\\b\\0!*\\x86\\x009G\\x83\\0\\x89\\xE3\\xE6\\0\\xE5\\x9E\\xD4\\0I\\xFB@\\0\\xFFV\\xE9\\0\\xCA\\0\\xC5Y\\x8A\\0\\x94\\xFA+\\0\\xD3\\xC1\\xC5\\0\\xC5\\xCF\\0\\xDBZ\\xAE\\0G\\xC5\\x86\\0\\x85Cb\\0!\\x86;\\0,y\\x94\\0a\\x87\\0*L{\\0\\x80,\\0C\\xBF\\0\\x88&\\x90\\0x<\\x89\\0\\xA8\\xC4\\xE4\\0\\xE5\\xDB{\\0\\xC4:\\xC2\\0&\\xF4\\xEA\\0\\xF7g\\x8A\\0\\r\\x92\\xBF\\0e\\xA3+\\0=\\x93\\xB1\\0\\xBD|\\v\\0\\xA4Q\\xDC\\0'\\xDDc\\0i\\xE1\\xDD\\0\\x9A\\x94\\0\\xA8)\\x95\\0h\\xCE(\\0	\\xED\\xB4\\0D\\x9F \\0N\\x98\\xCA\\0p\\x82c\\0~|#\\0\\xB92\\0\\xA7\\xF5\\x8E\\0V\\xE7\\0!\\xF1\\b\\0\\xB5\\x9D*\\0o~M\\0\\xA5Q\\0\\xB5\\xF9\\xAB\\0\\x82\\xDF\\xD6\\0\\x96\\xDDa\\06\\0\\xC4:\\x9F\\0\\x83\\xA2\\xA1\\0r\\xEDm\\x009\\x8Dz\\0\\x82\\xB8\\xA9\\0k2\\\\\\0F'[\\0\\x004\\xED\\0\\xD2\\0w\\0\\xFC\\xF4U\\0YM\\0\\xE0q\\x80\\0A\\xC3\\xD3\\0\\vz@\\xFB!\\xF9?\\0\\0\\0\\0-Dt>\\0\\0\\0\\x80\\x98F\\xF8<\\0\\0\\0\\\`Q\\xCCx;\\0\\0\\0\\x80\\x83\\x1B\\xF09\\0\\0\\0@ %z8\\0\\0\\0\\x80"\\x82\\xE36\\0\\0\\0\\0\\xF3i5\\0\\0\\0\\0\\0\\0\\0\\0\\0\\0\\0\\0\\0\\0\\0\\0\\0\\0\\0\\0\\0\\0\\0\\0\\0\\0\\0\\0\\0\\0\\0\\0\\0\\0\\0\\0\\0\\0\\0\\0\\0\\0\\0\\0\\0\\0\\0A\\xE0\\xD4\\0\\v\\0\\0\\0\\0\\0\\0\\0\\0\\0\\0\\0\\0\\0\\0\\0\\0\\0\\0\\0\\0\\0\\0\\0\\0A\\x88\\xD6\\0\\v	 9\\0\\0\\0\\0\\0	\\0A\\x9C\\xD6\\0\\v\\0A\\xB0\\xD6\\0\\v\\0\\0\\0\\0\\0\\0\\0\\0\\0\\0\\x880\\0\\0\\0\\0A\\xDC\\xD6\\0\\v\\xFF\\xFF\\xFF\\xFF\\0A\\xA0\\xD7\\0\\v\\0A\\xAC\\xD7\\0\\v\\0A\\xC4\\xD7\\0\\v\\0\\0\\0\\0\\0\\0\\x984\\0\\0\\0\\0A\\xDC\\xD7\\0\\v\\0A\\xEC\\xD7\\0\\v\\xFF\\xFF\\xFF\\xFF
 \\0A\\xB0\\xD8\\0\\v\\xA0+\`)}function Aj(A){return A}async function XA(A){return A}async function SA(A,r){try{var n=await XA(A),t=await WebAssembly.instantiate(n,r);return t}catch(E){m(\`failed to asynchronously prepare wasm: \${E}\`),S(E)}}async function UA(A,r,n){return SA(r,n)}function NA(){var A={a:Xr};return A}async function xA(){function A(q,s){return f=q.exports,Rr(f),X(),f}function r(q){return A(q.instance)}var n=NA();if(j.instantiateWasm)return new Promise((q,s)=>{j.instantiateWasm(n,(e,v)=>{q(A(e,v))})});H!=null||(H=RA());var t=await UA(y,H,n),E=r(t);return E}class U{constructor(r){aA(this,"name","ExitStatus");this.message=\`Program terminated with exit(\${r})\`,this.status=r}}var N=A=>{for(;A.length>0;)A.shift()(j)},x=[],QA=A=>x.push(A),Q=[],WA=A=>Q.push(A),J=!0,YA=()=>S(""),W=0,zA=()=>{J=!1,W=0},K={},Y=A=>{if(A instanceof U||A=="unwind")return T;D(1,A)},z=()=>J||W>0,Z=A=>{var r;T=A,z()||((r=j.onExit)==null||r.call(j,A),M=!0),D(A,new U(A))},ZA=(A,r)=>{T=A,Z(A)},Ar=ZA,rr=()=>{if(!z())try{Ar(T)}catch(A){Y(A)}},jr=A=>{if(!M)try{A(),rr()}catch(r){Y(r)}},nr=()=>performance.now(),tr=(A,r)=>{if(K[A]&&(clearTimeout(K[A].id),delete K[A]),!r)return 0;var n=setTimeout(()=>{delete K[A],jr(()=>tA(A,nr()))},r);return K[A]={id:n,timeout_ms:r},0},kr=()=>2147483648,Br=(A,r)=>Math.ceil(A/r)*r,Er=A=>{var r=h.buffer.byteLength,n=(A-r+65535)/65536|0;try{return h.grow(n),X(),1}catch(t){}},er=A=>{var r=c.length;A>>>=0;var n=kr();if(A>n)return!1;for(var t=1;t<=4;t*=2){var E=r*(1+.2/t);E=Math.min(E,A+100663296);var q=Math.min(n,Br(Math.max(A,E),65536)),s=Er(q);if(s)return!0}return!1},Gr=A=>52,qr=(A,r,n,t)=>52,sr=9007199254740992,lr=-9007199254740992,ar=A=>A<lr||A>sr?NaN:Number(A);function $r(A,r,n,t){return r=ar(r),70}for(var Fr=[null,[],[]],AA=new TextDecoder,rA=(A,r,n,t)=>{var E=r+n;if(t)return E;for(;A[r]&&!(r>=E);)++r;return r},ur=(A,r=0,n,t)=>{var E=rA(A,r,n,t);return AA.decode(A.buffer?A.subarray(r,E):new Uint8Array(A.slice(r,E)))},Dr=(A,r)=>{var n=Fr[A];r===0||r===10?((A===1?b:m)(ur(n)),n.length=0):n.push(r)},vr=(A,r,n)=>{if(!A)return"";var t=rA(c,A,r,n);return AA.decode(c.subarray(A,t))},ir=(A,r,n,t)=>{for(var E=0,q=0;q<n;q++){var s=d[r>>2],e=d[r+4>>2];r+=8;for(var v=0;v<e;v++)Dr(A,c[s+v]);E+=e}return d[t>>2]=E,0},jA=A=>{var r=j["_"+A];return r},or=(A,r)=>{V.set(A,r)},Ir=A=>{for(var r=0,n=0;n<A.length;++n){var t=A.charCodeAt(n);t<=127?r++:t<=2047?r+=2:t>=55296&&t<=57343?(r+=4,++n):r+=3}return r},cr=(A,r,n,t)=>{if(!(t>0))return 0;for(var E=n,q=n+t-1,s=0;s<A.length;++s){var e=A.codePointAt(s);if(e<=127){if(n>=q)break;r[n++]=e}else if(e<=2047){if(n+1>=q)break;r[n++]=192|e>>6,r[n++]=128|e&63}else if(e<=65535){if(n+2>=q)break;r[n++]=224|e>>12,r[n++]=128|e>>6&63,r[n++]=128|e&63}else{if(n+3>=q)break;r[n++]=240|e>>18,r[n++]=128|e>>12&63,r[n++]=128|e>>6&63,r[n++]=128|e&63,s++}}return r[n]=0,n-E},Kr=(A,r,n)=>cr(A,c,r,n),nA=A=>BA(A),pr=A=>{var r=Ir(A)+1,n=nA(r);return Kr(A,n,r),n},fr=()=>EA(),Cr=A=>kA(A),Pr=(A,r,n,t,E)=>{var q={string:F=>{var C=0;return F!=null&&F!==0&&(C=pr(F)),C},array:F=>{var C=nA(F.length);return or(F,C),C}};function s(F){return r==="string"?vr(F):r==="boolean"?!!F:F}var e=jA(A),v=[],w=0;if(t)for(var I=0;I<t.length;I++){var sA=q[n[I]];sA?(w===0&&(w=fr()),v[I]=sA(t[I])):v[I]=t[I]}var g=e(...v);function Ur(F){return w!==0&&Cr(w),s(F)}return g=Ur(g),g},_r=(A,r,n,t)=>{var E=!n||n.every(s=>s==="number"||s==="boolean"),q=r!=="string";return q&&E&&!t?jA(A):(...s)=>Pr(A,r,n,s,t)},p=new Uint8Array(123),i=25;i>=0;--i)p[48+i]=52+i,p[65+i]=i,p[97+i]=26+i;if(p[43]=62,p[47]=63,j.noExitRuntime&&(J=j.noExitRuntime),j.print&&(b=j.print),j.printErr&&(m=j.printErr),j.wasmBinary&&(y=j.wasmBinary),j.arguments&&(o=j.arguments),j.thisProgram&&(u=j.thisProgram),j.preInit)for(typeof j.preInit=="function"&&(j.preInit=[j.preInit]);j.preInit.length>0;)j.preInit.shift()();j.cwrap=_r;var mr,Mr,Tr,Or,Lr,dr,Hr,hr,wr,Jr,gr,br,tA,kA,BA,EA,yr,Vr,h;function Rr(A){mr=j._init_encoder=A.l,Mr=j._free=A.m,Tr=j._get_encode_input_ptr=A.n,Or=j._send_samples=A.o,Lr=j._get_output_data=A.p,dr=j._get_frame_count=A.q,Hr=j._get_frame_size=A.r,hr=j._get_frame_samples=A.s,wr=j._get_header_data=A.t,Jr=j._get_header_size=A.u,gr=j._finish_encoder=A.v,br=j._malloc=A.w,tA=A.x,kA=A.y,BA=A.z,EA=A.A,yr=h=A.j,Vr=A.__indirect_function_table}var Xr={c:YA,b:zA,d:tr,e:er,g:Gr,i:qr,f:$r,h:ir,a:Z};function Sr(){bA();function A(){var r;j.calledRun=!0,!M&&(yA(),O==null||O(j),(r=j.onRuntimeInitialized)==null||r.call(j),VA())}j.setStatus?(j.setStatus("Running..."),setTimeout(()=>{setTimeout(()=>j.setStatus(""),1),A()},1)):A()}var f;return f=await xA(),Sr(),R?B=j:B=new Promise((A,r)=>{O=A,L=r}),B}var $A=Qr;var a,P=null,DA,vA,iA,oA,IA,cA,KA,pA,fA,CA,Wr=async()=>{if(!a){if(P)return P;P=$A(),a=await P,P=null,DA=a.cwrap("init_encoder","number",["number","number","number"]),vA=a.cwrap("get_encode_input_ptr","number",["number","number"]),iA=a.cwrap("send_samples","number",["number","number"]),oA=a.cwrap("get_output_data","number",["number"]),IA=a.cwrap("get_frame_count","number",["number"]),cA=a.cwrap("get_frame_size","number",["number","number"]),KA=a.cwrap("get_frame_samples","number",["number","number"]),pA=a.cwrap("get_header_data","number",["number"]),fA=a.cwrap("get_header_size","number",["number"]),CA=a.cwrap("finish_encoder","number",["number"])}},Yr=async(k,B,j)=>{await Wr();let $=DA(k,B,j);if($===0)throw new Error("Failed to initialize FLAC encoder.");let G=pA($),l=fA($),o=a.HEAPU8.slice(G,G+l).buffer;return{ctx:$,header:o}},PA=k=>{let B=[],j=IA(k),$=oA(k),G=0;for(let l=0;l<j;l++){let o=cA(k,l),u=KA(k,l),D=a.HEAPU8.slice($+G,$+G+o).buffer;B.push({encodedData:D,samples:u}),G+=o}return B},zr=(k,B,j)=>{let $=new Uint8Array(B),G=vA(k,$.length);if(G===0)throw new Error("Failed to allocate encoder input buffer.");a.HEAPU8.set($,G);let l=iA(k,j);if(l<0)throw new Error(\`Encode failed with error code \${l}.\`);return PA(k)},Zr=k=>{if(CA(k)<0)throw new Error("Flush failed.");return PA(k)},FA=k=>{let{id:B,command:j}=k;(async()=>{try{let G,l=[];switch(j.type){case"init":{let{ctx:u,header:D}=await Yr(j.data.numberOfChannels,j.data.sampleRate,j.data.bitsPerSample);G={type:j.type,ctx:u,header:D},l.push(D)}break;case"encode":{let u=zr(j.data.ctx,j.data.audioData,j.data.numSamples);for(let D of u)l.push(D.encodedData);G={type:j.type,packets:u}}break;case"flush":{let u=Zr(j.data.ctx);for(let D of u)l.push(D.encodedData);G={type:j.type,packets:u}}break}uA({id:B,success:!0,data:G},l)}catch(G){uA({id:B,success:!1,error:G})}})()},uA=(k,B)=>{_?_.postMessage(k,B!=null?B:[]):self.postMessage(k,{transfer:B!=null?B:[]})},_=null;try{_=lA("worker_threads").parentPort}catch(k){}_?_.on("message",FA):self.addEventListener("message",k=>FA(k.data));setInterval(()=>{},1e3);
-`, it);
-  }
-  function L0(e8) {
-    if (!e8) throw new Error("Assertion failed.");
-  }
-  var je, mx, ge, we, ke, ye, N, Te, _e, Se, me, ct, lt, D0, R, g, Ie, H, N0, H0, W0, F0, G, K0, V, h0, px, b, Ex, X0, Pe, bx, Z, v0, $0, W, z0, B0, U0, Cx, jx, Me, $, gx, wx, kx, J0, L, yx, P2, C, Q0, Y0, Tx, Z0, _x, k, tx, Px, qe, Mx, xx, ex, qx, Sx, Ix, rx, Re, Oe, Ge, Le, Ve, Rx, Ox, Gx, St, Lx, Vx, x0, $x, It, Pt, Mt, zx, Ux, Nx, Hx, nx, Wx, Nt, m0, z, T, M, K2, Kx, Xx, f0, Jx, Ne, Qx, xe, ee, ix, He, te, e0, Yx, We, Ax, Zx, re, b0, n0, sx, C0, ox, Ae, S, j0, ie, se, oe, A0, Fx, X, O, ax, fx, ae, i0, c0, J, cx, g0, lx, Xe, Fe, fe, w0, k0, l0, t0, q, ue, U, r0, u0, ux, ne, ce, de, le, p0, E0, Je, Qe, Ye, Ze, xt, ve, et, d0, y0, dx, De, tt, rt, T0, _0, S0, y, vx, Dx, I0, vn, P0, Q, s0, M0, he, o0, q0, R0, O0, a0, hx, G0, Be, nt, it, ot, at, pe, Ee, Ft, be;
-  var init_offline_audio_encoders = __esm({
-    "js/vendor/offline-audio-encoders.mjs"() {
-      je = Object.create;
-      mx = Object.defineProperty;
-      ge = Object.getOwnPropertyDescriptor;
-      we = Object.getOwnPropertyNames;
-      ke = Object.getPrototypeOf;
-      ye = Object.prototype.hasOwnProperty;
-      N = ((e8) => typeof __require < "u" ? __require : typeof Proxy < "u" ? new Proxy(e8, { get: (x, t) => (typeof __require < "u" ? __require : x)[t] }) : e8)(function(e8) {
-        if (typeof __require < "u") return __require.apply(this, arguments);
-        throw Error('Dynamic require of "' + e8 + '" is not supported');
-      });
-      Te = (e8, x) => () => {
-        try {
-          return x || e8((x = { exports: {} }).exports, x), x.exports;
-        } catch (t) {
-          throw x = 0, t;
-        }
-      };
-      _e = (e8, x, t, r) => {
-        if (x && typeof x == "object" || typeof x == "function") for (let n of we(x)) !ye.call(e8, n) && n !== t && mx(e8, n, { get: () => x[n], enumerable: !(r = ge(x, n)) || r.enumerable });
-        return e8;
-      };
-      Se = (e8, x, t) => (t = e8 != null ? je(ke(e8)) : {}, _e(x || !e8 || !e8.__esModule ? mx(t, "default", { value: e8, enumerable: true }) : t, e8));
-      me = Te(() => {
-      });
-      ct = Math.PI / 180;
-      lt = 180 / Math.PI;
-      D0 = (e8) => e8 && e8[e8.length - 1];
-      R = (e8) => e8.constructor === Uint8Array ? e8 : ArrayBuffer.isView(e8) ? new Uint8Array(e8.buffer, e8.byteOffset, e8.byteLength) : new Uint8Array(e8);
-      g = (e8) => e8.constructor === DataView ? e8 : ArrayBuffer.isView(e8) ? new DataView(e8.buffer, e8.byteOffset, e8.byteLength) : new DataView(e8);
-      Ie = typeof globalThis.TextEncoder < "u" ? globalThis.TextEncoder : class {
-        constructor() {
-          this.encoding = "utf-8";
-        }
-        encode(x = "") {
-          let t = new Uint8Array(3 * x.length), r = 0;
-          for (let n = 0; n < x.length; n++) {
-            let A = x.charCodeAt(n);
-            if (A < 128) t[r++] = A;
-            else if (A < 2048) t[r++] = 192 | A >> 6, t[r++] = 128 | A & 63;
-            else if (A < 55296 || A > 57343) t[r++] = 224 | A >> 12, t[r++] = 128 | A >> 6 & 63, t[r++] = 128 | A & 63;
-            else {
-              let i = n + 1 < x.length ? x.charCodeAt(n + 1) : 0;
-              A < 56320 && i >= 56320 && i <= 57343 ? (A = 65536 + (A - 55296 << 10) + (i - 56320), n++, t[r++] = 240 | A >> 18, t[r++] = 128 | A >> 12 & 63, t[r++] = 128 | A >> 6 & 63, t[r++] = 128 | A & 63) : (t[r++] = 239, t[r++] = 191, t[r++] = 189);
-            }
-          }
-          return t.slice(0, r);
-        }
-      };
-      H = new Ie();
-      N0 = { bt709: 1, bt470bg: 5, smpte170m: 6, bt2020: 9, smpte432: 12 };
-      H0 = { bt709: 1, smpte170m: 6, linear: 8, "iec61966-2-1": 13, pq: 16, hlg: 18 };
-      W0 = { rgb: 0, bt709: 1, bt470bg: 5, smpte170m: 6, "bt2020-ncl": 9 };
-      F0 = (e8) => e8 instanceof ArrayBuffer || typeof SharedArrayBuffer < "u" && e8 instanceof SharedArrayBuffer || ArrayBuffer.isView(e8);
-      G = class {
-        constructor() {
-          this.currentPromise = Promise.resolve(), this.pending = 0;
-        }
-        async acquire() {
-          let x, t = new Promise((n) => {
-            let A = false;
-            x = () => {
-              A || (n(), this.pending--, A = true);
-            };
-          }), r = this.currentPromise;
-          return this.currentPromise = t, this.pending++, await r, x;
-        }
-      };
-      K0 = () => {
-        let e8, x;
-        return { promise: new Promise((r, n) => {
-          e8 = r, x = n;
-        }), resolve: e8, reject: x };
-      };
-      V = (e8) => {
-        throw new Error(`Unexpected value: ${e8}`);
-      };
-      h0 = (e8, x, t, r) => {
-        t = t >>> 0, t = t & 16777215, r ? (e8.setUint8(x, t & 255), e8.setUint8(x + 1, t >>> 8 & 255), e8.setUint8(x + 2, t >>> 16 & 255)) : (e8.setUint8(x, t >>> 16 & 255), e8.setUint8(x + 1, t >>> 8 & 255), e8.setUint8(x + 2, t & 255));
-      };
-      px = (e8, x, t, r) => {
-        t = b(t, -8388608, 8388607), t < 0 && (t = t + 16777216 & 16777215), h0(e8, x, t, r);
-      };
-      b = (e8, x, t) => Math.max(x, Math.min(t, e8));
-      Ex = (e8, x, t) => e8 + (x - e8) * t;
-      X0 = (e8, x) => Math.round(e8 * x) / x;
-      Pe = /^[a-z]{3}$/;
-      bx = (e8) => Pe.test(e8);
-      Z = 1e6 * (1 + Number.EPSILON);
-      v0 = class {
-        constructor() {
-          this.currentPromise = Promise.resolve();
-        }
-        call(x) {
-          let t = this.currentPromise.then(x);
-          return this.currentPromise = t.catch(() => {
-          }), t;
-        }
-      };
-      $0 = null;
-      W = () => $0 !== null ? $0 : $0 = !!(typeof navigator < "u" && (navigator.vendor?.match(/apple/i) || /AppleWebKit/.test(navigator.userAgent) && !/Chrome/.test(navigator.userAgent) || /\b(iPad|iPhone|iPod)\b/.test(navigator.userAgent)));
-      z0 = null;
-      B0 = () => z0 !== null ? z0 : z0 = typeof navigator < "u" && navigator.userAgent?.includes("Firefox");
-      U0 = null;
-      Cx = () => {
-        if (U0 !== null) return U0;
-        if (typeof navigator > "u") return null;
-        let e8 = /\bChrome\/(\d+)/.exec(navigator.userAgent);
-        return e8 ? U0 = Number(e8[1]) : null;
-      };
-      jx = (e8) => typeof globalThis.isSecureContext < "u" && !globalThis.isSecureContext ? `${e8} is not available in this environment; this may be because this page is running in an insecure context. Try serving your page over HTTPS or use localhost.` : `${e8} is not available in this environment.`;
-      Me = (async () => {
-      })().constructor;
-      $ = (e8) => e8 instanceof Me || e8 instanceof Promise ? true : typeof e8?.then == "function";
-      gx = function* (e8) {
-        for (let x in e8) {
-          let t = e8[x];
-          t !== void 0 && (yield { key: x, value: t });
-        }
-      };
-      wx = (e8) => {
-        let x = "";
-        for (let t = 0; t < e8.length; t++) x += String.fromCharCode(e8[t]);
-        return btoa(x);
-      };
-      kx = () => {
-        Symbol.dispose ??= /* @__PURE__ */ Symbol("Symbol.dispose");
-      };
-      J0 = (e8) => Array.isArray(e8) ? e8 : [e8];
-      L = class {
-        constructor() {
-          this._listeners = /* @__PURE__ */ new Map();
-        }
-        on(x, t, r) {
-          this._listeners.has(x) || this._listeners.set(x, /* @__PURE__ */ new Set());
-          let n = { fn: t, once: r?.once ?? false };
-          return this._listeners.get(x).add(n), () => {
-            this._listeners.get(x)?.delete(n);
-          };
-        }
-        _emit(...x) {
-          let [t, r] = x, n = this._listeners.get(t);
-          if (n) {
-            for (let A of [...n]) if (n.has(A)) {
-              A.once && n.delete(A);
-              try {
-                A.fn(r);
-              } catch (i) {
-                console.error(i);
-              }
-            }
-          }
-        }
-      };
-      yx = (e8) => e8 !== null && typeof e8 == "object" && Object.getPrototypeOf(e8) === Object.prototype && Object.values(e8).every((x) => typeof x == "string");
-      (function(e8) {
-        e8[e8.Silent = 0] = "Silent", e8[e8.Errors = 1] = "Errors", e8[e8.Warnings = 2] = "Warnings", e8[e8.Info = 3] = "Info";
-      })(P2 || (P2 = {}));
-      C = class e {
-        constructor() {
-        }
-        static get level() {
-          return e._level;
-        }
-        static set level(x) {
-          if (x !== P2.Silent && x !== P2.Errors && x !== P2.Warnings && x !== P2.Info) throw new TypeError("Invalid log level. Use one of the values of the LogLevel enum.");
-          e._level = x;
-        }
-        static get _emitter() {
-          return e._emitterInstance ??= new L();
-        }
-        static on(x, t, r) {
-          return e._emitter.on(x, t, r);
-        }
-        static _error(...x) {
-          e._emitter._emit("error", x), e._level >= P2.Errors && console.error(...x);
-        }
-        static _warn(...x) {
-          e._emitter._emit("warn", x), e._level >= P2.Warnings && console.warn(...x);
-        }
-        static _info(...x) {
-          e._emitter._emit("info", x), e._level >= P2.Info && console.info(...x);
-        }
-      };
-      C._level = P2.Info;
-      C._emitterInstance = null;
-      Q0 = class {
-        constructor(x, t) {
-          if (this.data = x, this.mimeType = t, !(x instanceof Uint8Array)) throw new TypeError("data must be a Uint8Array.");
-          if (typeof t != "string") throw new TypeError("mimeType must be a string.");
-        }
-      };
-      Y0 = class {
-        constructor(x, t, r, n) {
-          if (this.data = x, this.mimeType = t, this.name = r, this.description = n, !(x instanceof Uint8Array)) throw new TypeError("data must be a Uint8Array.");
-          if (t !== void 0 && typeof t != "string") throw new TypeError("mimeType, when provided, must be a string.");
-          if (r !== void 0 && typeof r != "string") throw new TypeError("name, when provided, must be a string.");
-          if (n !== void 0 && typeof n != "string") throw new TypeError("description, when provided, must be a string.");
-        }
-      };
-      Tx = (e8) => {
-        if (!e8 || typeof e8 != "object") throw new TypeError("tags must be an object.");
-        if (e8.title !== void 0 && typeof e8.title != "string") throw new TypeError("tags.title, when provided, must be a string.");
-        if (e8.description !== void 0 && typeof e8.description != "string") throw new TypeError("tags.description, when provided, must be a string.");
-        if (e8.artist !== void 0 && typeof e8.artist != "string") throw new TypeError("tags.artist, when provided, must be a string.");
-        if (e8.album !== void 0 && typeof e8.album != "string") throw new TypeError("tags.album, when provided, must be a string.");
-        if (e8.albumArtist !== void 0 && typeof e8.albumArtist != "string") throw new TypeError("tags.albumArtist, when provided, must be a string.");
-        if (e8.trackNumber !== void 0 && (!Number.isInteger(e8.trackNumber) || e8.trackNumber <= 0)) throw new TypeError("tags.trackNumber, when provided, must be a positive integer.");
-        if (e8.tracksTotal !== void 0 && (!Number.isInteger(e8.tracksTotal) || e8.tracksTotal <= 0)) throw new TypeError("tags.tracksTotal, when provided, must be a positive integer.");
-        if (e8.discNumber !== void 0 && (!Number.isInteger(e8.discNumber) || e8.discNumber <= 0)) throw new TypeError("tags.discNumber, when provided, must be a positive integer.");
-        if (e8.discsTotal !== void 0 && (!Number.isInteger(e8.discsTotal) || e8.discsTotal <= 0)) throw new TypeError("tags.discsTotal, when provided, must be a positive integer.");
-        if (e8.genre !== void 0 && typeof e8.genre != "string") throw new TypeError("tags.genre, when provided, must be a string.");
-        if (e8.date !== void 0 && (!(e8.date instanceof Date) || Number.isNaN(e8.date.getTime()))) throw new TypeError("tags.date, when provided, must be a valid Date.");
-        if (e8.creationTime !== void 0 && e8.creationTime !== null && (!(e8.creationTime instanceof Date) || Number.isNaN(e8.creationTime.getTime()))) throw new TypeError("tags.creationTime, when provided, must be a valid Date or null.");
-        if (e8.beatsPerMinute !== void 0 && (!Number.isInteger(e8.beatsPerMinute) || e8.beatsPerMinute <= 0)) throw new TypeError("tags.beatsPerMinute, when provided, must be a positive integer.");
-        if (e8.lyrics !== void 0 && typeof e8.lyrics != "string") throw new TypeError("tags.lyrics, when provided, must be a string.");
-        if (e8.images !== void 0) {
-          if (!Array.isArray(e8.images)) throw new TypeError("tags.images, when provided, must be an array.");
-          for (let x of e8.images) {
-            if (!x || typeof x != "object") throw new TypeError("Each image in tags.images must be an object.");
-            if (!(x.data instanceof Uint8Array)) throw new TypeError("Each image.data must be a Uint8Array.");
-            if (typeof x.mimeType != "string") throw new TypeError("Each image.mimeType must be a string.");
-            if (!["coverFront", "coverBack", "unknown"].includes(x.kind)) throw new TypeError("Each image.kind must be 'coverFront', 'coverBack', or 'unknown'.");
-            if (x.name !== void 0 && typeof x.name != "string") throw new TypeError("Each image.name, when provided, must be a string.");
-            if (x.description !== void 0 && typeof x.description != "string") throw new TypeError("Each image.description, when provided, must be a string.");
-          }
-        }
-        if (e8.comment !== void 0 && typeof e8.comment != "string") throw new TypeError("tags.comment, when provided, must be a string.");
-        if (e8.raw !== void 0) {
-          if (!e8.raw || typeof e8.raw != "object") throw new TypeError("tags.raw, when provided, must be an object.");
-          for (let x of Object.values(e8.raw)) if (x !== null && typeof x != "string" && !(Array.isArray(x) && x.every((t) => typeof t == "string")) && !(x instanceof Uint8Array) && !(Array.isArray(x) && x.every((t) => t instanceof Uint8Array)) && !(x instanceof Q0) && !(x instanceof Y0) && !yx(x)) throw new TypeError("Each value in tags.raw must be a string, string array, Uint8Array, Uint8Array array, RichImageData, AttachedFile, Record<string, string>, or null.");
-        }
-      };
-      Z0 = (e8) => e8.title === void 0 && e8.description === void 0 && e8.artist === void 0 && e8.album === void 0 && e8.albumArtist === void 0 && e8.trackNumber === void 0 && e8.tracksTotal === void 0 && e8.discNumber === void 0 && e8.discsTotal === void 0 && e8.genre === void 0 && e8.beatsPerMinute === void 0 && e8.date === void 0 && e8.lyrics === void 0 && (!e8.images || e8.images.length === 0) && e8.comment === void 0 && (e8.raw === void 0 || Object.keys(e8.raw).length === 0);
-      _x = (e8) => {
-        if (!e8 || typeof e8 != "object") throw new TypeError("disposition must be an object.");
-        if (e8.default !== void 0 && typeof e8.default != "boolean") throw new TypeError("disposition.default must be a boolean.");
-        if (e8.primary !== void 0 && typeof e8.primary != "boolean") throw new TypeError("disposition.primary must be a boolean.");
-        if (e8.forced !== void 0 && typeof e8.forced != "boolean") throw new TypeError("disposition.forced must be a boolean.");
-        if (e8.original !== void 0 && typeof e8.original != "boolean") throw new TypeError("disposition.original must be a boolean.");
-        if (e8.commentary !== void 0 && typeof e8.commentary != "boolean") throw new TypeError("disposition.commentary must be a boolean.");
-        if (e8.hearingImpaired !== void 0 && typeof e8.hearingImpaired != "boolean") throw new TypeError("disposition.hearingImpaired must be a boolean.");
-        if (e8.visuallyImpaired !== void 0 && typeof e8.visuallyImpaired != "boolean") throw new TypeError("disposition.visuallyImpaired must be a boolean.");
-      };
-      k = class e2 {
-        constructor(x) {
-          this.bytes = x, this.pos = 0;
-        }
-        seekToByte(x) {
-          this.pos = 8 * x;
-        }
-        readBit() {
-          let x = Math.floor(this.pos / 8), t = this.bytes[x] ?? 0, r = 7 - (this.pos & 7), n = (t & 1 << r) >> r;
-          return this.pos++, n;
-        }
-        readBits(x) {
-          if (x === 1) return this.readBit();
-          let t = 0;
-          for (let r = 0; r < x; r++) t = 2 * t + this.readBit();
-          return t;
-        }
-        writeBits(x, t) {
-          let r = this.pos + x;
-          for (let n = this.pos; n < r; n++) {
-            let A = Math.floor(n / 8), i = this.bytes[A], s = 7 - (n & 7), o = Math.floor(t / 2 ** (r - n - 1)) & 1;
-            i &= ~(1 << s), i |= o << s, this.bytes[A] = i;
-          }
-          this.pos = r;
-        }
-        copyBits(x, t) {
-          let r = 0;
-          for (r; r < x - 7; r += 8) this.writeBits(8, t.readBits(8));
-          let n = x - r;
-          n > 0 && this.writeBits(n, t.readBits(n));
-        }
-        readAlignedByte() {
-          if (this.pos % 8 !== 0) throw new Error("Bitstream is not byte-aligned.");
-          let x = this.pos / 8, t = this.bytes[x] ?? 0;
-          return this.pos += 8, t;
-        }
-        skipBits(x) {
-          this.pos += x;
-        }
-        getBitsLeft() {
-          return this.bytes.length * 8 - this.pos;
-        }
-        clone() {
-          let x = new e2(this.bytes);
-          return x.pos = this.pos, x;
-        }
-      };
-      tx = [96e3, 88200, 64e3, 48e3, 44100, 32e3, 24e3, 22050, 16e3, 12e3, 11025, 8e3, 7350];
-      Px = [-1, 1, 2, 3, 4, 5, 6, 8];
-      qe = [1, 2, 3, 4, 6, 7, 17, 19, 20, 21, 22];
-      Mx = (e8) => {
-        if (!e8 || e8.byteLength < 2) throw new TypeError("AAC description must be at least 2 bytes long.");
-        let x = new k(e8), t = xx(x), { frequencyIndex: r, sampleRate: n } = ex(x), A = x.readBits(4), i = null;
-        A >= 1 && A <= 7 && (i = Px[A]);
-        let s = t, o = false, a = n;
-        (t === 5 || t === 29) && (o = t === 29, a = ex(x).sampleRate, s = xx(x), s === 22 && x.skipBits(4));
-        let F = 1024, c = null;
-        if (qe.includes(s) && (F = x.readBits(1) ? 960 : 1024, A === 0 && (x.readBits(1) && x.skipBits(14), x.skipBits(1), c = Ge(x), i = Le(c))), t !== 5 && t !== 29) for (; x.getBitsLeft() > 15; ) {
-          let v = x.pos;
-          if (x.readBits(11) !== 695) {
-            x.pos = v + 1;
-            continue;
-          }
-          xx(x) === 5 && x.readBits(1) && (a = ex(x).sampleRate, x.getBitsLeft() > 11 && x.readBits(11) === 1352 && (o = !!x.readBits(1)));
-          break;
-        }
-        return i !== null && i > 1 && (o = false), { objectType: t, coreObjectType: s, frequencyIndex: r, channelConfiguration: A, coreSampleRate: n, outputSampleRate: a, outputNumberOfChannels: o && i === 1 ? 2 : i, frameLength: F, programConfigElement: c };
-      };
-      xx = (e8) => {
-        let x = e8.readBits(5);
-        return x === 31 ? 32 + e8.readBits(6) : x;
-      };
-      ex = (e8) => {
-        let x = e8.readBits(4);
-        return x === 15 ? { frequencyIndex: x, sampleRate: e8.readBits(24) } : { frequencyIndex: x, sampleRate: x < tx.length ? tx[x] : null };
-      };
-      qx = (e8) => {
-        let x = e8.objectType === 5 || e8.objectType === 29, t = e8.objectType === 29, r = x ? e8.outputSampleRate / 2 : e8.outputSampleRate, n = t ? 1 : e8.outputNumberOfChannels, A = e8.programConfigElement ? 0 : Px.indexOf(n);
-        if (A === -1) throw new TypeError(`Unsupported number of channels: ${e8.outputNumberOfChannels}`);
-        let i = 16;
-        e8.objectType >= 32 && (i += 6), rx(r) === 15 && (i += 24), x && (i += 9, rx(e8.outputSampleRate) === 15 && (i += 24));
-        let s = Math.ceil(i / 8) + (e8.programConfigElement ? Re(e8.programConfigElement) : 0), o = new Uint8Array(s), a = new k(o);
-        return Sx(a, e8.objectType), Ix(a, r), a.writeBits(4, A), x && (Ix(a, e8.outputSampleRate), Sx(a, 2)), a.writeBits(3, 0), e8.programConfigElement && Oe(a, e8.programConfigElement), o.subarray(0, Math.ceil(a.pos / 8));
-      };
-      Sx = (e8, x) => {
-        x < 32 ? e8.writeBits(5, x) : (e8.writeBits(5, 31), e8.writeBits(6, x - 32));
-      };
-      Ix = (e8, x) => {
-        let t = rx(x);
-        e8.writeBits(4, t), t === 15 && e8.writeBits(24, x);
-      };
-      rx = (e8) => {
-        let x = tx.indexOf(e8);
-        return x === -1 ? 15 : x;
-      };
-      Re = (e8) => 64 + e8.comment.byteLength;
-      Oe = (e8, x) => {
-        e8.writeBits(4, x.elementInstanceTag), e8.writeBits(2, x.objectType), e8.writeBits(4, x.samplingFrequencyIndex), e8.writeBits(4, x.frontElements.length), e8.writeBits(4, x.sideElements.length), e8.writeBits(4, x.backElements.length), e8.writeBits(2, x.lfeElementTags.length), e8.writeBits(3, x.assocDataElementTags.length), e8.writeBits(4, x.ccElements.length), e8.writeBits(1, +(x.monoMixdownElementNumber !== null)), x.monoMixdownElementNumber !== null && e8.writeBits(4, x.monoMixdownElementNumber), e8.writeBits(1, +(x.stereoMixdownElementNumber !== null)), x.stereoMixdownElementNumber !== null && e8.writeBits(4, x.stereoMixdownElementNumber), e8.writeBits(1, +(x.matrixMixdown !== null)), x.matrixMixdown && (e8.writeBits(2, x.matrixMixdown.index), e8.writeBits(1, +x.matrixMixdown.pseudoSurroundEnabled));
-        for (let t of [...x.frontElements, ...x.sideElements, ...x.backElements]) e8.writeBits(1, +t.isCpe), e8.writeBits(4, t.tagSelect);
-        for (let t of [...x.lfeElementTags, ...x.assocDataElementTags]) e8.writeBits(4, t);
-        for (let t of x.ccElements) e8.writeBits(1, +t.isIndependentlySwitched), e8.writeBits(4, t.tagSelect);
-        e8.pos = 8 * Math.ceil(e8.pos / 8), e8.writeBits(8, x.comment.byteLength), e8.bytes.set(x.comment, e8.pos / 8), e8.pos += 8 * x.comment.byteLength;
-      };
-      Ge = (e8) => {
-        let x = e8.readBits(4), t = e8.readBits(2), r = e8.readBits(4), n = e8.readBits(4), A = e8.readBits(4), i = e8.readBits(4), s = e8.readBits(2), o = e8.readBits(3), a = e8.readBits(4), F = e8.readBits(1) ? e8.readBits(4) : null, c = e8.readBits(1) ? e8.readBits(4) : null, v = e8.readBits(1) ? { index: e8.readBits(2), pseudoSurroundEnabled: !!e8.readBits(1) } : null, D = (j) => Array.from({ length: j }, () => ({ isCpe: !!e8.readBits(1), tagSelect: e8.readBits(4) })), f = D(n), d = D(A), u = D(i), B = Array.from({ length: s }, () => e8.readBits(4)), h = Array.from({ length: o }, () => e8.readBits(4)), m = Array.from({ length: a }, () => ({ isIndependentlySwitched: !!e8.readBits(1), tagSelect: e8.readBits(4) }));
-        e8.pos = 8 * Math.ceil(e8.pos / 8);
-        let p = e8.readBits(8), _ = e8.bytes.slice(e8.pos / 8, e8.pos / 8 + p);
-        return e8.pos += 8 * p, { elementInstanceTag: x, objectType: t, samplingFrequencyIndex: r, frontElements: f, sideElements: d, backElements: u, lfeElementTags: B, assocDataElementTags: h, ccElements: m, monoMixdownElementNumber: F, stereoMixdownElementNumber: c, matrixMixdown: v, comment: _ };
-      };
-      Le = (e8) => [...e8.frontElements, ...e8.sideElements, ...e8.backElements].reduce((t, r) => t + (r.isCpe ? 2 : 1), e8.lfeElementTags.length);
-      Ve = "1.66.1";
-      Rx = `Mediabunny v${Ve}`;
-      (function(e8) {
-        e8[e8.NON_IDR_SLICE = 1] = "NON_IDR_SLICE", e8[e8.SLICE_DPA = 2] = "SLICE_DPA", e8[e8.SLICE_DPB = 3] = "SLICE_DPB", e8[e8.SLICE_DPC = 4] = "SLICE_DPC", e8[e8.IDR = 5] = "IDR", e8[e8.SEI = 6] = "SEI", e8[e8.SPS = 7] = "SPS", e8[e8.PPS = 8] = "PPS", e8[e8.AUD = 9] = "AUD", e8[e8.SPS_EXT = 13] = "SPS_EXT";
-      })(Ox || (Ox = {}));
-      (function(e8) {
-        e8[e8.RASL_N = 8] = "RASL_N", e8[e8.RASL_R = 9] = "RASL_R", e8[e8.BLA_W_LP = 16] = "BLA_W_LP", e8[e8.RSV_IRAP_VCL23 = 23] = "RSV_IRAP_VCL23", e8[e8.VPS_NUT = 32] = "VPS_NUT", e8[e8.SPS_NUT = 33] = "SPS_NUT", e8[e8.PPS_NUT = 34] = "PPS_NUT", e8[e8.AUD_NUT = 35] = "AUD_NUT", e8[e8.PREFIX_SEI_NUT = 39] = "PREFIX_SEI_NUT", e8[e8.SUFFIX_SEI_NUT = 40] = "SUFFIX_SEI_NUT";
-      })(Gx || (Gx = {}));
-      St = new Uint8Array([0, 0, 0, 1]);
-      (function(e8) {
-        e8[e8.audAllowed = 0] = "audAllowed", e8[e8.beforeFirstVcl = 1] = "beforeFirstVcl", e8[e8.afterFirstVcl = 2] = "afterFirstVcl", e8[e8.eoBitstreamAllowed = 3] = "eoBitstreamAllowed", e8[e8.noMoreDataAllowed = 4] = "noMoreDataAllowed";
-      })(Lx || (Lx = {}));
-      Vx = (e8) => {
-        if (e8.byteLength < 19) throw new Error("Invalid Opus identification header: too short.");
-        let x = g(e8), t = x.getUint8(9), r = x.getUint16(10, true), n = x.getUint32(12, true), A = x.getInt16(16, true), i = x.getUint8(18), s = null;
-        return i && (s = e8.subarray(19)), { outputChannelCount: t, preSkip: r, inputSampleRate: n, outputGain: A, channelMappingFamily: i, channelMappingTable: s };
-      };
-      (function(e8) {
-        e8[e8.STREAMINFO = 0] = "STREAMINFO", e8[e8.VORBIS_COMMENT = 4] = "VORBIS_COMMENT", e8[e8.PICTURE = 6] = "PICTURE";
-      })(x0 || (x0 = {}));
-      $x = (e8, x, t) => {
-        let r = [e8], n = H.encode(Rx), A = new Uint8Array(4 + n.length), i = new DataView(A.buffer);
-        i.setUint32(0, n.length, true), A.set(n, 4), r.push(A);
-        let s = [], o = (D, f) => {
-          let d = `${D}=${f}`, u = H.encode(d);
-          A = new Uint8Array(4 + u.length), i = new DataView(A.buffer), i.setUint32(0, u.length, true), A.set(u, 4), r.push(A), s.push(D);
-        };
-        for (let { key: D, value: f } of gx(x)) switch (D) {
-          case "title":
-            o("TITLE", f);
-            break;
-          case "description":
-            o("DESCRIPTION", f);
-            break;
-          case "artist":
-            o("ARTIST", f);
-            break;
-          case "album":
-            o("ALBUM", f);
-            break;
-          case "albumArtist":
-            o("ALBUMARTIST", f);
-            break;
-          case "genre":
-            o("GENRE", f);
-            break;
-          case "date":
-            o("DATE", f.toISOString().slice(0, 10));
-            break;
-          case "comment":
-            o("COMMENT", f);
-            break;
-          case "lyrics":
-            o("LYRICS", f);
-            break;
-          case "trackNumber":
-            o("TRACKNUMBER", f.toString());
-            break;
-          case "tracksTotal":
-            o("TRACKTOTAL", f.toString());
-            break;
-          case "discNumber":
-            o("DISCNUMBER", f.toString());
-            break;
-          case "discsTotal":
-            o("DISCTOTAL", f.toString());
-            break;
-          case "beatsPerMinute":
-            o("BPM", f.toString());
-            break;
-          case "images":
-            {
-              if (!t) break;
-              for (let d of f) {
-                let u = d.kind === "coverFront" ? 3 : d.kind === "coverBack" ? 4 : 0, B = new Uint8Array(d.mimeType.length);
-                for (let j = 0; j < d.mimeType.length; j++) B[j] = d.mimeType.charCodeAt(j);
-                let h = H.encode(d.description ?? ""), m = new Uint8Array(8 + B.length + 4 + h.length + 16 + 4 + d.data.length), p = g(m);
-                p.setUint32(0, u, false), p.setUint32(4, B.length, false), m.set(B, 8), p.setUint32(8 + B.length, h.length, false), m.set(h, 12 + B.length), p.setUint32(28 + B.length + h.length, d.data.length, false), m.set(d.data, 32 + B.length + h.length);
-                let _ = wx(m);
-                o("METADATA_BLOCK_PICTURE", _);
-              }
-            }
-            break;
-          case "raw":
-            break;
-          case "creationTime":
-            break;
-          default:
-            V(D);
-        }
-        if (x.raw) for (let D in x.raw) {
-          let f = x.raw[D] ?? x.raw[D.toLowerCase()];
-          if (!(D === "vendor" || f == null || s.includes(D)) && !(D === "METADATA_BLOCK_PICTURE" && !t && (x.images?.length ?? 0) > 0)) {
-            if (typeof f == "string") o(D, f);
-            else if (Array.isArray(f) && f.every((u) => typeof u == "string")) for (let u of f) o(D, u);
-          }
-        }
-        let a = new Uint8Array(4);
-        g(a).setUint32(0, s.length, true), r.splice(2, 0, a);
-        let F = r.reduce((D, f) => D + f.length, 0), c = new Uint8Array(F), v = 0;
-        for (let D of r) c.set(D, v), v += D.length;
-        return c;
-      };
-      It = [128, 138, 192, 128, 140, 192, 160, 174, 240, 160, 176, 240, 192, 208, 288, 192, 210, 288, 224, 242, 336, 224, 244, 336, 256, 278, 384, 256, 280, 384, 320, 348, 480, 320, 350, 480, 384, 416, 288 * 2, 384, 418, 288 * 2, 448, 486, 336 * 2, 448, 488, 336 * 2, 256 * 2, 278 * 2, 384 * 2, 256 * 2, 279 * 2, 384 * 2, 320 * 2, 348 * 2, 480 * 2, 320 * 2, 349 * 2, 480 * 2, 384 * 2, 417 * 2, 576 * 2, 384 * 2, 418 * 2, 576 * 2, 448 * 2, 487 * 2, 672 * 2, 448 * 2, 488 * 2, 672 * 2, 512 * 2, 557 * 2, 768 * 2, 512 * 2, 558 * 2, 768 * 2, 640 * 2, 696 * 2, 960 * 2, 640 * 2, 697 * 2, 960 * 2, 768 * 2, 835 * 2, 1152 * 2, 768 * 2, 836 * 2, 1152 * 2, 896 * 2, 975 * 2, 1344 * 2, 896 * 2, 976 * 2, 1344 * 2, 1024 * 2, 1114 * 2, 1536 * 2, 1024 * 2, 1115 * 2, 1536 * 2, 1152 * 2, 1253 * 2, 1728 * 2, 1152 * 2, 1254 * 2, 1728 * 2, 1280 * 2, 1393 * 2, 1920 * 2, 1280 * 2, 1394 * 2, 1920 * 2];
-      Pt = new Uint8Array([5, 4, 65, 67, 45, 51]);
-      Mt = new Uint8Array([5, 4, 69, 65, 67, 51]);
-      zx = (e8) => {
-        let r = e8 >> 2, n = 4096, A = 0, i = 12, s = 0;
-        for (r < 0 && (r = -r, A = 128), r += 33, r > 8191 && (r = 8191); (r & n) !== n && i >= 5; ) n >>= 1, i--;
-        return s = r >> i - 4 & 15, ~(A | i - 5 << 4 | s) & 255;
-      };
-      Ux = (e8) => {
-        let t = 2048, r = 0, n = 11, A = 0, i = e8 >> 3;
-        for (i < 0 ? i = -i - 1 : r = 128, i > 4095 && (i = 4095); (i & t) !== t && n >= 5; ) t >>= 1, n--;
-        return A = i >> (n === 4 ? 1 : n - 4) & 15, (r | n - 4 << 4 | A) ^ 85;
-      };
-      kx();
-      Nx = -1 / 0;
-      Hx = -1 / 0;
-      nx = null;
-      typeof FinalizationRegistry < "u" && (nx = new FinalizationRegistry((e8) => {
-        let x = performance.now();
-        e8.type === "video" ? (x - Nx >= 1e3 && (C._error("A VideoSample was garbage collected without first being closed. For proper resource management, make sure to call close() on all your VideoSamples as soon as you're done using them."), Nx = x), typeof VideoFrame < "u" && e8.data instanceof VideoFrame && e8.data.close()) : (x - Hx >= 1e3 && (C._error("An AudioSample was garbage collected without first being closed. For proper resource management, make sure to call close() on all your AudioSamples as soon as you're done using them."), Hx = x), typeof AudioData < "u" && e8.data instanceof AudioData && e8.data.close());
-      }));
-      Wx = ["I420", "I420P10", "I420P12", "I420A", "I420AP10", "I420AP12", "I422", "I422P10", "I422P12", "I422A", "I422AP10", "I422AP12", "I444", "I444P10", "I444P12", "I444A", "I444AP10", "I444AP12", "NV12", "RGBA", "RGBX", "BGRA", "BGRX"];
-      Nt = new Set(Wx);
-      m0 = /* @__PURE__ */ new Set(["f32", "f32-planar", "s16", "s16-planar", "s32", "s32-planar", "u8", "u8-planar"]);
-      z = class {
-        constructor() {
-          this._referenceCount = 0;
-        }
-      };
-      T = class e3 {
-        get microsecondTimestamp() {
-          return Math.trunc(Z * this.timestamp);
-        }
-        get microsecondDuration() {
-          return Math.trunc(Z * this.duration);
-        }
-        constructor(x) {
-          if (this._closed = false, f0(x)) {
-            if (x.format === null) throw new TypeError("AudioData with null format is not supported.");
-            this._data = x, this.format = x.format, this.sampleRate = x.sampleRate, this.numberOfFrames = x.numberOfFrames, this.numberOfChannels = x.numberOfChannels, this.timestamp = x.timestamp / 1e6, this.duration = x.numberOfFrames / x.sampleRate;
-          } else if (x instanceof z) {
-            if (this.format = x.getFormat(), !m0.has(this.format)) throw new TypeError("getFormat() must return an AudioSampleFormat.");
-            if (this.sampleRate = x.getSampleRate(), !Number.isInteger(this.sampleRate) || this.sampleRate <= 0) throw new TypeError("getSampleRate() must return a positive integer.");
-            if (this.numberOfFrames = x.getNumberOfFrames(), !Number.isInteger(this.numberOfFrames) || this.numberOfFrames < 0) throw new TypeError("getNumberOfFrames() must return a non-negative integer.");
-            if (this.numberOfChannels = x.getNumberOfChannels(), !Number.isInteger(this.numberOfChannels) || this.numberOfChannels <= 0) throw new TypeError("getNumberOfChannels() must return a positive integer.");
-            if (this.timestamp = x.getTimestamp(), !Number.isFinite(this.timestamp)) throw new TypeError("getTimestamp() must return a finite number.");
-            this.duration = this.numberOfFrames / this.sampleRate, this._data = x, x._referenceCount++;
-          } else {
-            if (!x || typeof x != "object") throw new TypeError("Invalid AudioDataInit: must be an object.");
-            if (!m0.has(x.format)) throw new TypeError("Invalid AudioDataInit: invalid format.");
-            if (!Number.isFinite(x.sampleRate) || x.sampleRate <= 0) throw new TypeError("Invalid AudioDataInit: sampleRate must be > 0.");
-            if (!Number.isInteger(x.numberOfChannels) || x.numberOfChannels <= 0) throw new TypeError("Invalid AudioDataInit: numberOfChannels must be an integer > 0.");
-            if (!Number.isFinite(x?.timestamp)) throw new TypeError("init.timestamp must be a number.");
-            let t = x.data.byteLength / (M(x.format) * x.numberOfChannels);
-            if (!Number.isInteger(t)) throw new TypeError("Invalid AudioDataInit: data size is not a multiple of frame size.");
-            this.format = x.format, this.sampleRate = x.sampleRate, this.numberOfFrames = t, this.numberOfChannels = x.numberOfChannels, this.timestamp = x.timestamp, this.duration = t / x.sampleRate;
-            let r;
-            if (x.data instanceof ArrayBuffer || typeof SharedArrayBuffer < "u" && x.data instanceof SharedArrayBuffer) r = new Uint8Array(x.data);
-            else if (ArrayBuffer.isView(x.data)) r = new Uint8Array(x.data.buffer, x.data.byteOffset, x.data.byteLength);
-            else throw new TypeError("Invalid AudioDataInit: data is not a BufferSource.");
-            let n = this.numberOfFrames * this.numberOfChannels * M(this.format);
-            if (r.byteLength < n) throw new TypeError("Invalid AudioDataInit: insufficient data size.");
-            this._data = x._doNotCopy ? r : r.slice();
-          }
-          nx?.register(this, { type: "audio", data: this._data }, this);
-        }
-        allocationSize(x) {
-          if (!x || typeof x != "object") throw new TypeError("options must be an object.");
-          if (!Number.isInteger(x.planeIndex) || x.planeIndex < 0) throw new TypeError("planeIndex must be a non-negative integer.");
-          if (x.format !== void 0 && !m0.has(x.format)) throw new TypeError("Invalid format.");
-          if (x.frameOffset !== void 0 && (!Number.isInteger(x.frameOffset) || x.frameOffset < 0)) throw new TypeError("frameOffset must be a non-negative integer.");
-          if (x.frameCount !== void 0 && (!Number.isInteger(x.frameCount) || x.frameCount < 0)) throw new TypeError("frameCount must be a non-negative integer.");
-          if (this._closed) throw new Error("AudioSample is closed.");
-          let t = x.format ?? this.format, r = x.frameOffset ?? 0;
-          if (r > 0 && r >= this.numberOfFrames) throw new RangeError("frameOffset out of range");
-          let n = x.frameCount !== void 0 ? x.frameCount : this.numberOfFrames - r;
-          if (n > this.numberOfFrames - r) throw new RangeError("frameCount out of range");
-          let A = M(t), i = K2(t);
-          if (i && x.planeIndex >= this.numberOfChannels) throw new RangeError("planeIndex out of range");
-          if (!i && x.planeIndex !== 0) throw new RangeError("planeIndex out of range");
-          return (i ? n : n * this.numberOfChannels) * A;
-        }
-        copyTo(x, t) {
-          if (!F0(x)) throw new TypeError("destination must be an ArrayBuffer or an ArrayBuffer view.");
-          if (!t || typeof t != "object") throw new TypeError("options must be an object.");
-          if (!Number.isInteger(t.planeIndex) || t.planeIndex < 0) throw new TypeError("planeIndex must be a non-negative integer.");
-          if (t.format !== void 0 && !m0.has(t.format)) throw new TypeError("Invalid format.");
-          if (t.frameOffset !== void 0 && (!Number.isInteger(t.frameOffset) || t.frameOffset < 0)) throw new TypeError("frameOffset must be a non-negative integer.");
-          if (t.frameCount !== void 0 && (!Number.isInteger(t.frameCount) || t.frameCount < 0)) throw new TypeError("frameCount must be a non-negative integer.");
-          if (this._closed) throw new Error("AudioSample is closed.");
-          let { format: r, frameCount: n, frameOffset: A } = t, { planeIndex: i } = t, s = this.format, o = r ?? this.format;
-          if (!o) throw new Error("Destination format not determined");
-          let a = this.numberOfFrames, F = this.numberOfChannels, c = A ?? 0;
-          if (c > 0 && c >= a) throw new RangeError("frameOffset out of range");
-          let v = n !== void 0 ? n : a - c;
-          if (v > a - c) throw new RangeError("frameCount out of range");
-          let D = M(o), f = K2(o);
-          if (f && i >= F) throw new RangeError("planeIndex out of range");
-          if (!f && i !== 0) throw new RangeError("planeIndex out of range");
-          let u = (f ? v : v * F) * D;
-          if (x.byteLength < u) throw new RangeError("Destination buffer is too small");
-          let B = g(x), h = Xx(o);
-          if (f0(this._data)) if (W() && F > 2 && o !== s) {
-            Ne(this._data, B, s, o, F, i, c, v);
-            return;
-          } else try {
-            this._data.copyTo(x, { planeIndex: i, frameOffset: c, frameCount: v, format: o });
-            return;
-          } catch (E) {
-            if (o === "f32-planar") throw E;
-            s = "f32-planar";
-          }
-          let m = Kx(s), p = M(s), _ = K2(s), j;
-          if (this._data instanceof z) {
-            let E = (w) => {
-              let I = this._data.getDataPlane(w);
-              if (!(I instanceof Uint8Array)) throw new TypeError("getDataPlane() must return a Uint8Array.");
-              let Y = a * p * (_ ? 1 : F);
-              if (I.byteLength !== Y) throw new TypeError(`Data plane ${w} has invalid size. Expected exactly ${Y} bytes, got ${I.byteLength} bytes.`);
-              return I;
-            };
-            if (_) if (f) j = E(i), i = 0;
-            else {
-              j = new Uint8Array(a * p * F);
-              for (let w = 0; w < F; w++) {
-                let I = E(w);
-                j.set(I, w * a * p);
-              }
-            }
-            else j = E(0);
-          } else if (this._data instanceof Uint8Array) j = this._data;
-          else if (l(s === "f32-planar"), f) j = new Uint8Array(this._data.allocationSize({ format: "f32-planar", planeIndex: i })), this._data.copyTo(j, { format: "f32-planar", planeIndex: i }), i = 0;
-          else {
-            j = new Uint8Array(this._data.allocationSize({ format: "f32-planar", planeIndex: 0 }) * F);
-            for (let E = 0; E < F; E++) this._data.copyTo(j.subarray(E * a * p, (E + 1) * a * p), { format: "f32-planar", planeIndex: E });
-          }
-          let Bx = g(j);
-          for (let E = 0; E < v; E++) if (f) {
-            let w = E * D, I;
-            _ ? I = (i * a + (E + c)) * p : I = ((E + c) * F + i) * p;
-            let Y = m(Bx, I);
-            h(B, w, Y);
-          } else for (let w = 0; w < F; w++) {
-            let Y = (E * F + w) * D, V0;
-            _ ? V0 = (w * a + (E + c)) * p : V0 = ((E + c) * F + w) * p;
-            let Ce = m(Bx, V0);
-            h(B, Y, Ce);
-          }
-        }
-        clone() {
-          if (this._closed) throw new Error("AudioSample is closed.");
-          if (this._data instanceof z) {
-            let x = new e3(this._data);
-            return x.setTimestamp(this.timestamp), x;
-          } else if (f0(this._data)) {
-            let x = new e3(this._data.clone());
-            return x.setTimestamp(this.timestamp), x;
-          } else return new e3({ format: this.format, sampleRate: this.sampleRate, numberOfFrames: this.numberOfFrames, numberOfChannels: this.numberOfChannels, timestamp: this.timestamp, data: this._data, _doNotCopy: true });
-        }
-        trim(x, t = this.numberOfFrames) {
-          if (!Number.isInteger(x) || x < 0) throw new TypeError("startFrame must be a non-negative integer.");
-          if (!Number.isInteger(t) || t < 0) throw new TypeError("endFrame must be a non-negative integer.");
-          if (x > this.numberOfFrames) throw new RangeError("startFrame out of range.");
-          if (t > this.numberOfFrames) throw new RangeError("endFrame out of range.");
-          if (t < x) throw new RangeError("endFrame must not be less than startFrame.");
-          if (this._closed) throw new Error("AudioSample is closed.");
-          let r = t - x, n = M(this.format), A;
-          if (K2(this.format)) {
-            let i = r * n;
-            if (A = new Uint8Array(i * this.numberOfChannels), r > 0) for (let s = 0; s < this.numberOfChannels; s++) this.copyTo(A.subarray(s * i, (s + 1) * i), { planeIndex: s, format: this.format, frameOffset: x, frameCount: r });
-          } else A = new Uint8Array(r * this.numberOfChannels * n), r > 0 && this.copyTo(A, { planeIndex: 0, format: this.format, frameOffset: x, frameCount: r });
-          return new e3({ data: A, format: this.format, sampleRate: this.sampleRate, numberOfChannels: this.numberOfChannels, timestamp: this.timestamp + x / this.sampleRate, _doNotCopy: true });
-        }
-        close() {
-          this._closed || (nx?.unregister(this), this._data instanceof z ? (this._data._referenceCount--, this._data._referenceCount === 0 && this._data.close()) : f0(this._data) ? this._data.close() : this._data = new Uint8Array(0), this._closed = true);
-        }
-        toAudioData() {
-          if (this._closed) throw new Error("AudioSample is closed.");
-          return this._data instanceof z ? this._createAudioDataFromData() : f0(this._data) ? this._data.timestamp === this.microsecondTimestamp ? this._data.clone() : this._createAudioDataFromData() : new AudioData({ format: this.format, sampleRate: this.sampleRate, numberOfFrames: this.numberOfFrames, numberOfChannels: this.numberOfChannels, timestamp: this.microsecondTimestamp, data: this._data.buffer instanceof ArrayBuffer ? this._data : this._data.slice() });
-        }
-        _createAudioDataFromData() {
-          if (K2(this.format)) {
-            let x = this.allocationSize({ planeIndex: 0, format: this.format }), t = new ArrayBuffer(x * this.numberOfChannels);
-            for (let r = 0; r < this.numberOfChannels; r++) this.copyTo(new Uint8Array(t, r * x, x), { planeIndex: r, format: this.format });
-            return new AudioData({ format: this.format, sampleRate: this.sampleRate, numberOfFrames: this.numberOfFrames, numberOfChannels: this.numberOfChannels, timestamp: this.microsecondTimestamp, data: t });
-          } else {
-            let x = new ArrayBuffer(this.allocationSize({ planeIndex: 0, format: this.format }));
-            return this.copyTo(x, { planeIndex: 0, format: this.format }), new AudioData({ format: this.format, sampleRate: this.sampleRate, numberOfFrames: this.numberOfFrames, numberOfChannels: this.numberOfChannels, timestamp: this.microsecondTimestamp, data: x });
-          }
-        }
-        toAudioBuffer() {
-          if (this._closed) throw new Error("AudioSample is closed.");
-          let x = new AudioBuffer({ numberOfChannels: this.numberOfChannels, length: this.numberOfFrames, sampleRate: this.sampleRate }), t = new Float32Array(this.allocationSize({ planeIndex: 0, format: "f32-planar" }) / 4);
-          for (let r = 0; r < this.numberOfChannels; r++) this.copyTo(t, { planeIndex: r, format: "f32-planar" }), x.copyToChannel(t, r);
-          return x;
-        }
-        setTimestamp(x) {
-          if (!Number.isFinite(x)) throw new TypeError("newTimestamp must be a number.");
-          this.timestamp = x;
-        }
-        [Symbol.dispose]() {
-          this.close();
-        }
-        static *_fromAudioBuffer(x, t) {
-          if (!(x instanceof AudioBuffer)) throw new TypeError("audioBuffer must be an AudioBuffer.");
-          let r = 48e3 * 5, n = x.numberOfChannels, A = x.sampleRate, i = x.length, s = Math.floor(r / n), o = 0, a = i;
-          for (; a > 0; ) {
-            let F = Math.min(s, a), c = new Float32Array(n * F);
-            for (let v = 0; v < n; v++) x.copyFromChannel(c.subarray(v * F, (v + 1) * F), v, o);
-            yield new e3({ format: "f32-planar", sampleRate: A, numberOfFrames: F, numberOfChannels: n, timestamp: t + o / A, data: c, _doNotCopy: true }), o += F, a -= F;
-          }
-        }
-        static fromAudioBuffer(x, t) {
-          if (!(x instanceof AudioBuffer)) throw new TypeError("audioBuffer must be an AudioBuffer.");
-          let r = 48e3 * 5, n = x.numberOfChannels, A = x.sampleRate, i = x.length, s = Math.floor(r / n), o = 0, a = i, F = [];
-          for (; a > 0; ) {
-            let c = Math.min(s, a), v = new Float32Array(n * c);
-            for (let f = 0; f < n; f++) x.copyFromChannel(v.subarray(f * c, (f + 1) * c), f, o);
-            let D = new e3({ format: "f32-planar", sampleRate: A, numberOfFrames: c, numberOfChannels: n, timestamp: t + o / A, data: v, _doNotCopy: true });
-            F.push(D), o += c, a -= c;
-          }
-          return F;
-        }
-      };
-      M = (e8) => {
-        switch (e8) {
-          case "u8":
-          case "u8-planar":
-            return 1;
-          case "s16":
-          case "s16-planar":
-            return 2;
-          case "s32":
-          case "s32-planar":
-            return 4;
-          case "f32":
-          case "f32-planar":
-            return 4;
-          default:
-            throw new Error("Unknown AudioSampleFormat");
-        }
-      };
-      K2 = (e8) => {
-        switch (e8) {
-          case "u8-planar":
-          case "s16-planar":
-          case "s32-planar":
-          case "f32-planar":
-            return true;
-          default:
-            return false;
-        }
-      };
-      Kx = (e8) => {
-        switch (e8) {
-          case "u8":
-          case "u8-planar":
-            return (x, t) => (x.getUint8(t) - 128) / 128;
-          case "s16":
-          case "s16-planar":
-            return (x, t) => x.getInt16(t, true) / 32768;
-          case "s32":
-          case "s32-planar":
-            return (x, t) => x.getInt32(t, true) / 2147483648;
-          case "f32":
-          case "f32-planar":
-            return (x, t) => x.getFloat32(t, true);
-        }
-      };
-      Xx = (e8) => {
-        switch (e8) {
-          case "u8":
-          case "u8-planar":
-            return (x, t, r) => x.setUint8(t, b(Math.round(r * 128) + 128, 0, 255));
-          case "s16":
-          case "s16-planar":
-            return (x, t, r) => x.setInt16(t, b(Math.round(r * 32768), -32768, 32767), true);
-          case "s32":
-          case "s32-planar":
-            return (x, t, r) => x.setInt32(t, b(Math.round(r * 2147483648), -2147483648, 2147483647), true);
-          case "f32":
-          case "f32-planar":
-            return (x, t, r) => x.setFloat32(t, r, true);
-        }
-      };
-      f0 = (e8) => typeof AudioData < "u" && e8 instanceof AudioData;
-      Jx = (e8) => {
-        switch (e8) {
-          case "u8-planar":
-            return "u8";
-          case "s16-planar":
-            return "s16";
-          case "s32-planar":
-            return "s32";
-          case "f32-planar":
-            return "f32";
-          default:
-            return e8;
-        }
-      };
-      Ne = (e8, x, t, r, n, A, i, s) => {
-        let o = Kx(t), a = Xx(r), F = M(t), c = M(r), v = K2(t);
-        if (K2(r)) if (v) {
-          let f = new ArrayBuffer(s * F), d = g(f);
-          e8.copyTo(f, { planeIndex: A, frameOffset: i, frameCount: s, format: t });
-          for (let u = 0; u < s; u++) {
-            let B = u * F, h = u * c, m = o(d, B);
-            a(x, h, m);
-          }
-        } else {
-          let f = new ArrayBuffer(s * n * F), d = g(f);
-          e8.copyTo(f, { planeIndex: 0, frameOffset: i, frameCount: s, format: t });
-          for (let u = 0; u < s; u++) {
-            let B = (u * n + A) * F, h = u * c, m = o(d, B);
-            a(x, h, m);
-          }
-        }
-        else if (v) {
-          let f = s * F, d = new ArrayBuffer(f), u = g(d);
-          for (let B = 0; B < n; B++) {
-            e8.copyTo(d, { planeIndex: B, frameOffset: i, frameCount: s, format: t });
-            for (let h = 0; h < s; h++) {
-              let m = h * F, p = (h * n + B) * c, _ = o(u, m);
-              a(x, p, _);
-            }
-          }
-        } else {
-          let f = new ArrayBuffer(s * n * F), d = g(f);
-          e8.copyTo(f, { planeIndex: 0, frameOffset: i, frameCount: s, format: t });
-          for (let u = 0; u < s; u++) for (let B = 0; B < n; B++) {
-            let h = u * n + B, m = h * F, p = h * c, _ = o(d, m);
-            a(x, p, _);
-          }
-        }
-      };
-      Qx = (e8, x) => {
-        let t = e8.allocationSize({ format: x, planeIndex: 0 }), r = new ArrayBuffer(t);
-        return e8.copyTo(r, { format: x, planeIndex: 0 }), new T({ data: r, format: x, numberOfChannels: e8.numberOfChannels, sampleRate: e8.sampleRate, timestamp: e8.timestamp, duration: e8.duration, _doNotCopy: true });
-      };
-      xe = /* @__PURE__ */ new Map();
-      ee = /* @__PURE__ */ new Map();
-      ix = (e8) => {
-        if (!e8 || typeof e8 != "object") throw new TypeError("Encoding config must be an object.");
-        if (!U.includes(e8.codec)) throw new TypeError(`Invalid audio codec '${e8.codec}'. Must be one of: ${U.join(", ")}.`);
-        let x = e8.bitrate;
-        if (e8.quality === void 0 && x === void 0 && !(q.includes(e8.codec) || e8.codec === "flac" || e8.codec === "truehd")) throw new TypeError("config.quality must be provided for compressed audio codecs.");
-        if (e8.quality !== void 0 && x !== void 0) throw new TypeError("config.quality and config.bitrate cannot both be provided.");
-        if (e8.quality !== void 0 && !(e8.quality instanceof e0)) throw new TypeError("config.quality, when provided, must be a Quality.");
-        if (x !== void 0 && !(x instanceof e0) && (!Number.isInteger(x) || x <= 0)) throw new TypeError("config.bitrate, when provided, must be a positive integer or a quality.");
-        if (e8.transform !== void 0) {
-          if (typeof e8.transform != "object" || !e8.transform) throw new TypeError("config.transform, when provided, must be an object.");
-          if (e8.transform.numberOfChannels !== void 0 && (!Number.isInteger(e8.transform.numberOfChannels) || e8.transform.numberOfChannels <= 0)) throw new TypeError("config.transform.numberOfChannels, when provided, must be a positive integer.");
-          if (e8.transform.sampleRate !== void 0 && (!Number.isInteger(e8.transform.sampleRate) || e8.transform.sampleRate <= 0)) throw new TypeError("config.transform.sampleRate, when provided, must be a positive integer.");
-          if (e8.transform.sampleFormat !== void 0 && !["u8", "s16", "s32", "f32"].includes(e8.transform.sampleFormat)) throw new TypeError("config.transform.sampleFormat, when provided, must be one of: u8, s16, s32, f32.");
-          if (e8.transform.process !== void 0 && typeof e8.transform.process != "function") throw new TypeError("config.transform.process, when provided, must be a function.");
-        }
-        if (e8.onEncodedPacket !== void 0 && typeof e8.onEncodedPacket != "function") throw new TypeError("config.onEncodedPacket, when provided, must be a function.");
-        if (e8.onEncoderConfig !== void 0 && typeof e8.onEncoderConfig != "function") throw new TypeError("config.onEncoderConfig, when provided, must be a function.");
-        if (e8.onEncodedSample !== void 0 && typeof e8.onEncodedSample != "function") throw new TypeError("config.onEncodedSample, when provided, must be a function.");
-        He(e8.codec, e8);
-      };
-      He = (e8, x) => {
-        if (!x || typeof x != "object") throw new TypeError("Encoding options must be an object.");
-        let t = x.bitrateMode;
-        if (t !== void 0 && !["constant", "variable"].includes(t)) throw new TypeError("bitrateMode, when provided, must be 'constant' or 'variable'.");
-        if (x.fullCodecString !== void 0 && typeof x.fullCodecString != "string") throw new TypeError("fullCodecString, when provided, must be a string.");
-        if (x.fullCodecString !== void 0 && p0(x.fullCodecString) !== e8) throw new TypeError(`fullCodecString, when provided, must be a string that matches the specified codec (${e8}).`);
-      };
-      te = (e8) => {
-        let x = e8.bitrateMode;
-        return { codec: e8.fullCodecString ?? ne(e8.codec), numberOfChannels: e8.numberOfChannels, sampleRate: e8.sampleRate, bitrate: e8.quality?._toAudioBitrate(e8.codec, e8.numberOfChannels), bitrateMode: e8.quality?._bitrateMode ?? x, ...E0(e8.codec) };
-      };
-      e0 = class {
-        constructor(x) {
-          if ((typeof x == "number" || typeof x == "string") && (x = { quality: x }), !x || typeof x != "object") throw new TypeError("options must be an object.");
-          if (x.bitrateMode !== void 0 && !["constant", "variable"].includes(x.bitrateMode)) throw new TypeError("options.bitrateMode, when provided, must be 'constant' or 'variable'.");
-          if ("quality" in x) {
-            if (typeof x.quality == "string" ? !Object.prototype.hasOwnProperty.call(Yx, x.quality) : typeof x.quality != "number" || Number.isNaN(x.quality)) throw new TypeError("options.quality must be a number, or one of 'very-low', 'low', 'medium', 'high' or 'very-high'.");
-            if (x.preferBitrate !== void 0 && typeof x.preferBitrate != "boolean") throw new TypeError("options.preferBitrate, when provided, must be a boolean.");
-            if ("bitrate" in x || "quantizer" in x) throw new TypeError("options.quality cannot be combined with options.bitrate or options.quantizer.");
-            this._quality = typeof x.quality == "string" ? Yx[x.quality] : x.quality, this._preferBitrate = x.preferBitrate ?? false, this._bitrate = void 0, this._quantizer = void 0;
-          } else {
-            if (x.bitrate !== void 0 && (!Number.isInteger(x.bitrate) || x.bitrate <= 0)) throw new TypeError("options.bitrate, when provided, must be a positive integer.");
-            if (x.quantizer !== void 0 && (!Number.isInteger(x.quantizer) || x.quantizer < 0)) throw new TypeError("options.quantizer, when provided, must be a non-negative integer.");
-            if (x.bitrate === void 0 && x.quantizer === void 0) throw new TypeError("At least one of options.bitrate or options.quantizer must be set.");
-            if ("preferBitrate" in x) throw new TypeError("options.preferBitrate can only be combined with options.quality.");
-            this._quality = void 0, this._preferBitrate = false, this._bitrate = x.bitrate, this._quantizer = x.quantizer;
-          }
-          this._bitrateMode = x.bitrateMode;
-        }
-        _toVideoRateControl(x, t, r, n) {
-          let A = We[x], i = null, s = this._bitrateMode ?? n ?? "variable";
-          if (this._quantizer !== void 0) {
-            if (A) if (this._quantizer < A.min || this._quantizer > A.max) {
-              if (this._bitrate === void 0) throw new Error(`Quantizer ${this._quantizer} is out of range for codec '${x}'; must be between ${A.min} and ${A.max}.`);
-            } else i = this._quantizer, this._bitrate === void 0 && (s = "quantizer");
-            else if (this._bitrate === void 0) throw new Error(`Codec '${x}' does not support quantizer-based encoding. Provide a bitrate in the Quality to define a fallback.`);
-          } else this._bitrate === void 0 && A && !this._preferBitrate && (l(this._quality !== void 0), i = b(Math.round(Ex(A.worst, A.best, this._quality)), A.min, A.max));
-          let o;
-          if (this._bitrate !== void 0) o = this._bitrate;
-          else {
-            let a = this._quality;
-            a === void 0 && (l(i !== null && A), a = b((i - A.worst) / (A.best - A.worst), 0, 1)), o = Zx(x, t, r, Ax(a));
-          }
-          return { quantizer: i, bitrate: o, bitrateMode: s };
-        }
-        _toVideoBitrate(x, t, r) {
-          return this._bitrate !== void 0 ? this._bitrate : (l(this._quality !== void 0), Zx(x, t, r, Ax(this._quality)));
-        }
-        _toAudioBitrate(x, t) {
-          if (q.includes(x) || x === "flac" || x === "truehd") return;
-          if (this._bitrate !== void 0) return this._bitrate;
-          if (this._quality === void 0) throw new Error("This Quality defines neither a quality level nor a bitrate and therefore cannot be used for audio encoding.");
-          let r = Ax(this._quality), A = { aac: 128e3, opus: 64e3, mp3: 16e4, vorbis: 64e3, ac3: 384e3, eac3: 192e3, dts: 768e3 }[x];
-          if (!A) throw new Error(`Unhandled codec: ${x}`);
-          let i = A * r;
-          return (x === "opus" || x === "vorbis") && (i *= t / 2), x === "aac" ? i = [96e3, 128e3, 16e4, 192e3].reduce((o, a) => Math.abs(a - i) < Math.abs(o - i) ? a : o) : x === "opus" || x === "vorbis" ? i = Math.max(6e3, i) : x === "mp3" && (i = [8e3, 16e3, 24e3, 32e3, 4e4, 48e3, 64e3, 8e4, 96e3, 112e3, 128e3, 16e4, 192e3, 224e3, 256e3, 32e4].reduce((o, a) => Math.abs(a - i) < Math.abs(o - i) ? a : o)), Math.round(i / 1e3) * 1e3;
-        }
-      };
-      Yx = { "very-low": 0, low: 0.25, medium: 0.5, high: 0.75, "very-high": 1 };
-      We = { avc: { min: 0, max: 51, worst: 41, best: 16 }, hevc: { min: 0, max: 51, worst: 41, best: 16 }, vp9: (Cx() ?? 1 / 0) < 145 ? { min: 0, max: 63, worst: 52, best: 20 } : { min: 0, max: 255, worst: 208, best: 80 }, av1: { min: 0, max: 255, worst: 208, best: 80 } };
-      Ax = (e8) => 0.3 * Math.exp(2.5538 * e8);
-      Zx = (e8, x, t, r) => {
-        let n = x * t, A = 1920 * 1080, i = 3e6, s = Math.pow(n / A, 0.95), o = i * s, a = { avc: 1, hevc: 0.6, vp9: 0.6, av1: 0.4, vp8: 1.2, prores: 22e7 / i }, c = o * a[e8] * r;
-        return Math.ceil(c / 1e3) * 1e3;
-      };
-      re = (e8, x) => {
-        if (e8 !== void 0) return e8;
-        if (x !== void 0) return x instanceof e0 ? x : new e0({ bitrate: x });
-      };
-      b0 = class {
-        static supports(x, t) {
-          return false;
-        }
-      };
-      n0 = class {
-        static supports(x, t) {
-          return false;
-        }
-      };
-      sx = [];
-      C0 = [];
-      ox = (e8) => {
-        if (e8.prototype instanceof b0) {
-          let x = e8;
-          if (sx.includes(x)) {
-            C._warn("Video encoder already registered.");
-            return;
-          }
-          sx.push(x), xe.clear();
-        } else if (e8.prototype instanceof n0) {
-          let x = e8;
-          if (C0.includes(x)) {
-            C._warn("Audio encoder already registered.");
-            return;
-          }
-          C0.push(x), ee.clear();
-        } else throw new TypeError("Encoder must be a CustomVideoEncoder or CustomAudioEncoder.");
-      };
-      Ae = new Uint8Array(0);
-      S = class e4 {
-        constructor(x, t, r, n, A = -1, i, s) {
-          if (this.data = x, this.type = t, this.timestamp = r, this.duration = n, this.sequenceNumber = A, x === Ae && i === void 0) throw new Error("Internal error: byteLength must be explicitly provided when constructing metadata-only packets.");
-          if (i === void 0 && (i = x.byteLength), !(x instanceof Uint8Array)) throw new TypeError("data must be a Uint8Array.");
-          if (t !== "key" && t !== "delta") throw new TypeError('type must be either "key" or "delta".');
-          if (!Number.isFinite(r)) throw new TypeError("timestamp must be a number.");
-          if (!Number.isFinite(n) || n < 0) throw new TypeError("duration must be a non-negative number.");
-          if (!Number.isFinite(A)) throw new TypeError("sequenceNumber must be a number.");
-          if (!Number.isInteger(i) || i < 0) throw new TypeError("byteLength must be a non-negative integer.");
-          if (s !== void 0 && (typeof s != "object" || !s)) throw new TypeError("sideData, when provided, must be an object.");
-          if (s?.alpha !== void 0 && !(s.alpha instanceof Uint8Array)) throw new TypeError("sideData.alpha, when provided, must be a Uint8Array.");
-          if (s?.alphaByteLength !== void 0 && (!Number.isInteger(s.alphaByteLength) || s.alphaByteLength < 0)) throw new TypeError("sideData.alphaByteLength, when provided, must be a non-negative integer.");
-          this.byteLength = i, this.sideData = s ?? {}, this.sideData.alpha && this.sideData.alphaByteLength === void 0 && (this.sideData.alphaByteLength = this.sideData.alpha.byteLength);
-        }
-        get isMetadataOnly() {
-          return this.data === Ae;
-        }
-        get microsecondTimestamp() {
-          return Math.trunc(Z * this.timestamp);
-        }
-        get microsecondDuration() {
-          return Math.trunc(Z * this.duration);
-        }
-        toEncodedVideoChunk() {
-          if (this.isMetadataOnly) throw new TypeError("Metadata-only packets cannot be converted to a video chunk.");
-          if (typeof EncodedVideoChunk > "u") throw new Error("EncodedVideoChunk is not available in this environment.");
-          return new EncodedVideoChunk({ data: this.data, type: this.type, timestamp: this.microsecondTimestamp, duration: this.microsecondDuration });
-        }
-        alphaToEncodedVideoChunk(x = this.type) {
-          if (!this.sideData.alpha) throw new TypeError("This packet does not contain alpha side data.");
-          if (this.isMetadataOnly) throw new TypeError("Metadata-only packets cannot be converted to a video chunk.");
-          if (typeof EncodedVideoChunk > "u") throw new Error("EncodedVideoChunk is not available in this environment.");
-          return new EncodedVideoChunk({ data: this.sideData.alpha, type: x, timestamp: this.microsecondTimestamp, duration: this.microsecondDuration });
-        }
-        toEncodedAudioChunk() {
-          if (this.isMetadataOnly) throw new TypeError("Metadata-only packets cannot be converted to an audio chunk.");
-          if (typeof EncodedAudioChunk > "u") throw new Error("EncodedAudioChunk is not available in this environment.");
-          return new EncodedAudioChunk({ data: this.data, type: this.type, timestamp: this.microsecondTimestamp, duration: this.microsecondDuration });
-        }
-        static fromEncodedChunk(x, t) {
-          if (!(x instanceof EncodedVideoChunk || x instanceof EncodedAudioChunk)) throw new TypeError("chunk must be an EncodedVideoChunk or EncodedAudioChunk.");
-          let r = new Uint8Array(x.byteLength);
-          return x.copyTo(r), new e4(r, x.type, x.timestamp / 1e6, (x.duration ?? 0) / 1e6, void 0, void 0, t);
-        }
-        clone(x) {
-          if (x !== void 0 && (typeof x != "object" || x === null)) throw new TypeError("options, when provided, must be an object.");
-          if (x?.data !== void 0 && !(x.data instanceof Uint8Array)) throw new TypeError("options.data, when provided, must be a Uint8Array.");
-          if (x?.type !== void 0 && x.type !== "key" && x.type !== "delta") throw new TypeError('options.type, when provided, must be either "key" or "delta".');
-          if (x?.timestamp !== void 0 && !Number.isFinite(x.timestamp)) throw new TypeError("options.timestamp, when provided, must be a number.");
-          if (x?.duration !== void 0 && !Number.isFinite(x.duration)) throw new TypeError("options.duration, when provided, must be a number.");
-          if (x?.sequenceNumber !== void 0 && !Number.isFinite(x.sequenceNumber)) throw new TypeError("options.sequenceNumber, when provided, must be a number.");
-          if (x?.sideData !== void 0 && (typeof x.sideData != "object" || x.sideData === null)) throw new TypeError("options.sideData, when provided, must be an object.");
-          return new e4(x?.data ?? this.data, x?.type ?? this.type, x?.timestamp ?? this.timestamp, x?.duration ?? this.duration, x?.sequenceNumber ?? this.sequenceNumber, x?.data?.byteLength ?? this.byteLength, x?.sideData ?? this.sideData);
-        }
-      };
-      j0 = class {
-        constructor(x) {
-          this.sourceSampleRate = null, this.sourceNumberOfChannels = null, this.startTime = null, this.bufferStartFrame = 0, this.maxWrittenFrame = null, this.targetSampleRate = x.targetSampleRate, this.targetNumberOfChannels = x.targetNumberOfChannels, this.onSample = x.onSample, this.bufferSizeInFrames = Math.floor(this.targetSampleRate * 5), this.bufferSizeInSamples = this.bufferSizeInFrames * this.targetNumberOfChannels;
-        }
-        doChannelMixerSetup() {
-          l(this.sourceNumberOfChannels !== null);
-          let x = this.sourceNumberOfChannels, t = this.targetNumberOfChannels;
-          x === 1 && t === 2 ? this.channelMixer = (r, n) => r[n * x] : x === 1 && t === 4 ? this.channelMixer = (r, n, A) => r[n * x] * +(A < 2) : x === 1 && t === 6 ? this.channelMixer = (r, n, A) => r[n * x] * +(A === 2) : x === 2 && t === 1 ? this.channelMixer = (r, n) => {
-            let A = n * x;
-            return 0.5 * (r[A] + r[A + 1]);
-          } : x === 2 && t === 4 ? this.channelMixer = (r, n, A) => A < 2 ? r[n * x + A] : 0 : x === 2 && t === 6 ? this.channelMixer = (r, n, A) => A < 2 ? r[n * x + A] : 0 : x === 4 && t === 1 ? this.channelMixer = (r, n) => {
-            let A = n * x;
-            return 0.25 * (r[A] + r[A + 1] + r[A + 2] + r[A + 3]);
-          } : x === 4 && t === 2 ? this.channelMixer = (r, n, A) => {
-            let i = n * x;
-            return 0.5 * (r[i + A] + r[i + A + 2]);
-          } : x === 4 && t === 6 ? this.channelMixer = (r, n, A) => {
-            let i = n * x;
-            return A < 2 ? r[i + A] : A === 2 || A === 3 ? 0 : r[i + A - 2];
-          } : x === 6 && t === 1 ? this.channelMixer = (r, n) => {
-            let A = n * x;
-            return Math.SQRT1_2 * (r[A] + r[A + 1]) + r[A + 2] + 0.5 * (r[A + 4] + r[A + 5]);
-          } : x === 6 && t === 2 ? this.channelMixer = (r, n, A) => {
-            let i = n * x;
-            return r[i + A] + Math.SQRT1_2 * (r[i + 2] + r[i + A + 4]);
-          } : x === 6 && t === 4 ? this.channelMixer = (r, n, A) => {
-            let i = n * x;
-            return A < 2 ? r[i + A] + Math.SQRT1_2 * r[i + 2] : r[i + A + 2];
-          } : this.channelMixer = (r, n, A) => A < x ? r[n * x + A] : 0;
-        }
-        ensureTempBufferSize(x) {
-          let t = this.tempSourceBuffer.length;
-          for (; t < x; ) t *= 2;
-          if (t !== this.tempSourceBuffer.length) {
-            let r = new Float32Array(t);
-            r.set(this.tempSourceBuffer), this.tempSourceBuffer = r;
-          }
-        }
-        async add(x) {
-          if (this.sourceSampleRate === null) {
-            this.sourceSampleRate = x.sampleRate, this.sourceNumberOfChannels = x.numberOfChannels, this.startTime = x.timestamp;
-            let a = Math.ceil(this.targetSampleRate / this.sourceSampleRate);
-            this.bufferCapacityInFrames = this.bufferSizeInFrames + a, this.outputBuffer = new Float32Array(this.bufferCapacityInFrames * this.targetNumberOfChannels), this.tempSourceBuffer = new Float32Array(this.sourceSampleRate * this.sourceNumberOfChannels), this.doChannelMixerSetup();
-          }
-          l(this.startTime !== null);
-          let t = x.numberOfFrames * x.numberOfChannels;
-          this.ensureTempBufferSize(t);
-          let r = x.allocationSize({ planeIndex: 0, format: "f32" }), n = new Float32Array(this.tempSourceBuffer.buffer, 0, r / 4);
-          x.copyTo(n, { planeIndex: 0, format: "f32" });
-          let A = Math.round((x.timestamp - this.startTime) * this.sourceSampleRate), i = A + x.numberOfFrames, s = Math.floor((A - 1) * this.targetSampleRate / this.sourceSampleRate) + 1, o = Math.ceil(i * this.targetSampleRate / this.sourceSampleRate);
-          for (let a = s; a < o; a++) {
-            if (a < this.bufferStartFrame) continue;
-            for (; a >= this.bufferStartFrame + this.bufferCapacityInFrames; ) await this.finalizeCurrentBuffer(), this.bufferStartFrame += this.bufferSizeInFrames;
-            let F = a - this.bufferStartFrame;
-            l(F < this.bufferCapacityInFrames);
-            let c = a * this.sourceSampleRate / this.targetSampleRate - A, v = Math.floor(c), D = Math.ceil(c), f = c - v;
-            for (let d = 0; d < this.targetNumberOfChannels; d++) {
-              let u = 0, B = 0;
-              v >= 0 && v < x.numberOfFrames && (u = this.channelMixer(n, v, d)), D >= 0 && D < x.numberOfFrames && (B = this.channelMixer(n, D, d));
-              let h = u + f * (B - u), m = F * this.targetNumberOfChannels + d;
-              this.outputBuffer[m] += h;
-            }
-            this.maxWrittenFrame === null ? this.maxWrittenFrame = F : this.maxWrittenFrame = Math.max(this.maxWrittenFrame, F);
-          }
-        }
-        async finalizeCurrentBuffer() {
-          if (this.maxWrittenFrame === null) return;
-          l(this.startTime !== null);
-          let x = Math.min(this.maxWrittenFrame + 1, this.bufferSizeInFrames) * this.targetNumberOfChannels, t = new Float32Array(x);
-          t.set(this.outputBuffer.subarray(0, x));
-          let r = new T({ format: "f32", sampleRate: this.targetSampleRate, numberOfChannels: this.targetNumberOfChannels, timestamp: this.startTime + this.bufferStartFrame / this.targetSampleRate, data: t, _doNotCopy: true });
-          await this.onSample(r), this.outputBuffer.copyWithin(0, this.bufferSizeInSamples), this.outputBuffer.fill(0, this.outputBuffer.length - this.bufferSizeInSamples), this.maxWrittenFrame = this.maxWrittenFrame >= this.bufferSizeInFrames ? this.maxWrittenFrame - this.bufferSizeInFrames : null;
-        }
-        async finalize() {
-          for (; this.maxWrittenFrame !== null; ) await this.finalizeCurrentBuffer(), this.bufferStartFrame += this.bufferSizeInFrames;
-        }
-      };
-      ie = (e8) => e8 === 0 ? null : e8 === 1 ? 192 : e8 >= 2 && e8 <= 5 ? 144 * 2 ** e8 : e8 === 6 ? "uncommon-u8" : e8 === 7 ? "uncommon-u16" : e8 >= 8 && e8 <= 15 ? 2 ** e8 : null;
-      se = (e8) => {
-        let x = 0, t = new k(X(e8, 1));
-        for (; t.readBits(1) === 1; ) x++;
-        if (x === 0) return t.readBits(7);
-        let r = [], n = x - 1, A = new k(X(e8, n)), i = 8 - x - 1;
-        for (let o = 0; o < i; o++) r.unshift(t.readBits(1));
-        for (let o = 0; o < n; o++) for (let a = 0; a < 8; a++) {
-          let F = A.readBits(1);
-          a < 2 || r.unshift(F);
-        }
-        return r.reduce((o, a, F) => o + a * 2 ** F, 0);
-      };
-      oe = (e8, x) => {
-        if (x === "uncommon-u16") return ax(e8) + 1;
-        if (x === "uncommon-u8") return O(e8) + 1;
-        if (typeof x == "number") return x;
-        V(x), l(false);
-      };
-      A0 = class e5 {
-        constructor(x, t, r, n, A) {
-          this.bytes = x, this.view = t, this.offset = r, this.start = n, this.end = A, this.bufferPos = n - r;
-        }
-        static tempFromBytes(x) {
-          return new e5(x, g(x), 0, 0, x.length);
-        }
-        get length() {
-          return this.end - this.start;
-        }
-        get filePos() {
-          return this.offset + this.bufferPos;
-        }
-        set filePos(x) {
-          this.bufferPos = x - this.offset;
-        }
-        get remainingLength() {
-          return Math.max(this.end - this.filePos, 0);
-        }
-        skip(x) {
-          this.bufferPos += x;
-        }
-        slice(x, t = this.end - x) {
-          if (x < this.start || x + t > this.end) throw new RangeError("Slicing outside of original slice.");
-          return new e5(this.bytes, this.view, this.offset, x, x + t);
-        }
-      };
-      Fx = (e8, x) => {
-        if (x < 0 || e8.filePos < e8.start || e8.filePos + x > e8.end) throw new RangeError(`Tried reading [${e8.filePos}, ${e8.filePos + x}), but slice is [${e8.start}, ${e8.end}). This is likely an internal error, please report it alongside the file that caused it.`);
-      };
-      X = (e8, x) => {
-        Fx(e8, x);
-        let t = e8.bytes.subarray(e8.bufferPos, e8.bufferPos + x);
-        return e8.bufferPos += x, t;
-      };
-      O = (e8) => (Fx(e8, 1), e8.view.getUint8(e8.bufferPos++));
-      ax = (e8) => {
-        Fx(e8, 2);
-        let x = e8.view.getUint16(e8.bufferPos, false);
-        return e8.bufferPos += 2, x;
-      };
-      fx = (e8) => {
-        let x = 0;
-        for (let t = 0; t < 4; t++) {
-          x <<= 7;
-          let r = O(e8);
-          if (x |= r & 127, (r & 128) === 0) break;
-        }
-        return x;
-      };
-      ae = (e8) => {
-        if (O(e8) !== 3) throw new Error("Invalid esds: expected ES_Descriptor.");
-        fx(e8), e8.skip(2);
-        let t = O(e8), r = (t & 128) !== 0, n = (t & 64) !== 0, A = (t & 32) !== 0;
-        if (r && e8.skip(2), n) {
-          let c = O(e8);
-          e8.skip(c);
-        }
-        if (A && e8.skip(2), O(e8) !== 4) throw new Error("Invalid esds: expected DecoderConfigDescriptor.");
-        let s = fx(e8), o = e8.filePos, a = O(e8);
-        e8.skip(12);
-        let F = null;
-        if (s > e8.filePos - o) {
-          if (O(e8) !== 5) throw new Error("Invalid esds: expected DecoderSpecificInfo.");
-          let v = fx(e8);
-          F = X(e8, v);
-        }
-        return { objectTypeIndication: a, decoderSpecificInfo: F };
-      };
-      i0 = class {
-        constructor() {
-          this._connectedTrack = null, this._closingPromise = null, this._nominalBitrate = null;
-        }
-        _ensureValidAdd() {
-          if (!this._connectedTrack) throw new Error("Source is not connected to an output track.");
-          if (this._connectedTrack.output.state === "canceled") throw new Error("Output has been canceled.");
-          if (this._connectedTrack.output.state === "finalizing" || this._connectedTrack.output.state === "finalized") throw new Error("Output has been finalized.");
-          if (this._connectedTrack.output.state === "pending") throw new Error("Output has not started.");
-          if (this._closingPromise) throw new Error("Source is closed.");
-        }
-        async _start() {
-        }
-        async _flushAndClose(x) {
-        }
-        close() {
-          if (this._closingPromise) return;
-          let x = this._connectedTrack;
-          if (!x) throw new Error("Cannot call close without connecting the source to an output track.");
-          if (x.output.state === "pending") throw new Error("Cannot call close before output has been started.");
-          this._closingPromise = (async () => {
-            await this._flushAndClose(false), !(x.output.state === "finalizing" || x.output.state === "finalized") && await x.output._muxer.onTrackClose(x);
-          })(), this._closingPromise.catch(() => {
-          });
-        }
-        async _flushOrWaitForOngoingClose(x) {
-          return this._closingPromise ??= this._flushAndClose(x);
-        }
-      };
-      c0 = class extends i0 {
-        constructor(x) {
-          if (super(), !t0.includes(x)) throw new TypeError(`Invalid video codec '${x}'. Must be one of: ${t0.join(", ")}.`);
-          this._codec = x;
-        }
-      };
-      J = class extends i0 {
-        constructor(x) {
-          if (super(), !U.includes(x)) throw new TypeError(`Invalid audio codec '${x}'. Must be one of: ${U.join(", ")}.`);
-          this._codec = x;
-        }
-      };
-      cx = 2048;
-      g0 = class {
-        setError(x) {
-          this.errorSet || (this.error = x, this.errorSet = true);
-        }
-        constructor(x, t) {
-          this.source = x, this.encodingConfig = t, this.ensureEncoderPromise = null, this.encoderInitialized = false, this.encoder = null, this.muxer = null, this.lastNumberOfChannels = null, this.lastSampleRate = null, this.addMutex = new G(), this.isPcmEncoder = false, this.outputSampleSize = null, this.writeOutputValue = null, this.pcmMeta = null, this.pcmStartTimestamp = 0, this.pcmEmittedFrames = 0, this.pcmReadBuffer = new ArrayBuffer(0), this.pcmScratchView = null, this.pcmScratchFrames = 0, this.customEncoder = null, this.customEncoderCallSerializer = new v0(), this.customEncoderQueueSize = 0, this.lastEndSampleIndex = null, this.resampler = null, this.error = null, this.errorSet = false, this.lastMuxerPromise = Promise.resolve(), this.closed = false;
-        }
-        async add(x, t) {
-          let r = null;
-          try {
-            if (this.checkForEncoderError(), r = await this.addMutex.acquire(), this.closed) return;
-            if (this.lastNumberOfChannels !== null && this.lastSampleRate !== null) {
-              if (x.numberOfChannels !== this.lastNumberOfChannels || x.sampleRate !== this.lastSampleRate) throw new Error(`Audio parameters must remain constant. Expected ${this.lastNumberOfChannels} channels at ${this.lastSampleRate} Hz, got ${x.numberOfChannels} channels at ${x.sampleRate} Hz.`);
-            } else this.lastNumberOfChannels = x.numberOfChannels, this.lastSampleRate = x.sampleRate;
-            let n = this.encodingConfig;
-            n.transform?.numberOfChannels !== void 0 || n.transform?.sampleRate !== void 0 ? (this.resampler || (this.resampler = new j0({ targetNumberOfChannels: n.transform.numberOfChannels ?? x.numberOfChannels, targetSampleRate: n.transform.sampleRate ?? x.sampleRate, onSample: async (i) => {
-              await this.processAndEncode(i, true);
-            } })), await this.resampler.add(x)) : await this.processAndEncode(x, t);
-          } finally {
-            r?.(), t && x.close();
-          }
-        }
-        async processAndEncode(x, t) {
-          let r = this.encodingConfig;
-          if (r.transform?.sampleFormat !== void 0 && Jx(x.format) !== r.transform.sampleFormat) {
-            let n = Qx(x, r.transform.sampleFormat);
-            t && x.close(), x = n, t = true;
-          }
-          if (r.transform?.process) try {
-            let n = r.transform.process(x);
-            if ($(n) && (n = await n), n === null) return;
-            Array.isArray(n) || (n = [n]);
-            try {
-              for (let A of n) if (!(A instanceof T)) throw new TypeError("The audio process function must return an AudioSample, null, or an array of AudioSamples.");
-              for (let A of n) await this.encodeSample(A, A !== x);
-            } finally {
-              for (let A of n) A instanceof T && A !== x && A.close();
-            }
-          } finally {
-            t && x.close();
-          }
-          else await this.encodeSample(x, t);
-        }
-        async encodeSample(x, t) {
-          try {
-            if (x.numberOfFrames === 0 || (this.encoderInitialized || (this.ensureEncoderPromise || this.ensureEncoder(x), this.encoderInitialized || await this.ensureEncoderPromise), l(this.encoderInitialized), this.closed)) return;
-            {
-              let r = Math.round(x.timestamp * x.sampleRate), n = Math.round((x.timestamp + x.duration) * x.sampleRate);
-              if (this.lastEndSampleIndex === null) this.lastEndSampleIndex = n;
-              else {
-                let A = r - this.lastEndSampleIndex;
-                if (A >= 64) {
-                  let i = M(x.format) * x.numberOfChannels, s = new Uint8Array(i * Math.min(A, x.sampleRate));
-                  (x.format === "u8" || x.format === "u8-planar") && s.fill(2 ** 7);
-                  let o = A;
-                  for (; o > 0; ) {
-                    let a = Math.min(o, x.sampleRate), F = new T({ data: s.subarray(0, i * a), _doNotCopy: true, format: x.format, sampleRate: x.sampleRate, numberOfChannels: x.numberOfChannels, numberOfFrames: a, timestamp: this.lastEndSampleIndex / x.sampleRate });
-                    await this.encodeSample(F, true), o -= a;
-                  }
-                }
-                this.lastEndSampleIndex += x.numberOfFrames;
-              }
-            }
-            if (this.encodingConfig.onEncodedSample?.(x), this.customEncoder) {
-              this.customEncoderQueueSize++;
-              let r = x.clone(), n = this.customEncoderCallSerializer.call(() => this.customEncoder.encode(r)).catch((A) => this.setError(A)).finally(() => {
-                this.customEncoderQueueSize--, r.close();
-              });
-              this.customEncoderQueueSize >= 4 && await n, await this.lastMuxerPromise;
-            } else if (this.isPcmEncoder) await this.doPcmEncoding(x, t);
-            else {
-              l(this.encoder), this.checkForEncoderError();
-              let r = x.toAudioData();
-              try {
-                this.encoder.encode(r);
-              } finally {
-                r.close();
-              }
-              t && x.close(), this.encoder.encodeQueueSize >= 4 && await new Promise((n) => this.encoder.addEventListener("dequeue", n, { once: true })), await this.lastMuxerPromise;
-            }
-          } finally {
-            t && x.close();
-          }
-        }
-        async doPcmEncoding(x, t) {
-          l(this.outputSampleSize), l(this.writeOutputValue);
-          let { numberOfChannels: r, numberOfFrames: n, sampleRate: A, timestamp: i } = x;
-          this.pcmMeta || (this.pcmMeta = { decoderConfig: { codec: this.encodingConfig.codec, numberOfChannels: r, sampleRate: A } }, this.pcmStartTimestamp = i);
-          let s = x.format === "s32" || x.format === "s32-planar", o = s ? "s32" : "f32", a = s ? 1 / 2147483648 : 1, F = x.allocationSize({ planeIndex: 0, format: o });
-          this.pcmReadBuffer.byteLength < F && (this.pcmReadBuffer = new ArrayBuffer(F));
-          let c = s ? new Int32Array(this.pcmReadBuffer, 0, F / 4) : new Float32Array(this.pcmReadBuffer, 0, F / 4);
-          x.copyTo(c, { planeIndex: 0, format: o }), t && x.close();
-          let v = 0;
-          for (; v < n; ) {
-            this.pcmScratchView ??= new DataView(new ArrayBuffer(cx * r * this.outputSampleSize));
-            let D = Math.min(cx - this.pcmScratchFrames, n - v), f = this.pcmScratchFrames * r, d = v * r;
-            for (let u = 0; u < D * r; u++) this.writeOutputValue(this.pcmScratchView, (f + u) * this.outputSampleSize, c[d + u] * a);
-            this.pcmScratchFrames += D, v += D, this.pcmScratchFrames === cx && await this.emitPcmScratchPacket();
-          }
-        }
-        async emitPcmScratchPacket() {
-          l(this.outputSampleSize), l(this.pcmScratchView), l(this.pcmMeta?.decoderConfig);
-          let { numberOfChannels: x, sampleRate: t } = this.pcmMeta.decoderConfig, r = this.pcmScratchFrames * x * this.outputSampleSize, n = new S(new Uint8Array(this.pcmScratchView.buffer, 0, r), "key", this.pcmStartTimestamp + this.pcmEmittedFrames / t, this.pcmScratchFrames / t);
-          this.pcmEmittedFrames += this.pcmScratchFrames, this.pcmScratchView = null, this.pcmScratchFrames = 0, this.encodingConfig.onEncodedPacket?.(n, this.pcmMeta), await this.muxer.addEncodedAudioPacket(this.source._connectedTrack, n, this.pcmMeta);
-        }
-        ensureEncoder(x) {
-          this.ensureEncoderPromise = (async () => {
-            let { format: t, numberOfChannels: r, sampleRate: n, timestamp: A } = x, i = re(this.encodingConfig.quality, this.encodingConfig.bitrate), s = te({ numberOfChannels: r, sampleRate: n, ...this.encodingConfig, quality: i });
-            this.encodingConfig.onEncoderConfig?.(s), this.source._nominalBitrate = s.bitrate ?? null;
-            let o = C0.find((a) => a.supports(this.encodingConfig.codec, s));
-            if (o) this.customEncoder = new o(), this.customEncoder.codec = this.encodingConfig.codec, this.customEncoder.config = s, this.customEncoder.onPacket = (a, F) => {
-              if (!(a instanceof S)) throw new TypeError("The first argument passed to onPacket must be an EncodedPacket.");
-              if (F !== void 0 && (!F || typeof F != "object")) throw new TypeError("The second argument passed to onPacket must be an object or undefined.");
-              this.encodingConfig.onEncodedPacket?.(a, F), this.lastMuxerPromise = this.muxer.addEncodedAudioPacket(this.source._connectedTrack, a, F).catch((c) => {
-                this.setError(c);
-              });
-            }, this.customEncoder.onError = (a) => {
-              this.setError(a);
-            }, await this.customEncoder.init();
-            else if (q.includes(this.encodingConfig.codec)) this.initPcmEncoder();
-            else {
-              if (typeof AudioEncoder > "u") throw new Error(jx("AudioEncoder"));
-              let a;
-              try {
-                a = (await AudioEncoder.isConfigSupported(s)).supported ?? false;
-              } catch {
-                a = false;
-              }
-              if (!a) throw new Error(`This specific encoder configuration (${s.codec}, ${s.bitrate} bps, ${s.numberOfChannels} channels, ${s.sampleRate} Hz) is not supported in this environment. Consider using another codec or changing your audio parameters.`);
-              let c = await Xe(this.encodingConfig.codec, s.codec) / s.sampleRate, v = 0, D = new Error("Encoding error").stack;
-              this.encoder = new AudioEncoder({ output: (f, d) => {
-                try {
-                  if (d?.decoderConfig && (fe(this.encodingConfig.codec, s, d.decoderConfig), this.encodingConfig.codec === "opus" && d.decoderConfig.description)) {
-                    let B = R(d.decoderConfig.description);
-                    v = Vx(B).preSkip / ce;
-                  }
-                  let u = S.fromEncodedChunk(f);
-                  u = u.clone({ timestamp: X0(u.timestamp - c - v, s.sampleRate), duration: f.duration != null ? X0(u.duration, s.sampleRate) : void 0 }), B0() && (v = 0), this.encodingConfig.onEncodedPacket?.(u, d), this.lastMuxerPromise = this.muxer.addEncodedAudioPacket(this.source._connectedTrack, u, d).catch((B) => {
-                    this.setError(B);
-                  });
-                } catch (u) {
-                  this.setError(u);
-                }
-              }, error: (f) => {
-                f.stack = D, this.setError(f);
-              } }), this.encoder.configure(s), this.encodingConfig.codec === "aac" && W() && Fe(this.encoder, t, r, n, A);
-            }
-            l(this.source._connectedTrack), this.muxer = this.source._connectedTrack.output._muxer, this.encoderInitialized = true;
-          })(), this.ensureEncoderPromise.catch((t) => this.setError(t));
-        }
-        initPcmEncoder() {
-          this.isPcmEncoder = true;
-          let x = this.encodingConfig.codec, { dataType: t, sampleSize: r, littleEndian: n } = le(x);
-          switch (this.outputSampleSize = r, r) {
-            case 1:
-              t === "unsigned" ? this.writeOutputValue = (A, i, s) => A.setUint8(i, b(Math.round(s * 128) + 128, 0, 255)) : t === "signed" ? this.writeOutputValue = (A, i, s) => {
-                A.setInt8(i, b(Math.round(s * 128), -128, 127));
-              } : t === "ulaw" ? this.writeOutputValue = (A, i, s) => {
-                let o = b(Math.round(s * 32768), -32768, 32767);
-                A.setUint8(i, zx(o));
-              } : t === "alaw" ? this.writeOutputValue = (A, i, s) => {
-                let o = b(Math.round(s * 32768), -32768, 32767);
-                A.setUint8(i, Ux(o));
-              } : l(false);
-              break;
-            case 2:
-              t === "unsigned" ? this.writeOutputValue = (A, i, s) => A.setUint16(i, b(Math.round(s * 32768) + 32768, 0, 65535), n) : t === "signed" ? this.writeOutputValue = (A, i, s) => A.setInt16(i, b(Math.round(s * 32768), -32768, 32767), n) : l(false);
-              break;
-            case 3:
-              t === "unsigned" ? this.writeOutputValue = (A, i, s) => h0(A, i, b(Math.round(s * 8388608) + 8388608, 0, 16777215), n) : t === "signed" ? this.writeOutputValue = (A, i, s) => px(A, i, b(Math.round(s * 8388608), -8388608, 8388607), n) : l(false);
-              break;
-            case 4:
-              t === "unsigned" ? this.writeOutputValue = (A, i, s) => A.setUint32(i, b(Math.round(s * 2147483648) + 2147483648, 0, 4294967295), n) : t === "signed" ? this.writeOutputValue = (A, i, s) => A.setInt32(i, b(Math.round(s * 2147483648), -2147483648, 2147483647), n) : t === "float" ? this.writeOutputValue = (A, i, s) => A.setFloat32(i, s, n) : l(false);
-              break;
-            case 8:
-              t === "float" ? this.writeOutputValue = (A, i, s) => A.setFloat64(i, s, n) : l(false);
-              break;
-            default:
-              V(r), l(false);
-          }
-        }
-        async flushAndClose(x) {
-          await this.ensureEncoderPromise?.catch(() => {
-          });
-          try {
-            if (!x) {
-              this.checkForEncoderError();
-              let t = await this.addMutex.acquire();
-              try {
-                this.resampler && await this.resampler.finalize(), this.pcmScratchFrames > 0 && await this.emitPcmScratchPacket();
-              } finally {
-                t();
-              }
-            }
-            this.closed = true, x || (this.customEncoder ? this.customEncoderCallSerializer.call(() => this.customEncoder.flush()).catch((t) => this.setError(t)) : this.encoder && await this.encoder.flush());
-          } finally {
-            this.closed = true, this.resampler = null, this.customEncoder ? await this.customEncoderCallSerializer.call(() => this.customEncoder.close()).catch((t) => this.setError(t)) : this.encoder && this.encoder.state !== "closed" && this.encoder.close();
-          }
-          x || (await this.lastMuxerPromise, this.checkForEncoderError());
-        }
-        getQueueSize() {
-          return this.customEncoder ? this.addMutex.pending + this.customEncoderQueueSize : this.isPcmEncoder ? this.addMutex.pending : this.addMutex.pending + (this.encoder?.encodeQueueSize ?? 0);
-        }
-        checkForEncoderError() {
-          if (this.errorSet) throw this.error;
-        }
-      };
-      lx = /* @__PURE__ */ new Map();
-      Xe = (e8, x) => {
-        let t = lx.get(x);
-        return t || (t = (async () => {
-          let A = { codec: x, numberOfChannels: 1, sampleRate: 48e3, ...E0(e8) }, i = 4096, s = 2 * i, o = "f32-planar", a = [], F = null, c = null, v = -1 / 0, D = 0, f = null, d = new AudioEncoder({ output: (h, m) => {
-            m?.decoderConfig && (F ??= m.decoderConfig), a.push(h);
-          }, error: (h) => {
-            f ??= h;
-          } }), u = new AudioDecoder({ output: (h) => {
-            let m = new Float32Array(h.numberOfFrames);
-            h.copyTo(m, { planeIndex: 0, format: o }), h.close();
-            for (let p = 0; p < m.length; p++) m[p] > v && (v = m[p], c = D + p);
-            D += m.length;
-          }, error: (h) => {
-            f ??= h;
-          } });
-          try {
-            d.configure(A), e8 === "aac" && W() && Fe(d, o, 1, 48e3, 0);
-            let h = new Float32Array(1 * s);
-            h[i] = 1;
-            let m = new AudioData({ data: h, format: o, numberOfChannels: 1, numberOfFrames: s, sampleRate: 48e3, timestamp: 0 });
-            d.encode(m), m.close(), await d.flush(), l(F), fe(e8, A, F), u.configure(F);
-            for (let p of a) u.decode(p);
-            await u.flush();
-          } catch (h) {
-            throw f ?? h;
-          } finally {
-            d.state !== "closed" && d.close(), u.state !== "closed" && u.close();
-          }
-          l(c !== null);
-          let B = Math.round(a[0].timestamp / 1e6 * 48e3);
-          return c - i + B;
-        })(), lx.set(x, t), t.catch(() => lx.delete(x)), t);
-      };
-      Fe = (e8, x, t, r, n) => {
-        let i = M(x), s = new Uint8Array(i * 1024 * t);
-        (x === "u8" || x === "u8-planar") && s.fill(2 ** 7);
-        let o = new AudioData({ data: s, format: x, numberOfChannels: t, numberOfFrames: 1024, sampleRate: r, timestamp: Math.round(1e6 * (n - 1024 / r)) });
-        e8.encode(o), o.close();
-      };
-      fe = (e8, x, t) => {
-        if (e8 === "aac") {
-          if (t.description && t.description.byteLength > 0 && R(t.description)[0] === 3) {
-            let { decoderSpecificInfo: n } = ae(A0.tempFromBytes(R(t.description)));
-            t.description = n ?? void 0;
-          }
-          let r = false;
-          if (!t.description || t.description.byteLength < 2 ? r = true : r = Mx(R(t.description)).objectType === 0, r) {
-            let n = Number(D0(x.codec.split(".")));
-            t.description = qx({ objectType: n, outputNumberOfChannels: t.numberOfChannels, outputSampleRate: t.sampleRate, programConfigElement: null });
-          }
-        }
-      };
-      w0 = class extends J {
-        constructor(x) {
-          ix(x), super(x.codec), this._encoder = new g0(this, x);
-        }
-        add(x) {
-          if (!(x instanceof T)) throw new TypeError("audioSample must be an AudioSample.");
-          return this._ensureValidAdd(), this._encoder.add(x, false);
-        }
-        _flushAndClose(x) {
-          return this._encoder.flushAndClose(x);
-        }
-      };
-      k0 = class extends J {
-        constructor(x, t = {}) {
-          if (ix(x), typeof t != "object" || !t) throw new TypeError("options must be an object.");
-          if (t.startTimestamp !== void 0 && !Number.isFinite(t.startTimestamp)) throw new TypeError("options.startTimestamp, when provided, must be a finite number.");
-          super(x.codec), this._addMutex = new G(), this._encoder = new g0(this, x), this._accumulatedTime = t.startTimestamp ?? 0;
-        }
-        async add(x) {
-          if (!(x instanceof AudioBuffer)) throw new TypeError("audioBuffer must be an AudioBuffer.");
-          this._ensureValidAdd();
-          let t = T._fromAudioBuffer(x, this._accumulatedTime);
-          this._accumulatedTime += x.duration;
-          let r = await this._addMutex.acquire();
-          try {
-            for (let n of t) await this._encoder.add(n, true);
-          } finally {
-            r();
-          }
-        }
-        async _flushAndClose(x) {
-          return x || (await this._addMutex.acquire())(), this._encoder.flushAndClose(x);
-        }
-      };
-      l0 = class extends i0 {
-        constructor(x) {
-          if (super(), !r0.includes(x)) throw new TypeError(`Invalid subtitle codec '${x}'. Must be one of: ${r0.join(", ")}.`);
-          this._codec = x;
-        }
-      };
-      t0 = ["avc", "hevc", "vp9", "av1", "vp8", "prores"];
-      q = ["pcm-s16", "pcm-s16be", "pcm-s24", "pcm-s24be", "pcm-s32", "pcm-s32be", "pcm-f32", "pcm-f32be", "pcm-f64", "pcm-f64be", "pcm-u8", "pcm-s8", "ulaw", "alaw"];
-      ue = ["aac", "opus", "mp3", "vorbis", "flac", "ac3", "eac3", "dts", "truehd"];
-      U = [...ue, ...q];
-      r0 = ["webvtt"];
-      u0 = ["ap4x", "ap4h", "apch", "apcn", "apcs", "apco"];
-      ux = ["dtsc", "dtsh", "dtsl", "dtse"];
-      ne = (e8) => {
-        if (e8 === "aac") return "mp4a.40.2";
-        if (e8 === "mp3") return "mp3";
-        if (e8 === "opus") return "opus";
-        if (e8 === "vorbis") return "vorbis";
-        if (e8 === "flac") return "flac";
-        if (e8 === "ac3") return "ac-3";
-        if (e8 === "eac3") return "ec-3";
-        if (e8 === "dts") return "dtsc";
-        if (e8 === "truehd") return "mlpa";
-        if (q.includes(e8)) return e8;
-        throw new TypeError(`Unhandled codec '${e8}'.`);
-      };
-      ce = 48e3;
-      de = /^pcm-([usf])(\d+)(be)?$/;
-      le = (e8) => {
-        if (l(q.includes(e8)), e8 === "ulaw") return { dataType: "ulaw", sampleSize: 1, littleEndian: true, silentValue: 255 };
-        if (e8 === "alaw") return { dataType: "alaw", sampleSize: 1, littleEndian: true, silentValue: 213 };
-        let x = de.exec(e8);
-        l(x);
-        let t;
-        x[1] === "u" ? t = "unsigned" : x[1] === "s" ? t = "signed" : t = "float";
-        let r = Number(x[2]) / 8, n = x[3] !== "be", A = e8 === "pcm-u8" ? 2 ** 7 : 0;
-        return { dataType: t, sampleSize: r, littleEndian: n, silentValue: A };
-      };
-      p0 = (e8) => e8.startsWith("avc1") || e8.startsWith("avc3") ? "avc" : e8.startsWith("hev1") || e8.startsWith("hvc1") ? "hevc" : e8 === "vp8" ? "vp8" : e8.startsWith("vp09") ? "vp9" : e8.startsWith("av01") ? "av1" : u0.includes(e8) ? "prores" : e8 === "mp3" || e8 === "mp4a.69" || e8 === "mp4a.6B" || e8 === "mp4a.6b" || e8 === "mp4a.40.34" ? "mp3" : e8.startsWith("mp4a.40.") || e8 === "mp4a.67" ? "aac" : e8 === "opus" || e8 === "Opus" ? "opus" : e8 === "vorbis" ? "vorbis" : e8 === "flac" || e8 === "fLaC" ? "flac" : e8 === "ac-3" || e8 === "ac3" ? "ac3" : e8 === "ec-3" || e8 === "eac3" ? "eac3" : ux.includes(e8) ? "dts" : e8 === "mlpa" ? "truehd" : e8 === "ulaw" ? "ulaw" : e8 === "alaw" ? "alaw" : de.test(e8) ? e8 : e8 === "webvtt" ? "webvtt" : null;
-      E0 = (e8) => e8 === "aac" ? { aac: { format: "aac" } } : e8 === "opus" ? { opus: { format: "opus" } } : {};
-      Je = ["avc1", "avc3", "hev1", "hvc1", "vp8", "vp09", "av01", ...u0];
-      Qe = /^(avc1|avc3)\.[0-9a-fA-F]{6}$/;
-      Ye = /^(hev1|hvc1)\.(?:[ABC]?\d+)\.[0-9a-fA-F]{1,8}\.[LH]\d+(?:\.[0-9a-fA-F]{1,2}){0,6}$/;
-      Ze = /^vp09(?:\.\d{2}){3}(?:(?:\.\d{2}){5})?$/;
-      xt = /^av01\.\d\.\d{2}[MH]\.\d{2}(?:\.\d\.\d{3}\.\d{2}\.\d{2}\.\d{2}\.\d)?$/;
-      ve = (e8, x) => {
-        if (!e8) throw new TypeError("Video chunk metadata must be provided.");
-        if (typeof e8 != "object") throw new TypeError("Video chunk metadata must be an object.");
-        if (!e8.decoderConfig) throw new TypeError("Video chunk metadata must include a decoder configuration.");
-        if (typeof e8.decoderConfig != "object") throw new TypeError("Video chunk metadata decoder configuration must be an object.");
-        if (typeof e8.decoderConfig.codec != "string") throw new TypeError("Video chunk metadata decoder configuration must specify a codec string.");
-        if (!Je.some((t) => e8.decoderConfig.codec.startsWith(t))) throw new TypeError("Video chunk metadata decoder configuration codec string must be a valid video codec string as specified in the Mediabunny Codec Registry.");
-        if (!Number.isInteger(e8.decoderConfig.codedWidth) || e8.decoderConfig.codedWidth <= 0) throw new TypeError("Video chunk metadata decoder configuration must specify a valid codedWidth (positive integer).");
-        if (!Number.isInteger(e8.decoderConfig.codedHeight) || e8.decoderConfig.codedHeight <= 0) throw new TypeError("Video chunk metadata decoder configuration must specify a valid codedHeight (positive integer).");
-        if (e8.decoderConfig.displayAspectWidth !== void 0 && (!Number.isInteger(e8.decoderConfig.displayAspectWidth) || e8.decoderConfig.displayAspectWidth <= 0)) throw new TypeError("Video chunk metadata decoder configuration displayAspectWidth, when defined, must be a positive integer.");
-        if (e8.decoderConfig.displayAspectHeight !== void 0 && (!Number.isInteger(e8.decoderConfig.displayAspectHeight) || e8.decoderConfig.displayAspectHeight <= 0)) throw new TypeError("Video chunk metadata decoder configuration displayAspectHeight, when defined, must be a positive integer.");
-        if (e8.decoderConfig.displayAspectWidth !== void 0 != (e8.decoderConfig.displayAspectHeight !== void 0)) throw new TypeError("Video chunk metadata decoder configuration must specify both displayAspectWidth and displayAspectHeight, or neither.");
-        if (e8.decoderConfig.description !== void 0 && !F0(e8.decoderConfig.description)) throw new TypeError("Video chunk metadata decoder configuration description, when defined, must be an ArrayBuffer or an ArrayBuffer view.");
-        if (e8.decoderConfig.colorSpace !== void 0) {
-          let { colorSpace: t } = e8.decoderConfig;
-          if (typeof t != "object") throw new TypeError("Video chunk metadata decoder configuration colorSpace, when provided, must be an object.");
-          let r = Object.keys(N0);
-          if (t.primaries != null && !r.includes(t.primaries)) throw new TypeError(`Video chunk metadata decoder configuration colorSpace primaries, when defined, must be one of ${r.join(", ")}.`);
-          let n = Object.keys(H0);
-          if (t.transfer != null && !n.includes(t.transfer)) throw new TypeError(`Video chunk metadata decoder configuration colorSpace transfer, when defined, must be one of ${n.join(", ")}.`);
-          let A = Object.keys(W0);
-          if (t.matrix != null && !A.includes(t.matrix)) throw new TypeError(`Video chunk metadata decoder configuration colorSpace matrix, when defined, must be one of ${A.join(", ")}.`);
-          if (t.fullRange != null && typeof t.fullRange != "boolean") throw new TypeError("Video chunk metadata decoder configuration colorSpace fullRange, when defined, must be a boolean.");
-        }
-        if (e8.decoderConfig.codec.startsWith("avc1") || e8.decoderConfig.codec.startsWith("avc3")) {
-          if (!Qe.test(e8.decoderConfig.codec)) throw new TypeError("Video chunk metadata decoder configuration codec string for AVC must be a valid AVC codec string as specified in Section 3.4 of RFC 6381.");
-        } else if (e8.decoderConfig.codec.startsWith("hev1") || e8.decoderConfig.codec.startsWith("hvc1")) {
-          if (!Ye.test(e8.decoderConfig.codec)) throw new TypeError("Video chunk metadata decoder configuration codec string for HEVC must be a valid HEVC codec string as specified in Section E.3 of ISO 14496-15.");
-        } else if (e8.decoderConfig.codec.startsWith("vp8")) {
-          if (e8.decoderConfig.codec !== "vp8") throw new TypeError('Video chunk metadata decoder configuration codec string for VP8 must be "vp8".');
-        } else if (e8.decoderConfig.codec.startsWith("vp09")) {
-          if (!Ze.test(e8.decoderConfig.codec)) throw new TypeError('Video chunk metadata decoder configuration codec string for VP9 must be a valid VP9 codec string as specified in Section "Codecs Parameter String" of https://www.webmproject.org/vp9/mp4/.');
-        } else if (e8.decoderConfig.codec.startsWith("av01")) {
-          if (!xt.test(e8.decoderConfig.codec)) throw new TypeError('Video chunk metadata decoder configuration codec string for AV1 must be a valid AV1 codec string as specified in Section "Codecs Parameter String" of https://aomediacodec.github.io/av1-isobmff/.');
-        } else if (u0.some((t) => e8.decoderConfig.codec.startsWith(t)) && !u0.some((t) => e8.decoderConfig.codec === t)) throw new TypeError(`Video chunk metadata decoder configuration codec string for ProRes must be one of the valid ProRes four-character codes: ${u0.join(", ")}.`);
-        if (x !== null && p0(e8.decoderConfig.codec) !== x) throw new TypeError(`Video chunk metadata decoder configuration codec string '${e8.decoderConfig.codec}' does not fit to the track codec '${x}'.`);
-      };
-      et = ["mp4a", "mp3", "opus", "vorbis", "flac", "ulaw", "alaw", "pcm", "ac-3", "ec-3", "dts", "mlpa"];
-      d0 = (e8, x) => {
-        if (!e8) throw new TypeError("Audio chunk metadata must be provided.");
-        if (typeof e8 != "object") throw new TypeError("Audio chunk metadata must be an object.");
-        if (!e8.decoderConfig) throw new TypeError("Audio chunk metadata must include a decoder configuration.");
-        if (typeof e8.decoderConfig != "object") throw new TypeError("Audio chunk metadata decoder configuration must be an object.");
-        if (typeof e8.decoderConfig.codec != "string") throw new TypeError("Audio chunk metadata decoder configuration must specify a codec string.");
-        if (!et.some((t) => e8.decoderConfig.codec.startsWith(t))) throw new TypeError("Audio chunk metadata decoder configuration codec string must be a valid audio codec string as specified in the Mediabunny Codec Registry.");
-        if (!Number.isInteger(e8.decoderConfig.sampleRate) || e8.decoderConfig.sampleRate <= 0) throw new TypeError("Audio chunk metadata decoder configuration must specify a valid sampleRate (positive integer).");
-        if (!Number.isInteger(e8.decoderConfig.numberOfChannels) || e8.decoderConfig.numberOfChannels <= 0) throw new TypeError("Audio chunk metadata decoder configuration must specify a valid numberOfChannels (positive integer).");
-        if (e8.decoderConfig.description !== void 0 && !F0(e8.decoderConfig.description)) throw new TypeError("Audio chunk metadata decoder configuration description, when defined, must be an ArrayBuffer or an ArrayBuffer view.");
-        if (e8.decoderConfig.codec.startsWith("mp4a") && e8.decoderConfig.codec !== "mp4a.69" && e8.decoderConfig.codec !== "mp4a.6B" && e8.decoderConfig.codec !== "mp4a.6b") {
-          if (!["mp4a.40.2", "mp4a.40.02", "mp4a.40.5", "mp4a.40.05", "mp4a.40.29", "mp4a.40.42", "mp4a.67"].includes(e8.decoderConfig.codec)) throw new TypeError("Audio chunk metadata decoder configuration codec string for AAC must be a valid AAC codec string as specified in https://www.w3.org/TR/webcodecs-aac-codec-registration/.");
-        } else if (e8.decoderConfig.codec.startsWith("mp3") || e8.decoderConfig.codec.startsWith("mp4a")) {
-          if (e8.decoderConfig.codec !== "mp3" && e8.decoderConfig.codec !== "mp4a.69" && e8.decoderConfig.codec !== "mp4a.6B" && e8.decoderConfig.codec !== "mp4a.6b") throw new TypeError('Audio chunk metadata decoder configuration codec string for MP3 must be "mp3", "mp4a.69" or "mp4a.6B".');
-        } else if (e8.decoderConfig.codec.startsWith("opus")) {
-          if (e8.decoderConfig.codec !== "opus") throw new TypeError('Audio chunk metadata decoder configuration codec string for Opus must be "opus".');
-          if (e8.decoderConfig.description && e8.decoderConfig.description.byteLength < 18) throw new TypeError("Audio chunk metadata decoder configuration description, when specified, is expected to be an Identification Header as specified in Section 5.1 of RFC 7845.");
-        } else if (e8.decoderConfig.codec.startsWith("vorbis")) {
-          if (e8.decoderConfig.codec !== "vorbis") throw new TypeError('Audio chunk metadata decoder configuration codec string for Vorbis must be "vorbis".');
-          if (!e8.decoderConfig.description) throw new TypeError("Audio chunk metadata decoder configuration for Vorbis must include a description, which is expected to adhere to the format described in https://www.w3.org/TR/webcodecs-vorbis-codec-registration/.");
-        } else if (e8.decoderConfig.codec.startsWith("flac")) {
-          if (e8.decoderConfig.codec !== "flac") throw new TypeError('Audio chunk metadata decoder configuration codec string for FLAC must be "flac".');
-          if (!e8.decoderConfig.description || e8.decoderConfig.description.byteLength < 42) throw new TypeError("Audio chunk metadata decoder configuration for FLAC must include a description, which is expected to adhere to the format described in https://www.w3.org/TR/webcodecs-flac-codec-registration/.");
-        } else if (e8.decoderConfig.codec.startsWith("ac-3") || e8.decoderConfig.codec.startsWith("ac3")) {
-          if (e8.decoderConfig.codec !== "ac-3") throw new TypeError('Audio chunk metadata decoder configuration codec string for AC-3 must be "ac-3".');
-        } else if (e8.decoderConfig.codec.startsWith("ec-3") || e8.decoderConfig.codec.startsWith("eac3")) {
-          if (e8.decoderConfig.codec !== "ec-3") throw new TypeError('Audio chunk metadata decoder configuration codec string for EC-3 must be "ec-3".');
-        } else if (e8.decoderConfig.codec.startsWith("dts")) {
-          if (!ux.includes(e8.decoderConfig.codec)) throw new TypeError(`Audio chunk metadata decoder configuration codec string for DTS must be one of the following four-character codes: ${ux.join(", ")}.`);
-        } else if (e8.decoderConfig.codec.startsWith("mlpa")) {
-          if (e8.decoderConfig.codec !== "mlpa") throw new TypeError('Audio chunk metadata decoder configuration codec string for TrueHD must be "mlpa".');
-        } else if ((e8.decoderConfig.codec.startsWith("pcm") || e8.decoderConfig.codec.startsWith("ulaw") || e8.decoderConfig.codec.startsWith("alaw")) && !q.includes(e8.decoderConfig.codec)) throw new TypeError(`Audio chunk metadata decoder configuration codec string for PCM must be one of the supported PCM codecs (${q.join(", ")}).`);
-        if (x !== null && p0(e8.decoderConfig.codec) !== x) throw new TypeError(`Audio chunk metadata decoder configuration codec string '${e8.decoderConfig.codec}' does not fit to the track codec '${x}'.`);
-      };
-      y0 = class {
-        constructor(x) {
-          this.mutex = new G(), this.trackPacketOrderValidators = /* @__PURE__ */ new WeakMap(), this.output = x;
-        }
-        async onTrackClose(x) {
-        }
-        validateTimestamp(x, t, r) {
-          let n = this.trackPacketOrderValidators.get(x);
-          n || (n = new dx(), this.trackPacketOrderValidators.set(x, n));
-          let A = r ? "key" : "delta";
-          if (n.digest(t, A)) return;
-          if (n.maxTimestamp === null) throw new Error("First packet must be a key packet.");
-          let i = A === "key" ? n.maxTimestamp : n.maxTimestampBeforeLastKeyPacket;
-          throw new Error(`Timestamps cannot be smaller than the largest timestamp of the previous GOP (a GOP begins with a key packet and ends right before the next key packet). Got ${t}s, but largest timestamp is ${i}s.`);
-        }
-      };
-      dx = class {
-        constructor() {
-          this.maxTimestamp = null, this.maxTimestampBeforeLastKeyPacket = null;
-        }
-        check(x, t) {
-          if (this.maxTimestamp === null) return t === "key";
-          let r = t === "key" ? this.maxTimestamp : this.maxTimestampBeforeLastKeyPacket;
-          return r === null || x >= r;
-        }
-        digest(x, t) {
-          return this.check(x, t) ? (t === "key" && (this.maxTimestampBeforeLastKeyPacket = this.maxTimestamp), this.maxTimestamp = Math.max(this.maxTimestamp ?? -1 / 0, x), true) : false;
-        }
-      };
-      De = new Uint8Array([102, 76, 97, 67]);
-      tt = 38;
-      rt = 34;
-      T0 = 2 ** 24 - 1;
-      _0 = class extends y0 {
-        constructor(x, t) {
-          super(x), this.metadataWritten = false, this.blockSizes = [], this.frameSizes = [], this.sampleRate = null, this.channels = null, this.bitsPerSample = null, this.format = t;
-        }
-        async start() {
-          let x = await this.mutex.acquire();
-          try {
-            this.writer = await this.output._getRootWriter(!!this.format._options.appendOnly), this.writer.write(De);
-            let t = this.output.tracks[0];
-            l(t?.isAudioTrack()), t.metadata.decoderConfig && (d0({ decoderConfig: t.metadata.decoderConfig }, t.source._codec), this.applyDecoderConfig(t.metadata.decoderConfig));
-          } finally {
-            x();
-          }
-        }
-        applyDecoderConfig(x) {
-          l(x.description), this.sampleRate = x.sampleRate, this.channels = x.numberOfChannels;
-          let t = new k(R(x.description));
-          t.skipBits(167), this.bitsPerSample = t.readBits(5) + 1, this.format._options.appendOnly && this.writeHeader({ minimumBlockSize: 16, maximumBlockSize: 65535, minimumFrameSize: 0, maximumFrameSize: 0, sampleRate: this.sampleRate, channels: this.channels, bitsPerSample: this.bitsPerSample, totalSamples: 0 });
-        }
-        writeHeader({ bitsPerSample: x, minimumBlockSize: t, maximumBlockSize: r, minimumFrameSize: n, maximumFrameSize: A, sampleRate: i, channels: s, totalSamples: o }) {
-          l(this.writer.getPos() === 4);
-          let a = !Z0(this.output._metadataTags), F = new k(new Uint8Array(4));
-          F.writeBits(1, +!a), F.writeBits(7, x0.STREAMINFO), F.writeBits(24, rt), this.writer.write(F.bytes);
-          let c = new k(new Uint8Array(18));
-          c.writeBits(16, t), c.writeBits(16, r), c.writeBits(24, n), c.writeBits(24, A), c.writeBits(20, i), c.writeBits(3, s - 1), c.writeBits(5, x - 1), c.writeBits(36, o < 2 ** 36 ? o : 0), this.writer.write(c.bytes), this.writer.write(new Uint8Array(16));
-        }
-        writePictureBlock(x) {
-          let t = H.encode(x.mimeType), r = H.encode(x.description ?? ""), n = 32 + t.length + r.length + x.data.length;
-          if (n > T0) throw new Error(`Picture is too big for FLAC: its metadata block would take ${n} bytes, but FLAC metadata blocks can take at most ${T0} bytes.`);
-          let A = new Uint8Array(n), i = 0, s = g(A);
-          s.setUint32(i, x.kind === "coverFront" ? 3 : x.kind === "coverBack" ? 4 : 0), i += 4, s.setUint32(i, t.length), i += 4, A.set(t, i), i += t.length, s.setUint32(i, r.length), i += 4, A.set(r, i), i += r.length, i += 16, s.setUint32(i, x.data.length), i += 4, A.set(x.data, i), i += x.data.length, l(i === n);
-          let o = new k(new Uint8Array(4));
-          o.writeBits(1, 0), o.writeBits(7, x0.PICTURE), o.writeBits(24, n), this.writer.write(o.bytes), this.writer.write(A);
-        }
-        writeVorbisCommentAndPictureBlock() {
-          if (this.format._options.appendOnly || this.writer.seek(tt + De.byteLength), Z0(this.output._metadataTags)) {
-            this.metadataWritten = true;
-            return;
-          }
-          let x = this.output._metadataTags.images ?? [];
-          for (let n of x) this.writePictureBlock(n);
-          let t = $x(new Uint8Array(0), this.output._metadataTags, false);
-          if (t.length > T0) throw new Error(`Metadata tags are too big for FLAC: their Vorbis comment block would take ${t.length} bytes, but FLAC metadata blocks can take at most ${T0} bytes.`);
-          let r = new k(new Uint8Array(4));
-          r.writeBits(1, 1), r.writeBits(7, x0.VORBIS_COMMENT), r.writeBits(24, t.length), this.writer.write(r.bytes), this.writer.write(t), this.metadataWritten = true;
-        }
-        async getMimeType() {
-          return "audio/flac";
-        }
-        async addEncodedVideoPacket() {
-          throw new Error("FLAC does not support video.");
-        }
-        async addEncodedAudioPacket(x, t, r) {
-          let n = await this.mutex.acquire();
-          try {
-            this.validateTimestamp(x, t.timestamp, t.type === "key"), this.sampleRate === null && (d0(r, x.source._codec), l(r), l(r.decoderConfig), this.applyDecoderConfig(r.decoderConfig)), this.metadataWritten || this.writeVorbisCommentAndPictureBlock();
-            let A = A0.tempFromBytes(t.data);
-            A.skip(2);
-            let i = X(A, 2), s = new k(i), o = ie(s.readBits(4));
-            if (o === null) throw new Error("Invalid FLAC frame: Invalid block size.");
-            se(A);
-            let a = oe(A, o);
-            this.format._options.appendOnly || (this.blockSizes.push(a), this.frameSizes.push(t.data.length));
-            let F = this.writer.getPos();
-            this.writer.write(t.data), this.format._options.onFrame && this.format._options.onFrame(t.data, F), await this.writer.flush();
-          } finally {
-            n();
-          }
-        }
-        addSubtitleCue() {
-          throw new Error("FLAC does not support subtitles.");
-        }
-        async finalize() {
-          let x = await this.mutex.acquire();
-          if (this.sampleRate === null) throw new Error("Cannot finalize an empty FLAC file: no packets were added and the track specified no decoderConfig in its metadata, so there's no telling what the file should look like.");
-          if (this.metadataWritten || this.writeVorbisCommentAndPictureBlock(), !this.format._options.appendOnly) {
-            let t = 1 / 0, r = 0, n = 1 / 0, A = 0, i = 0;
-            for (let s = 0; s < this.blockSizes.length; s++) n = Math.min(n, this.frameSizes[s]), A = Math.max(A, this.frameSizes[s]), r = Math.max(r, this.blockSizes[s]), i += this.blockSizes[s], s !== this.blockSizes.length - 1 && (t = Math.min(t, this.blockSizes[s]));
-            this.blockSizes.length === 0 ? (t = 16, r = 65535, n = 0, A = 0) : this.blockSizes.length === 1 && (r = Math.max(r, 16), t = r), l(this.channels !== null), l(this.bitsPerSample !== null), this.writer.seek(4), this.writeHeader({ minimumBlockSize: t, maximumBlockSize: r, minimumFrameSize: n, maximumFrameSize: A, sampleRate: this.sampleRate, channels: this.channels, bitsPerSample: this.bitsPerSample, totalSamples: i });
-          }
-          x();
-        }
-      };
-      S0 = class {
-        constructor(x, t) {
-          if (this.finalized = false, this.started = false, this.pos = 0, this.trackedWrites = null, this.trackedStart = -1, this.trackedEnd = -1, x._writerAcquired) throw new Error("Can't have multiple Writers for the same Target.");
-          if (x._closed) throw new Error("Can't create a Writer for a Target that has already been closed.");
-          this.target = x, x._setMonotonicity(t), x._writerAcquired = true;
-        }
-        start() {
-          l(!this.started), this.target._start(), this.started = true;
-        }
-        write(x) {
-          l(this.started && !this.finalized), this.maybeTrackWrites(x), this.target._write(x, this.pos), this.pos += x.byteLength;
-        }
-        seek(x) {
-          this.pos = x;
-        }
-        getPos() {
-          return this.pos;
-        }
-        async flush() {
-          return l(this.started && !this.finalized), this.target._flush();
-        }
-        async finalize() {
-          l(this.started && !this.finalized), await this.target._finalize(), this.finalized = true;
-        }
-        maybeTrackWrites(x) {
-          if (!this.trackedWrites) return;
-          let t = this.getPos();
-          if (t < this.trackedStart) {
-            if (t + x.byteLength <= this.trackedStart) return;
-            x = x.subarray(this.trackedStart - t), t = this.trackedStart;
-          }
-          let r = t + x.byteLength - this.trackedStart, n = this.trackedWrites.byteLength;
-          for (; n < r; ) n *= 2;
-          if (n !== this.trackedWrites.byteLength) {
-            let A = new Uint8Array(n);
-            A.set(this.trackedWrites, 0), this.trackedWrites = A;
-          }
-          this.trackedWrites.set(x, t - this.trackedStart), this.trackedEnd = Math.max(this.trackedEnd, t + x.byteLength);
-        }
-        startTrackingWrites() {
-          this.trackedWrites = new Uint8Array(2 ** 10), this.trackedStart = this.getPos(), this.trackedEnd = this.trackedStart;
-        }
-        stopTrackingWrites() {
-          if (!this.trackedWrites) throw new Error("Internal error: Can't get tracked writes since nothing was tracked.");
-          let t = { data: this.trackedWrites.subarray(0, this.trackedEnd - this.trackedStart), start: this.trackedStart, end: this.trackedEnd };
-          return this.trackedWrites = null, t;
-        }
-      };
-      y = class extends L {
-        constructor() {
-          super(...arguments), this._writerAcquired = false, this._closed = false, this._monotonicity = null, this.onwrite = null;
-        }
-        _close() {
-          return this._closed = true, this._release();
-        }
-        _setMonotonicity(x) {
-          this._monotonicity !== false && (this._monotonicity = x);
-        }
-        _dispatchWrite(x, t) {
-          this.onwrite?.(x, t), this._emit("write", { start: x, end: t });
-        }
-        slice(x) {
-          if (!Number.isInteger(x) || x < 0) throw new TypeError("offset must be a non-negative integer.");
-          return new P0(this, x);
-        }
-      };
-      vx = 2 ** 16;
-      Dx = 2 ** 32;
-      I0 = class extends y {
-        constructor(x = {}) {
-          if (super(), this.buffer = null, this._maxPos = 0, !x || typeof x != "object") throw new TypeError("BufferTarget options, when provided, must be an object.");
-          if (x.onFinalize !== void 0 && typeof x.onFinalize != "function") throw new TypeError("options.onFinalize, when provided, must be a function.");
-          if (this._options = x, this._supportsResize = "resize" in new ArrayBuffer(0), this._supportsResize) try {
-            this._buffer = new ArrayBuffer(vx, { maxByteLength: Dx });
-          } catch {
-            this._buffer = new ArrayBuffer(vx), this._supportsResize = false;
-          }
-          else this._buffer = new ArrayBuffer(vx);
-          this._bytes = new Uint8Array(this._buffer);
-        }
-        _ensureSize(x) {
-          l(this._buffer), l(this._bytes);
-          let t = this._buffer.byteLength;
-          for (; t < x; ) t *= 2;
-          if (t !== this._buffer.byteLength) {
-            if (t > Dx) throw new Error(`ArrayBuffer exceeded maximum size of ${Dx} bytes. Please consider using another target.`);
-            if (this._supportsResize) this._buffer.resize(t);
-            else {
-              let r = new ArrayBuffer(t), n = new Uint8Array(r);
-              n.set(this._bytes, 0), this._buffer = r, this._bytes = n;
-            }
-          }
-        }
-        _start() {
-        }
-        _write(x, t) {
-          l(this._bytes), this._ensureSize(t + x.byteLength), this._bytes.set(x, t), this._maxPos = Math.max(this._maxPos, t + x.byteLength), this._dispatchWrite(t, t + x.byteLength);
-        }
-        async _flush() {
-        }
-        async _finalize() {
-          l(this._buffer), "transferToFixedLength" in this._buffer ? this.buffer = this._buffer.transferToFixedLength(this._maxPos) : this.buffer = this._buffer.slice(0, this._maxPos), this._buffer = null, this._bytes = null, this._options.onFinalize && await this._options.onFinalize(this.buffer), this._emit("finalized");
-        }
-        async _release() {
-        }
-        _getSlice(x, t) {
-          return l(this._bytes), this._bytes.slice(x, t);
-        }
-      };
-      vn = 2 ** 24;
-      P0 = class extends y {
-        constructor(x, t) {
-          super(), this._baseTarget = x, this._offset = t;
-        }
-        _start() {
-        }
-        _write(x, t) {
-          this._baseTarget._write(x, this._offset + t), this._dispatchWrite(t, t + x.byteLength);
-        }
-        _flush() {
-          return this._baseTarget._flush();
-        }
-        async _finalize() {
-          this._emit("finalized");
-        }
-        async _release() {
-        }
-        _setMonotonicity(x) {
-          super._setMonotonicity(x), this._baseTarget._setMonotonicity(x);
-        }
-      };
-      Q = class {
-        constructor(x, t) {
-          if (this.rootPath = x, this.getTarget = t, typeof x != "string") throw new TypeError("rootPath must be a string.");
-          if (typeof t != "function") throw new TypeError("getTarget must be a function.");
-        }
-      };
-      s0 = class {
-        get supportsVideoRotationMetadata() {
-          return this.supportsVideoTransformationMetadata;
-        }
-        get requiresMaximumPacketCount() {
-          return false;
-        }
-        getSupportedVideoCodecs() {
-          return this.getSupportedCodecs().filter((x) => t0.includes(x));
-        }
-        getSupportedAudioCodecs() {
-          return this.getSupportedCodecs().filter((x) => U.includes(x));
-        }
-        getSupportedSubtitleCodecs() {
-          return this.getSupportedCodecs().filter((x) => r0.includes(x));
-        }
-        _codecUnsupportedHint(x) {
-          return "";
-        }
-        _isFragmentedIsobmff() {
-          return false;
-        }
-        _withoutXingHeader() {
-          return this;
-        }
-      };
-      M0 = class extends s0 {
-        constructor(x = {}) {
-          if (!x || typeof x != "object") throw new TypeError("options must be an object.");
-          if (x.appendOnly !== void 0 && typeof x.appendOnly != "boolean") throw new TypeError("options.appendOnly, when provided, must be a boolean.");
-          if (x.onFrame !== void 0 && typeof x.onFrame != "function") throw new TypeError("options.onFrame, when provided, must be a function.");
-          super(), this._options = x;
-        }
-        _createMuxer(x) {
-          return new _0(x, this);
-        }
-        get _name() {
-          return "FLAC";
-        }
-        getSupportedTrackCounts() {
-          return { video: { min: 0, max: 0 }, audio: { min: 1, max: 1 }, subtitle: { min: 0, max: 0 }, total: { min: 1, max: 1 } };
-        }
-        get fileExtension() {
-          return ".flac";
-        }
-        get mimeType() {
-          return "audio/flac";
-        }
-        getSupportedCodecs() {
-          return ["flac"];
-        }
-        get supportsVideoTransformationMetadata() {
-          return false;
-        }
-        get supportsTimestampedMediaData() {
-          return false;
-        }
-        get negativeTimestampSupport() {
-          return null;
-        }
-      };
-      he = ["video", "audio", "subtitle"];
-      o0 = class e6 {
-        constructor(x, t, r, n, A) {
-          this.id = x, this.output = t, this.type = r, this.source = n, this.metadata = A;
-        }
-        isVideoTrack() {
-          return this.type === "video";
-        }
-        isAudioTrack() {
-          return this.type === "audio";
-        }
-        isSubtitleTrack() {
-          return this.type === "subtitle";
-        }
-        canBePairedWith(x) {
-          if (!(x instanceof e6)) throw new TypeError("other must be an OutputTrack.");
-          if (this === x) return false;
-          let t = J0(this.metadata.group), r = J0(x.metadata.group);
-          for (let n of t) if (this.type !== x.type && r.some((s) => n === s) || r.some((s) => n._pairedGroups.has(s))) return true;
-          return false;
-        }
-      };
-      q0 = class extends o0 {
-        constructor(x, t, r, n) {
-          super(x, t, "video", r, n);
-        }
-      };
-      R0 = class extends o0 {
-        constructor(x, t, r, n) {
-          super(x, t, "audio", r, n);
-        }
-      };
-      O0 = class extends o0 {
-        constructor(x, t, r, n) {
-          super(x, t, "subtitle", r, n);
-        }
-      };
-      a0 = class e7 {
-        constructor() {
-          this._pairedGroups = /* @__PURE__ */ new Set();
-        }
-        pairWith(x) {
-          if (!(x instanceof e7)) throw new TypeError("other must be an OutputTrackGroup.");
-          if (this === x) throw new TypeError("Cannot pair a group with itself.");
-          this._pairedGroups.add(x), x._pairedGroups.add(this);
-        }
-      };
-      hx = (e8) => {
-        if (!e8 || typeof e8 != "object") throw new TypeError("metadata must be an object.");
-        if (e8.languageCode !== void 0 && !bx(e8.languageCode)) throw new TypeError("metadata.languageCode, when provided, must be a three-letter, ISO 639-2/T language code.");
-        if (e8.name !== void 0 && typeof e8.name != "string") throw new TypeError("metadata.name, when provided, must be a string.");
-        if (e8.disposition !== void 0 && _x(e8.disposition), e8.maximumPacketCount !== void 0 && (!Number.isInteger(e8.maximumPacketCount) || e8.maximumPacketCount < 0)) throw new TypeError("metadata.maximumPacketCount, when provided, must be a non-negative integer.");
-        if (e8.bitrate !== void 0 && (!Number.isFinite(e8.bitrate) || e8.bitrate < 0)) throw new TypeError("metadata.bitrate, when provided, must be a non-negative number.");
-        if (e8.averageBitrate !== void 0 && (!Number.isFinite(e8.averageBitrate) || e8.averageBitrate < 0)) throw new TypeError("metadata.averageBitrate, when provided, must be a non-negative number.");
-        if (e8.group !== void 0 && !(e8.group instanceof a0) && (!Array.isArray(e8.group) || e8.group.some((x) => !(x instanceof a0)))) throw new TypeError("metadata.group, when provided, must be an OutputTrackGroup instance or an array of OutputTrackGroup instances.");
-      };
-      G0 = class extends L {
-        get target() {
-          let x = "Output.target cannot be used when using PathedTarget with an async callback. Use the 'target' event instead.";
-          if (this._rootTargetPromise) throw new TypeError(x);
-          let t = this._getRootTarget();
-          if ($(t)) throw t.catch(() => {
-          }), new TypeError(x);
-          return t;
-        }
-        constructor(x) {
-          if (super(), this.state = "pending", this.defaultTrackGroup = new a0(), this.tracks = [], this._onFinalize = null, this._unfinalizedTargets = /* @__PURE__ */ new Set(), this._targetsClosed = false, this._rootWriterPromise = null, this._startPromise = null, this._cancelPromise = null, this._canceled = K0(), this._finalizePromise = null, this._mutex = new G(), this._metadataTags = {}, this._rootTarget = null, this._rootTargetPromise = null, this._firstMediaStreamTimestamp = null, !x || typeof x != "object") throw new TypeError("options must be an object.");
-          if (!(x.format instanceof s0)) throw new TypeError("options.format must be an OutputFormat.");
-          if (!(x.target instanceof y || x.target instanceof Q)) throw new TypeError("options.target must be a Target or a PathedTarget.");
-          if (x.target instanceof y && this._rememberTarget(x.target), x.initTarget !== void 0 && !(x.initTarget instanceof y) && typeof x.initTarget != "function") throw new Error("options.initTarget, when provided, must be a Target or a function that returns or resolves to a Target.");
-          if (x.onFinalize !== void 0 && typeof x.onFinalize != "function") throw new TypeError("options.onFinalize, when provided, must be a function.");
-          this.format = x.format, this._target = x.target, this._onFinalize = x.onFinalize ?? null, this._initTarget = x.initTarget ?? null, this._initTarget instanceof y && this._rememberTarget(this._initTarget), this._muxer = x.format._createMuxer(this);
-        }
-        _getTargetValidated(x) {
-          l(this._target instanceof Q);
-          let t = this._target.getTarget(x), r = (n) => {
-            if (!(n instanceof y)) throw new TypeError("getTarget must return a Target.");
-            return n;
-          };
-          return $(t) ? t.then(r) : r(t);
-        }
-        async _getTarget(x) {
-          l(this._target instanceof Q);
-          let t = await this._getTargetValidated(x);
-          if (this._emit("target", { target: t, request: x, isRoot: x.isRoot }), this._targetsClosed) throw await t._close(), new Error(this.state === "canceled" ? "Output has been canceled." : "Output has already been finalized.");
-          return this._rememberTarget(t), t;
-        }
-        _rememberTarget(x) {
-          this._unfinalizedTargets.add(x), x.on("finalized", () => this._unfinalizedTargets.delete(x), { once: true });
-        }
-        async _getInitTarget() {
-          if (l(this._initTarget !== null), this._initTarget instanceof y) return this._initTarget;
-          let x = await this._initTarget();
-          if (!(x instanceof y)) throw new TypeError("initTarget must return or resolve to a Target.");
-          return this._targetsClosed ? await x._close() : this._rememberTarget(x), x;
-        }
-        _hasInitTarget() {
-          return this._initTarget !== null;
-        }
-        _getRootTarget() {
-          if (this._rootTarget) return this._rootTarget;
-          if (this._rootTargetPromise) return this._rootTargetPromise;
-          if (this._target instanceof y) return this._emit("target", { target: this._target, request: null, isRoot: true }), this._rootTarget = this._target, this._target;
-          let x = { path: this._target.rootPath, isRoot: true, mimeType: this.format.mimeType }, t = this._getTargetValidated(x), r = (n) => (this._targetsClosed ? n._close().catch(() => {
-          }) : this._rememberTarget(n), this._emit("target", { target: n, request: x, isRoot: true }), this._rootTarget = n, n);
-          return $(t) ? this._rootTargetPromise = t.then(r) : r(t);
-        }
-        _getRootWriter(x) {
-          return this._rootWriterPromise ??= (async () => {
-            let t = await this._getRootTarget(), r = new S0(t, typeof x == "boolean" ? x : x(t));
-            return r.start(), r;
-          })();
-        }
-        addVideoTrack(x, t = {}) {
-          if (!(x instanceof c0)) throw new TypeError("source must be a VideoSource.");
-          if (hx(t), t.rotation !== void 0 && ![0, 90, 180, 270].includes(t.rotation)) throw new TypeError(`Invalid video rotation: ${t.rotation}. Has to be 0, 90, 180 or 270.`);
-          if (t.flip !== void 0 && typeof t.flip != "boolean") throw new TypeError("metadata.flip, when provided, must be a boolean.");
-          if (t.transformationMatrix !== void 0 && (!Array.isArray(t.transformationMatrix) || t.transformationMatrix.length !== 9 || !t.transformationMatrix.every((n) => Number.isFinite(n)))) throw new TypeError("metadata.transformationMatrix, when provided, must be an array of 9 finite numbers.");
-          if (t.frameRate !== void 0 && (!Number.isFinite(t.frameRate) || t.frameRate <= 0)) throw new TypeError(`Invalid video frame rate: ${t.frameRate}. Must be a positive number.`);
-          if (t.hasOnlyKeyPackets !== void 0 && typeof t.hasOnlyKeyPackets != "boolean") throw new TypeError("metadata.hasOnlyKeyPackets, when provided, must be a boolean.");
-          if (t.canBeTransparent !== void 0 && typeof t.canBeTransparent != "boolean") throw new TypeError("metadata.canBeTransparent, when provided, must be a boolean.");
-          if (t.decoderConfig !== void 0 && ve({ decoderConfig: t.decoderConfig }, x._codec), t.primingPacket !== void 0) {
-            if (!(t.primingPacket instanceof S)) throw new TypeError("metadata.primingPacket, when provided, must be an EncodedPacket.");
-            if (t.decoderConfig === void 0) throw new TypeError("metadata.primingPacket can only be provided alongside metadata.decoderConfig.");
-          }
-          let r = { ...t };
-          return r.group ??= this.defaultTrackGroup, this._addTrack(new q0(this.tracks.length + 1, this, x, r));
-        }
-        addAudioTrack(x, t = {}) {
-          if (!(x instanceof J)) throw new TypeError("source must be an AudioSource.");
-          if (hx(t), t.decoderConfig !== void 0 && d0({ decoderConfig: t.decoderConfig }, x._codec), t.primingPacket !== void 0) {
-            if (!(t.primingPacket instanceof S)) throw new TypeError("metadata.primingPacket, when provided, must be an EncodedPacket.");
-            if (t.decoderConfig === void 0) throw new TypeError("metadata.primingPacket can only be provided alongside metadata.decoderConfig.");
-          }
-          let r = { ...t };
-          return r.group ??= this.defaultTrackGroup, this._addTrack(new R0(this.tracks.length + 1, this, x, r));
-        }
-        addSubtitleTrack(x, t = {}) {
-          if (!(x instanceof l0)) throw new TypeError("source must be a SubtitleSource.");
-          hx(t);
-          let r = { ...t };
-          return r.group ??= this.defaultTrackGroup, this._addTrack(new O0(this.tracks.length + 1, this, x, r));
-        }
-        setMetadataTags(x) {
-          if (Tx(x), this.state !== "pending") throw new Error("Cannot set metadata tags after output has been started or canceled.");
-          this._metadataTags = x;
-        }
-        _addTrack(x) {
-          if (this.state !== "pending") throw new Error("Cannot add track after output has been started or canceled.");
-          if (x.source._connectedTrack) throw new Error("Source is already used for a track.");
-          let t = this.format.getSupportedTrackCounts(), r = this.tracks.reduce((i, s) => i + (s.type === x.type ? 1 : 0), 0), n = t[x.type].max;
-          if (r === n) throw new Error(n === 0 ? `${this.format._name} does not support ${x.type} tracks.` : `${this.format._name} does not support more than ${n} ${x.type} track${n === 1 ? "" : "s"}.`);
-          let A = t.total.max;
-          if (this.tracks.length === A) throw new Error(`${this.format._name} does not support more than ${A} track${A === 1 ? "" : "s"} in total.`);
-          if (x.isVideoTrack()) {
-            let i = this.format.getSupportedVideoCodecs();
-            if (i.length === 0) throw new Error(`${this.format._name} does not support video tracks.` + this.format._codecUnsupportedHint(x.source._codec));
-            if (!i.includes(x.source._codec)) throw new Error(`Codec '${x.source._codec}' cannot be contained within ${this.format._name}. Supported video codecs are: ${i.map((s) => `'${s}'`).join(", ")}.` + this.format._codecUnsupportedHint(x.source._codec));
-          } else if (x.isAudioTrack()) {
-            let i = this.format.getSupportedAudioCodecs();
-            if (i.length === 0) throw new Error(`${this.format._name} does not support audio tracks.` + this.format._codecUnsupportedHint(x.source._codec));
-            if (!i.includes(x.source._codec)) throw new Error(`Codec '${x.source._codec}' cannot be contained within ${this.format._name}. Supported audio codecs are: ${i.map((s) => `'${s}'`).join(", ")}.` + this.format._codecUnsupportedHint(x.source._codec));
-          } else if (x.isSubtitleTrack()) {
-            let i = this.format.getSupportedSubtitleCodecs();
-            if (i.length === 0) throw new Error(`${this.format._name} does not support subtitle tracks.` + this.format._codecUnsupportedHint(x.source._codec));
-            if (!i.includes(x.source._codec)) throw new Error(`Codec '${x.source._codec}' cannot be contained within ${this.format._name}. Supported subtitle codecs are: ${i.map((s) => `'${s}'`).join(", ")}.` + this.format._codecUnsupportedHint(x.source._codec));
-          }
-          return this.tracks.push(x), x.source._connectedTrack = x, x;
-        }
-        hasEnoughTracks() {
-          let x = this.format.getSupportedTrackCounts();
-          for (let r of he) {
-            let n = this.tracks.reduce((i, s) => i + (s.type === r ? 1 : 0), 0), A = x[r].min;
-            if (n < A) return false;
-          }
-          let t = x.total.min;
-          return !(this.tracks.length < t);
-        }
-        async start() {
-          let x = this.format.getSupportedTrackCounts();
-          for (let r of he) {
-            let n = this.tracks.reduce((i, s) => i + (s.type === r ? 1 : 0), 0), A = x[r].min;
-            if (n < A) throw new Error(A === x[r].max ? `${this.format._name} requires exactly ${A} ${r} track${A === 1 ? "" : "s"}.` : `${this.format._name} requires at least ${A} ${r} track${A === 1 ? "" : "s"}.`);
-          }
-          let t = x.total.min;
-          if (this.tracks.length < t) throw new Error(t === x.total.max ? `${this.format._name} requires exactly ${t} track${t === 1 ? "" : "s"}.` : `${this.format._name} requires at least ${t} track${t === 1 ? "" : "s"}.`);
-          if (this._cancelPromise || this.state === "canceled") throw new Error("Output has been canceled.");
-          return this._startPromise ? (C._warn("Output has already been started."), this._startPromise) : this._startPromise = (async () => {
-            this.state = "started";
-            let r = this._mutex.acquire();
-            try {
-              try {
-                await this._muxer.start();
-                let n = this.tracks.map((A) => A.source._start());
-                await Promise.all(n);
-              } finally {
-                (await r)();
-              }
-            } catch (n) {
-              throw await this.cancel(), n;
-            }
-          })();
-        }
-        getMimeType() {
-          return Promise.race([this._muxer.getMimeType(), this._canceled.promise.then(() => {
-            throw new Error("Output has been canceled.");
-          })]);
-        }
-        async cancel() {
-          if (this._cancelPromise || this.state === "canceled") return this._cancelPromise ?? void 0;
-          if (this.state === "finalized") {
-            C._warn("Output has already been finalized.");
-            return;
-          } else if (this._finalizePromise) return this._finalizePromise.catch(() => {
-          });
-          return this._cancelPromise = (async () => {
-            let x = await this._mutex.acquire();
-            try {
-              this.state = "canceled", this._canceled.resolve();
-              let t = this.tracks.map((r) => r.source._flushOrWaitForOngoingClose(true).catch(() => {
-              }));
-              await Promise.all(t), this._targetsClosed = true, await Promise.all([...this._unfinalizedTargets].map((r) => r._close().catch(() => {
-              }))), this._unfinalizedTargets.clear();
-            } finally {
-              x();
-            }
-          })();
-        }
-        async finalize() {
-          if (this.state === "pending") throw new Error("Cannot finalize before starting.");
-          if (this._cancelPromise || this.state === "canceled") throw new Error("Cannot finalize after canceling.");
-          return this._finalizePromise ? (C._warn("Output has already been finalized."), this._finalizePromise) : this._finalizePromise = (async () => {
-            let x = await this._mutex.acquire();
-            try {
-              this.state = "finalizing";
-              let t = this.tracks.map((r) => r.source._flushOrWaitForOngoingClose(false));
-              if (await Promise.all(t), await this._muxer.finalize(), this._rootWriterPromise) {
-                let r = await this._rootWriterPromise;
-                r.finalized || (await r.flush(), await r.finalize());
-              }
-              this._onFinalize && await this._onFinalize(), this.state = "finalized";
-            } catch (t) {
-              throw this.state = "canceled", this._canceled.resolve(), t;
-            } finally {
-              this._targetsClosed = true, await Promise.all([...this._unfinalizedTargets].map((t) => t._close().catch(() => {
-              }))), this._unfinalizedTargets.clear(), x();
-            }
-          })();
-        }
-      };
-      Be = /* @__PURE__ */ Symbol.for("mediabunny loaded");
-      globalThis[Be] && C._error(`[WARNING]
-Mediabunny was loaded twice. This will likely cause Mediabunny not to work correctly. Check if multiple dependencies are importing different versions of Mediabunny, or if something is being bundled incorrectly.`);
-      globalThis[Be] = true;
-      nt = ((e8) => typeof N < "u" ? N : typeof Proxy < "u" ? new Proxy(e8, { get: (x, t) => (typeof N < "u" ? N : x)[t] }) : e8)(function(e8) {
-        if (typeof N < "u") return N.apply(this, arguments);
-        throw Error('Dynamic require of "' + e8 + '" is not supported');
-      });
-      it = {};
-      ot = [8e3, 16e3, 22050, 24e3, 32e3, 44100, 48e3, 88200, 96e3, 176400, 192e3];
-      at = class extends n0 {
+`, st, "@mediabunny/flac-encoder:workerUrl");
+      at = [8e3, 16e3, 22050, 24e3, 32e3, 44100, 48e3, 88200, 96e3, 176400, 192e3];
+      Ft = class extends n0 {
         constructor() {
           super(...arguments), this.worker = null, this.workerError = null, this.nextMessageId = 0, this.pendingMessages = /* @__PURE__ */ new Map(), this.ctx = null, this.chunkMetadata = {}, this.description = null, this.nextTimestampInSamples = null, this.inFlightEncode = null;
         }
         static supports(e8, x) {
-          return e8 === "flac" && x.numberOfChannels >= 1 && x.numberOfChannels <= 8 && ot.includes(x.sampleRate);
+          return e8 === "flac" && x.numberOfChannels >= 1 && x.numberOfChannels <= 8 && at.includes(x.sampleRate);
         }
         async init() {
-          this.worker = await st();
+          this.worker = await ot();
           let e8 = (t) => {
             let r = this.pendingMessages.get(t.id);
             L0(r !== void 0), this.pendingMessages.delete(t.id), t.success ? r.resolve(t.data) : r.reject(t.error);
@@ -10898,7 +11070,7 @@ Mediabunny was loaded twice. This will likely cause Mediabunny not to work corre
                 A = 24;
                 break;
               default:
-                Ft(e8.format), L0(false);
+                ft(e8.format), L0(false);
             }
             let i = await this.sendCommand({ type: "init", data: { numberOfChannels: this.config.numberOfChannels, sampleRate: this.config.sampleRate, bitsPerSample: A } });
             this.ctx = i.ctx, this.description = new Uint8Array(i.header), this.resetInternalState();
@@ -10941,9 +11113,9 @@ Mediabunny was loaded twice. This will likely cause Mediabunny not to work corre
       };
       pe = false;
       Ee = () => {
-        pe || (pe = true, ox(at));
+        pe || (pe = true, ox(Ft));
       };
-      Ft = (e8) => {
+      ft = (e8) => {
         throw new Error(`Unexpected value: ${e8}`);
       };
       be = /* @__PURE__ */ Symbol.for("@mediabunny/flac-encoder loaded");
@@ -11693,12 +11865,13 @@ Mediabunny was loaded twice. This will likely cause Mediabunny not to work corre
     const capturedPaths = Object.freeze([...paths]);
     const readers = /* @__PURE__ */ new Map();
     for (const path of capturedPaths) readers.set(path, await createReader(path));
-    const create = (generation, publish, progress) => new SfzSamplePageProvider({
+    const create = (generation, publish, progress, publishWindow) => new SfzSamplePageProvider({
       assetId,
       generation,
       createReader: (path) => readers.get(path),
       persistentCache,
       publish,
+      publishWindow,
       onProgress: progress,
       workerFactory,
       storageModes
@@ -11711,8 +11884,8 @@ Mediabunny was loaded twice. This will likely cause Mediabunny not to work corre
     } finally {
       preparation.close();
     }
-    const factory = async ({ generation, publish, onProgress: progress, onProvider } = {}) => {
-      const provider = create(generation, publish, progress);
+    const factory = async ({ generation, publish, publishWindow, onProgress: progress, onProvider } = {}) => {
+      const provider = create(generation, publish, progress, publishWindow);
       try {
         onProvider?.(provider);
         const current = await provider.prepare(
@@ -11751,7 +11924,7 @@ Mediabunny was loaded twice. This will likely cause Mediabunny not to work corre
     } });
     return Object.freeze(factory);
   }
-  var failure5, MAX_PUBLISH_IN_FLIGHT, pageKey, SfzSamplePageProvider;
+  var failure5, MAX_IN_FLIGHT, pageKey, SfzSamplePageProvider;
   var init_sample_page_provider = __esm({
     "js/sfz/sample-page-provider.js"() {
       init_sample_stream_worker();
@@ -11759,7 +11932,7 @@ Mediabunny was loaded twice. This will likely cause Mediabunny not to work corre
       init_sample_supply_port();
       init_limits();
       failure5 = (code) => Object.assign(new Error("The instrument samples could not be prepared. Reload the instrument."), { code });
-      MAX_PUBLISH_IN_FLIGHT = 4;
+      MAX_IN_FLIGHT = 4;
       pageKey = (sample, pageIndex, resident = false) => `${sample}:${pageIndex}:${resident ? 1 : 0}`;
       SfzSamplePageProvider = class {
         constructor({
@@ -11767,6 +11940,7 @@ Mediabunny was loaded twice. This will likely cause Mediabunny not to work corre
           generation,
           createReader,
           publish,
+          publishWindow = MAX_IN_FLIGHT,
           persistentCache = null,
           worker = null,
           workerFactory,
@@ -11781,6 +11955,7 @@ Mediabunny was loaded twice. This will likely cause Mediabunny not to work corre
           this.generation = generation;
           this.createReader = createReader;
           this.publish = publish;
+          this.publishWindow = publishWindow;
           this._worker = worker;
           this.workerFactory = workerFactory;
           this.persistentCache = persistentCache;
@@ -11817,7 +11992,16 @@ Mediabunny was loaded twice. This will likely cause Mediabunny not to work corre
               this.onProgress?.({ phase: "metadata", completedCount: paths.length, totalCount: paths.length });
               return knownPcm;
             }
-            for (let sample = this.samples.length; sample < paths.length; sample++) {
+            const prepared = this.samples.slice(), total = paths.length;
+            let next = prepared.length, completed = prepared.length, lastProgress = 0;
+            const report = () => {
+              const now = globalThis.performance?.now?.() ?? Date.now();
+              if (completed >= total || now - lastProgress >= 100) {
+                lastProgress = now;
+                this.onProgress?.({ phase: "metadata", completedCount: completed, totalCount: total });
+              }
+            };
+            const prepareSample = async (sample) => {
               const reader = await this.createReader(paths[sample]);
               if (this.closed) throw failure5("sample-cancelled");
               const rawPcm = reader.pcm?.format === "sf2-pcm";
@@ -11839,7 +12023,7 @@ Mediabunny was loaded twice. This will likely cause Mediabunny not to work corre
               const digest = new Uint8Array(await globalThis.crypto.subtle.digest("SHA-256", identity));
               if (this.closed) throw failure5("sample-cancelled");
               const revision = Array.from(digest, (byte) => byte.toString(16).padStart(2, "0")).join("");
-              this.samples.push(Object.freeze({
+              prepared[sample] = Object.freeze({
                 sample,
                 frames: metadata.frames,
                 channels: metadata.channels,
@@ -11848,9 +12032,18 @@ Mediabunny was loaded twice. This will likely cause Mediabunny not to work corre
                 ...this.storageModes && { storageMode: this.storageModes[sample] },
                 ...rawPcm && { rawPcm: true },
                 ...sourceGeometry && { sourceGeometry: true, sourceRevision: reader.revision, sourceSize: reader.size }
-              }));
-              this.onProgress?.({ phase: "metadata", completedCount: this.samples.length, totalCount: paths.length });
-            }
+              });
+              completed++;
+              report();
+            };
+            const workers = Array.from({ length: Math.min(8, total - next) }, async () => {
+              while (next < total && !this.closed) {
+                const sample = next++;
+                await prepareSample(sample);
+              }
+            });
+            await Promise.all(workers);
+            this.samples = prepared;
             return Object.freeze([...this.samples]);
           } finally {
             this.preparing = false;
@@ -11952,7 +12145,7 @@ Mediabunny was loaded twice. This will likely cause Mediabunny not to work corre
                 decoded = await this.worker.readPages(job.sample, job.pageIndex, batch.length);
               }
               for (const item of batch) {
-                while (publications.size >= MAX_PUBLISH_IN_FLIGHT && !this.closed) await Promise.race(publications);
+                while (publications.size >= this.publishWindow && !this.closed) await Promise.race(publications);
                 if (this.closed) throw failure5("sample-cancelled");
                 const first = (item.pageIndex - job.pageIndex) * SFZ_SAMPLE_PAGE_FRAMES;
                 const frames = Math.min(SFZ_SAMPLE_PAGE_FRAMES, decoded.frames - first);
@@ -11980,7 +12173,7 @@ Mediabunny was loaded twice. This will likely cause Mediabunny not to work corre
           try {
             while ((this.queue.length || decoding.size || publications.size) && !this.closed) {
               const job = this.queue[0];
-              const capacity = job && this.samples[job.sample].rawPcm && this.worker.statelessPcmReads ? MAX_PUBLISH_IN_FLIGHT : 1;
+              const capacity = job && this.samples[job.sample].rawPcm && this.worker.statelessPcmReads ? MAX_IN_FLIGHT : 1;
               if (!job || decoding.size >= capacity) {
                 await Promise.race([...decoding, ...publications]);
                 continue;

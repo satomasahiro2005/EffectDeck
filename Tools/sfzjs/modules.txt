@@ -2,6 +2,8 @@ entry.mjs
 js/audio/audio-encoder.js
 js/audio/offline-output-settings.js
 js/audio/plugin-execution-capabilities.js
+js/diagnostics/diagnostic-log.js
+js/diagnostics/diagnostic-redaction.js
 js/ir-library/audio-header-metadata.js
 js/ir-library/electron-ir-library-backend.js
 js/ir-library/ir-analysis-sidecar.js
