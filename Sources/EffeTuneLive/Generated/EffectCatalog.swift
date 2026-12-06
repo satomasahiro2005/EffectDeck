@@ -1252,6 +1252,18 @@ let ETCatalog: [ETEffect] = [
         ETParam(name: "mix", key: "mix", label: "Mix", kind: .number(min: 0.0, max: 100.0, step: 1.0, unit: "%", isInteger: true), defaultValue: 100.0, offset: 8, count: 1)
       ]),
     ETEffect(
+      type: "JustIntonationPlugin",
+      name: "Just Intonation",
+      about: "Adjusts the pitch of notes toward just intonation for the selected key and mode",
+      category: "modulation",
+      paramsHash: 0xa30f649b,
+      floatCount: 2,
+      defaults: [0.0, 0.0],
+      params: [
+        ETParam(name: "key", key: "ky", label: "Key", kind: .enumeration(["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"]), defaultValue: 0.0, offset: 0, count: 1),
+        ETParam(name: "mode", key: "md", label: "Mode", kind: .enumeration(["Major", "Minor"]), defaultValue: 0.0, offset: 1, count: 1)
+      ]),
+    ETEffect(
       type: "PhaserPlugin",
       name: "Phaser",
       about: "Creates moving peaks and notches with classic or continuous barber-pole sweeps",
@@ -1416,23 +1428,25 @@ let ETCatalog: [ETEffect] = [
       name: "SoundFont Player",
       about: "Plays MIDI songs through SoundFont and SFZ instruments",
       category: "others",
-      paramsHash: 0x25427170,
-      floatCount: 13,
-      defaults: [0.0, 256.0, 0.0, 1.0, 1.0, -1.0, 0.0, 0.0, 1.0, 1.0, 1.0, 0.0, 0.0],
+      paramsHash: 0x98b0761b,
+      floatCount: 15,
+      defaults: [0.0, 256.0, 0.0, 1.0, 1.0, -1.0, 0.0, 0.0, 1.0, 1.0, 1.0, 0.0, 0.0, 0.0, 0.0],
       params: [
+        ETParam(name: "transpose", key: "tr", label: "Transpose", kind: .number(min: -12.0, max: 12.0, step: 1.0, unit: "semitones", isInteger: true), defaultValue: 0.0, offset: 11, count: 1),
+        ETParam(name: "midiChannelsOff", key: "mco", label: "Midi Channels Off", kind: .number(min: 0.0, max: 65535.0, step: 0.0, unit: "", isInteger: true), defaultValue: 0.0, offset: 12, count: 1),
+        ETParam(name: "tuning", key: "tu", label: "Tuning", kind: .number(min: 0.0, max: 2.0, step: 0.0, unit: "", isInteger: true), defaultValue: 0.0, offset: 13, count: 1),
+        ETParam(name: "tuningKey", key: "tk", label: "Tuning Key", kind: .number(min: 0.0, max: 23.0, step: 0.0, unit: "", isInteger: true), defaultValue: 0.0, offset: 14, count: 1),
+        ETParam(name: "outputGain", key: "og", label: "Instrument Level", kind: .number(min: -60.0, max: 12.0, step: 0.1, unit: "dB", isInteger: false), defaultValue: 0.0, offset: 2, count: 1),
+        ETParam(name: "midiChannel", key: "mc", label: "Midi Channel", kind: .number(min: 0.0, max: 16.0, step: 0.0, unit: "", isInteger: true), defaultValue: 0.0, offset: 0, count: 1),
+        ETParam(name: "maxVoices", key: "pl", label: "Max Voices", kind: .number(min: 1.0, max: 1024.0, step: 1.0, unit: "", isInteger: true), defaultValue: 256.0, offset: 1, count: 1),
         ETParam(name: "automaticFallback", key: "af", label: "Automatic Fallback", kind: .toggle, defaultValue: 1.0, offset: 4, count: 1),
         ETParam(name: "previewMidi", key: "pm", label: "Preview Midi", kind: .number(min: -1.0, max: 127.0, step: 0.0, unit: "", isInteger: true), defaultValue: -1.0, offset: 5, count: 1),
         ETParam(name: "previewChannel", key: "pc", label: "Preview Channel", kind: .number(min: 0.0, max: 15.0, step: 0.0, unit: "", isInteger: true), defaultValue: 0.0, offset: 6, count: 1),
-        ETParam(name: "midiChannel", key: "mc", label: "Midi Channel", kind: .number(min: 0.0, max: 16.0, step: 0.0, unit: "", isInteger: true), defaultValue: 0.0, offset: 0, count: 1),
-        ETParam(name: "maxVoices", key: "pl", label: "Max Voices", kind: .number(min: 1.0, max: 1024.0, step: 0.0, unit: "", isInteger: true), defaultValue: 256.0, offset: 1, count: 1),
-        ETParam(name: "outputGain", key: "og", label: "Output Gain", kind: .number(min: -60.0, max: 12.0, step: 0.1, unit: "", isInteger: false), defaultValue: 0.0, offset: 2, count: 1),
         ETParam(name: "sampleQuality", key: "sq", label: "Interpolation", kind: .number(min: 0.0, max: 2.0, step: 0.0, unit: "", isInteger: true), defaultValue: 1.0, offset: 3, count: 1),
         ETParam(name: "sf2Compatibility", key: "sc", label: "SF2 Compatibility", kind: .number(min: 0.0, max: 1.0, step: 0.0, unit: "", isInteger: true), defaultValue: 0.0, offset: 7, count: 1),
         ETParam(name: "respondGm", key: "rg", label: "Respond Gm", kind: .toggle, defaultValue: 1.0, offset: 8, count: 1),
         ETParam(name: "respondGs", key: "rs", label: "Respond Gs", kind: .toggle, defaultValue: 1.0, offset: 9, count: 1),
-        ETParam(name: "respondXg", key: "rx", label: "Respond Xg", kind: .toggle, defaultValue: 1.0, offset: 10, count: 1),
-        ETParam(name: "transpose", key: "tr", label: "Transpose", kind: .number(min: -12.0, max: 12.0, step: 0.0, unit: "", isInteger: true), defaultValue: 0.0, offset: 11, count: 1),
-        ETParam(name: "midiChannelsOff", key: "mco", label: "Midi Channels Off", kind: .number(min: 0.0, max: 65535.0, step: 0.0, unit: "", isInteger: true), defaultValue: 0.0, offset: 12, count: 1)
+        ETParam(name: "respondXg", key: "rx", label: "Respond Xg", kind: .toggle, defaultValue: 1.0, offset: 10, count: 1)
       ]),
     ETEffect(
       type: "AdaptivePredictionEffectPlugin",

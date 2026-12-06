@@ -1,5 +1,5 @@
 diff --git a/dsp/core/abi.cpp b/dsp/core/abi.cpp
-index 7aa18dd..5527fc4 100644
+index 7aa18dd8..5527fc49 100644
 --- a/dsp/core/abi.cpp
 +++ b/dsp/core/abi.cpp
 @@ -632,10 +632,11 @@ et_status et_pipeline_configure(et_engine engine, const std::uint8_t *descriptor
@@ -16,10 +16,10 @@ index 7aa18dd..5527fc4 100644
  }
  
 diff --git a/dsp/core/engine.cpp b/dsp/core/engine.cpp
-index 615ffe8..bdbf653 100644
+index ddd2c7c2..f5ab6b99 100644
 --- a/dsp/core/engine.cpp
 +++ b/dsp/core/engine.cpp
-@@ -1087,7 +1087,9 @@ et_status Engine::configurePipeline(const std::uint8_t *descriptor,
+@@ -1117,7 +1117,9 @@ et_status Engine::parsePipeline(const std::uint8_t *descriptor, std::uint32_t de
    snapshot.node_count_ = node_count;
    snapshot.channel_count_ = max_channels_;
    for (std::uint32_t index = 0u; index < node_count; ++index) {
@@ -28,9 +28,9 @@ index 615ffe8..bdbf653 100644
 +                                     ? externalPipelineLatency(parsed[index].externalIndex)
 +                                     : instanceLatency(parsed[index].instance);
    }
-   PipelineLatencyUpdate update;
-   const et_status status = preparePipelineLatencyUpdate(snapshot, update);
-@@ -1111,8 +1113,10 @@ et_status Engine::configurePipeline(const std::uint8_t *descriptor,
+   return ET_OK;
+ }
+@@ -1150,8 +1152,10 @@ et_status Engine::configurePipeline(const std::uint8_t *descriptor,
  }
  
  void Engine::setPipelineExternalCallback(et_pipeline_external_process process,
@@ -41,7 +41,7 @@ index 615ffe8..bdbf653 100644
    pipeline_external_context_ = context;
  }
  
-@@ -1128,7 +1132,7 @@ et_status Engine::capturePipelineLatencySnapshot(PipelineLatencySnapshot &snapsh
+@@ -1167,7 +1171,7 @@ et_status Engine::capturePipelineLatencySnapshot(PipelineLatencySnapshot &snapsh
    snapshot.channel_count_ = max_channels_;
    for (std::uint32_t index = 0u; index < pipeline_count_; ++index) {
      snapshot.latencies_[index] = pipeline_[index].external
@@ -50,7 +50,7 @@ index 615ffe8..bdbf653 100644
                                       : instanceLatency(pipeline_[index].instance);
    }
    return ET_OK;
-@@ -1280,7 +1284,7 @@ et_status Engine::applyPipelineLatencyUpdate(PipelineLatencyUpdate &update) noex
+@@ -1319,7 +1323,7 @@ et_status Engine::applyPipelineLatencyUpdate(PipelineLatencyUpdate &update) noex
    }
    for (std::uint32_t index = 0u; index < pipeline_count_; ++index) {
      const std::uint32_t current_latency = pipeline_[index].external
@@ -59,11 +59,29 @@ index 615ffe8..bdbf653 100644
                                                : instanceLatency(pipeline_[index].instance);
      if (snapshot.latencies_[index] != current_latency) {
        return ET_ERR_STATE;
+@@ -1512,7 +1516,7 @@ et_status Engine::publishPipelineTopology(const PipelineTopologySnapshot &snapsh
+         planned.outputBus != node.outputBus || planned.enabled != node.enabled ||
+         planned.sectionGate != node.sectionGate || planned.channelSpec != node.channelSpec ||
+         update.snapshot_.latencies_[i] != routing.latencies_[i] ||
+-        (node.external ? 0u != routing.latencies_[i]
++        (node.external ? externalPipelineLatency(node.externalIndex) != routing.latencies_[i]
+                        : !findInstance(node.instance) ||
+                              instanceLatency(node.instance) != routing.latencies_[i]))
+       return ET_ERR_STATE;
+@@ -1593,7 +1597,7 @@ bool Engine::topologyNeedsGate(const PipelineTopologySnapshot &snapshot,
+ Engine::LatencyChange Engine::pipelineLatencyChange() const noexcept {
+   for (std::uint32_t i = 0; i < pipeline_count_; ++i) {
+     const std::uint32_t current = pipeline_[i].external
+-                                      ? 0u
++                                      ? externalPipelineLatency(pipeline_[i].externalIndex)
+                                       : instanceLatency(pipeline_[i].instance);
+     if (pipeline_kernel_latencies_[i] == current)
+       continue;
 diff --git a/dsp/core/engine.h b/dsp/core/engine.h
-index 32a0187..d83308c 100644
+index 6a61551c..ca54f441 100644
 --- a/dsp/core/engine.h
 +++ b/dsp/core/engine.h
-@@ -144,7 +144,9 @@ public:
+@@ -148,7 +148,9 @@ public:
  
    et_status configurePipeline(const std::uint8_t *descriptor,
                                std::uint32_t descriptor_bytes) noexcept;
@@ -73,8 +91,8 @@ index 32a0187..d83308c 100644
 +                                   void *context) noexcept;
    class PipelineLatencySnapshot;
    class PipelineLatencyUpdate;
-   // Capture/apply run on the engine's owning thread between process calls. Preparation
-@@ -202,6 +204,11 @@ public:
+   class PipelineTopologySnapshot;
+@@ -228,6 +230,11 @@ public:
    [[nodiscard]] float *combined() noexcept { return arena_.combined(); }
    [[nodiscard]] float *bus(std::uint32_t index) noexcept { return arena_.bus(index); }
    [[nodiscard]] float *scratch(std::uint32_t index) noexcept { return arena_.scratch(index); }
@@ -86,7 +104,7 @@ index 32a0187..d83308c 100644
    [[nodiscard]] char *byteScratch() noexcept { return arena_.byteScratch(); }
    [[nodiscard]] std::uint8_t *telemetryStaging() noexcept { return arena_.telemetryStaging(); }
    [[nodiscard]] std::uint32_t telemetryCapacity() const noexcept {
-@@ -325,6 +332,7 @@ private:
+@@ -356,6 +363,7 @@ private:
    bool pipeline_latency_reserved_ = false;
    bool pipeline_delay_history_dirty_ = false;
    et_pipeline_external_process pipeline_external_process_ = nullptr;
@@ -95,7 +113,7 @@ index 32a0187..d83308c 100644
  };
  
 diff --git a/dsp/include/effetune/abi.h b/dsp/include/effetune/abi.h
-index 1b2c5c7..280f4c1 100644
+index 98c595a1..29e64216 100644
 --- a/dsp/include/effetune/abi.h
 +++ b/dsp/include/effetune/abi.h
 @@ -158,6 +158,8 @@ typedef et_status (*et_pipeline_external_process)(void *context, uint32_t extern
@@ -107,7 +125,7 @@ index 1b2c5c7..280f4c1 100644
  typedef struct et_runtime_event_state {
    uint32_t generation;
    uint32_t latched;
-@@ -412,6 +414,7 @@ ET_EXPORT et_status et_pipeline_configure(et_engine engine, const uint8_t *descr
+@@ -428,6 +430,7 @@ ET_EXPORT et_status et_pipeline_configure(et_engine engine, const uint8_t *descr
                                            uint32_t descriptor_bytes);
  ET_EXPORT void et_pipeline_set_external_callback(et_engine engine,
                                                    et_pipeline_external_process process,

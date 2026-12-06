@@ -1,5 +1,5 @@
 diff --git a/dsp/core/abi.cpp b/dsp/core/abi.cpp
-index 0604861..7aa18dd 100644
+index 06048613..7aa18dd8 100644
 --- a/dsp/core/abi.cpp
 +++ b/dsp/core/abi.cpp
 @@ -630,6 +630,15 @@ et_status et_pipeline_configure(et_engine engine, const std::uint8_t *descriptor
@@ -19,10 +19,10 @@ index 0604861..7aa18dd 100644
    effetune::Engine *target = findEngine(engine);
    return target == nullptr ? ET_ERR_ARGS : target->refreshPipelineLatency();
 diff --git a/dsp/core/engine.cpp b/dsp/core/engine.cpp
-index 8796e11..615ffe8 100644
+index 2d15fc20..ddd2c7c2 100644
 --- a/dsp/core/engine.cpp
 +++ b/dsp/core/engine.cpp
-@@ -1059,20 +1059,22 @@ et_status Engine::configurePipeline(const std::uint8_t *descriptor,
+@@ -1089,20 +1089,22 @@ et_status Engine::parsePipeline(const std::uint8_t *descriptor, std::uint32_t de
      const std::uint8_t *record = descriptor + kDescriptorHeaderBytes + index * kDescriptorNodeBytes;
      PipelineNode node{};
      node.instance = readU32(record);
@@ -49,16 +49,16 @@ index 8796e11..615ffe8 100644
          return ET_ERR_DESC;
        }
      }
-@@ -1085,7 +1087,7 @@ et_status Engine::configurePipeline(const std::uint8_t *descriptor,
+@@ -1115,7 +1117,7 @@ et_status Engine::parsePipeline(const std::uint8_t *descriptor, std::uint32_t de
    snapshot.node_count_ = node_count;
    snapshot.channel_count_ = max_channels_;
    for (std::uint32_t index = 0u; index < node_count; ++index) {
 -    snapshot.latencies_[index] = instanceLatency(parsed[index].instance);
 +    snapshot.latencies_[index] = parsed[index].external ? 0u : instanceLatency(parsed[index].instance);
    }
-   PipelineLatencyUpdate update;
-   const et_status status = preparePipelineLatencyUpdate(snapshot, update);
-@@ -1108,6 +1110,12 @@ et_status Engine::configurePipeline(const std::uint8_t *descriptor,
+   return ET_OK;
+ }
+@@ -1147,6 +1149,12 @@ et_status Engine::configurePipeline(const std::uint8_t *descriptor,
    return ET_OK;
  }
  
@@ -71,7 +71,7 @@ index 8796e11..615ffe8 100644
  et_status Engine::capturePipelineLatencySnapshot(PipelineLatencySnapshot &snapshot) const noexcept {
    snapshot = {};
    if (!pipeline_configured_) {
-@@ -1119,7 +1127,9 @@ et_status Engine::capturePipelineLatencySnapshot(PipelineLatencySnapshot &snapsh
+@@ -1158,7 +1166,9 @@ et_status Engine::capturePipelineLatencySnapshot(PipelineLatencySnapshot &snapsh
    snapshot.node_count_ = pipeline_count_;
    snapshot.channel_count_ = max_channels_;
    for (std::uint32_t index = 0u; index < pipeline_count_; ++index) {
@@ -82,7 +82,7 @@ index 8796e11..615ffe8 100644
    }
    return ET_OK;
  }
-@@ -1269,7 +1279,10 @@ et_status Engine::applyPipelineLatencyUpdate(PipelineLatencyUpdate &update) noex
+@@ -1308,7 +1318,10 @@ et_status Engine::applyPipelineLatencyUpdate(PipelineLatencyUpdate &update) noex
      return ET_ERR_STATE;
    }
    for (std::uint32_t index = 0u; index < pipeline_count_; ++index) {
@@ -94,19 +94,79 @@ index 8796e11..615ffe8 100644
        return ET_ERR_STATE;
      }
    }
-@@ -1335,8 +1348,10 @@ et_status Engine::reservePipelineLatency() noexcept {
+@@ -1370,8 +1383,12 @@ et_status Engine::reservePipelineLatency() noexcept {
+   std::array<LatencyRange, kMaxPipelineNodes> ranges{};
+   for (std::uint32_t index = 0; index < pipeline_count_; ++index) {
      const auto &node = pipeline_[index];
-     if (!node.enabled || !node.sectionGate)
-       continue;
--    const auto range = findInstance(node.instance)->kernel->latencyRange();
-     const auto current = snapshot.latencies_[index];
+-    if (node.enabled && node.sectionGate)
+-      ranges[index] = findInstance(node.instance)->kernel->latencyRange();
++    if (!node.enabled || !node.sectionGate)
++      continue;
 +    // External nodes report one latency through the host callback; they have no range.
-+    const auto range = node.external ? LatencyRange{current, current}
-+                                     : findInstance(node.instance)->kernel->latencyRange();
-     if (range.minimum > current || range.maximum < current ||
-         range.maximum - range.minimum > std::numeric_limits<std::uint32_t>::max() - variation) {
-       return ET_ERR_DESC;
-@@ -1424,7 +1439,8 @@ bool Engine::pipelineTapLatency(et_instance instance, PipelineTapLatency &latenc
++    const auto current = snapshot.latencies_[index];
++    ranges[index] = node.external ? LatencyRange{current, current}
++                                  : findInstance(node.instance)->kernel->latencyRange();
+   }
+   status = reserveLatencyStorage(snapshot, ranges, update);
+   if (status == ET_OK)
+@@ -1444,14 +1461,21 @@ et_status Engine::capturePipelineTopology(const std::uint8_t *descriptor, std::u
+   snapshot.previous_.fill(kMaxPipelineNodes);
+   for (std::uint32_t i = 0; i < snapshot.routing_.node_count_; ++i) {
+     const auto &next = snapshot.routing_.nodes_[i];
+-    const auto *nextInstance = findInstance(next.instance);
+-    snapshot.ranges_[i] = nextInstance->kernel->latencyRange();
++    const auto *nextInstance = next.external ? nullptr : findInstance(next.instance);
++    // External nodes report one latency through the host callback; they have no range.
++    const auto latency = snapshot.routing_.latencies_[i];
++    snapshot.ranges_[i] = next.external ? LatencyRange{latency, latency}
++                                        : nextInstance->kernel->latencyRange();
+     for (std::uint32_t j = 0; j < pipeline_count_; ++j) {
+       const auto &old = pipeline_[j];
+-      const auto *oldInstance = findInstance(old.instance);
++      const auto *oldInstance = old.external ? nullptr : findInstance(old.instance);
++      // An external node is the same node only in the same host slot.
+       const bool sameNode =
+-          old.instance == next.instance ||
+-          (oldInstance && nextInstance->tapId != 0 && oldInstance->tapId == nextInstance->tapId);
++          next.external || old.external
++              ? next.external && old.external && old.externalIndex == next.externalIndex
++              : old.instance == next.instance ||
++                    (oldInstance && nextInstance->tapId != 0 &&
++                     oldInstance->tapId == nextInstance->tapId);
+       if (sameNode && old.inputBus == next.inputBus && old.outputBus == next.outputBus &&
+           old.channelSpec == next.channelSpec && old.enabled && old.sectionGate && next.enabled &&
+           next.sectionGate) {
+@@ -1483,11 +1507,14 @@ et_status Engine::publishPipelineTopology(const PipelineTopologySnapshot &snapsh
+   for (std::uint32_t i = 0; i < routing.node_count_; ++i) {
+     const auto &node = routing.nodes_[i];
+     const auto &planned = update.snapshot_.nodes_[i];
+-    if (planned.instance != node.instance || planned.inputBus != node.inputBus ||
++    if (planned.instance != node.instance || planned.external != node.external ||
++        planned.externalIndex != node.externalIndex || planned.inputBus != node.inputBus ||
+         planned.outputBus != node.outputBus || planned.enabled != node.enabled ||
+         planned.sectionGate != node.sectionGate || planned.channelSpec != node.channelSpec ||
+-        update.snapshot_.latencies_[i] != routing.latencies_[i] || !findInstance(node.instance) ||
+-        instanceLatency(node.instance) != routing.latencies_[i])
++        update.snapshot_.latencies_[i] != routing.latencies_[i] ||
++        (node.external ? 0u != routing.latencies_[i]
++                       : !findInstance(node.instance) ||
++                             instanceLatency(node.instance) != routing.latencies_[i]))
+       return ET_ERR_STATE;
+   }
+   const auto preserve = [](dsp::DelayLine &next, dsp::DelayLine &previous) noexcept {
+@@ -1565,7 +1592,10 @@ bool Engine::topologyNeedsGate(const PipelineTopologySnapshot &snapshot,
+ 
+ Engine::LatencyChange Engine::pipelineLatencyChange() const noexcept {
+   for (std::uint32_t i = 0; i < pipeline_count_; ++i) {
+-    if (pipeline_kernel_latencies_[i] == instanceLatency(pipeline_[i].instance))
++    const std::uint32_t current = pipeline_[i].external
++                                      ? 0u
++                                      : instanceLatency(pipeline_[i].instance);
++    if (pipeline_kernel_latencies_[i] == current)
+       continue;
+     PipelineLatencySnapshot snapshot;
+     PipelineLatencyUpdate candidate;
+@@ -1627,7 +1657,8 @@ bool Engine::pipelineTapLatency(et_instance instance, PipelineTapLatency &latenc
    if (!pipeline_configured_)
      return false;
    for (std::uint32_t i = 0; i < pipeline_count_; ++i) {
@@ -116,7 +176,20 @@ index 8796e11..615ffe8 100644
        latency = pipeline_tap_latency_[i];
        return true;
      }
-@@ -1464,8 +1480,8 @@ et_status Engine::processPipeline(std::uint32_t channel_count, std::uint32_t fra
+@@ -1680,10 +1711,10 @@ void Engine::tracePipelineOutputs(et_instance send, RoutedTaps &taps) const noex
+     for (unsigned ch = first; ch < first + count; ++ch) {
+       auto &source = paths[node.inputBus][ch];
+       merge(source, tap.input, action.inputDelays[ch]);
+-      if (node.instance == send && ch - first < 2u)
++      if (!node.external && node.instance == send && ch - first < 2u)
+         source.network = action.inputDelays[ch];
+     }
+-    if (node.instance == send)
++    if (!node.external && node.instance == send)
+       tap.input.network = 0;
+   }
+ }
+@@ -1720,8 +1751,8 @@ et_status Engine::processPipeline(std::uint32_t channel_count, std::uint32_t fra
      if (node.enabled == 0u || node.sectionGate == 0u) {
        continue;
      }
@@ -127,7 +200,7 @@ index 8796e11..615ffe8 100644
        return ET_ERR_DESC;
      }
      float *input = arena_.bus(node.inputBus);
-@@ -1485,7 +1501,29 @@ et_status Engine::processPipeline(std::uint32_t channel_count, std::uint32_t fra
+@@ -1741,7 +1772,29 @@ et_status Engine::processPipeline(std::uint32_t channel_count, std::uint32_t fra
        }
      };
  
@@ -159,18 +232,18 @@ index 8796e11..615ffe8 100644
          align_input(input, 0u, channel_count);
          processSlot(*slot, input, channel_count, frame_count, info, node.instance);
 diff --git a/dsp/core/engine.h b/dsp/core/engine.h
-index ceaf68e..32a0187 100644
+index 8f31513f..6a61551c 100644
 --- a/dsp/core/engine.h
 +++ b/dsp/core/engine.h
-@@ -144,6 +144,7 @@ public:
+@@ -148,6 +148,7 @@ public:
  
    et_status configurePipeline(const std::uint8_t *descriptor,
                                std::uint32_t descriptor_bytes) noexcept;
 +  void setPipelineExternalCallback(et_pipeline_external_process process, void *context) noexcept;
    class PipelineLatencySnapshot;
    class PipelineLatencyUpdate;
-   // Capture/apply run on the engine's owning thread between process calls. Preparation
-@@ -234,6 +235,8 @@ private:
+   class PipelineTopologySnapshot;
+@@ -260,6 +261,8 @@ private:
  
    struct PipelineNode {
      et_instance instance = 0;
@@ -179,7 +252,7 @@ index ceaf68e..32a0187 100644
      std::uint8_t enabled = 0;
      std::uint8_t inputBus = 0;
      std::uint8_t outputBus = 0;
-@@ -321,6 +324,8 @@ private:
+@@ -352,6 +355,8 @@ private:
    bool pipeline_configured_ = false;
    bool pipeline_latency_reserved_ = false;
    bool pipeline_delay_history_dirty_ = false;
@@ -189,7 +262,7 @@ index ceaf68e..32a0187 100644
  
  // Fixed-size value for a synchronized handoff; contains no live kernel pointer.
 diff --git a/dsp/include/effetune/abi.h b/dsp/include/effetune/abi.h
-index 7ef9a13..1b2c5c7 100644
+index 954ce673..98c595a1 100644
 --- a/dsp/include/effetune/abi.h
 +++ b/dsp/include/effetune/abi.h
 @@ -17,6 +17,7 @@ extern "C" {
@@ -211,7 +284,7 @@ index 7ef9a13..1b2c5c7 100644
  typedef struct et_runtime_event_state {
    uint32_t generation;
    uint32_t latched;
-@@ -405,6 +410,9 @@ ET_EXPORT uint32_t et_telemetry_read(et_engine engine, uint8_t *output, uint32_t
+@@ -421,6 +426,9 @@ ET_EXPORT uint32_t et_telemetry_read(et_engine engine, uint8_t *output, uint32_t
  
  ET_EXPORT et_status et_pipeline_configure(et_engine engine, const uint8_t *descriptor,
                                            uint32_t descriptor_bytes);
