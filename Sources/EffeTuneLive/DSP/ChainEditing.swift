@@ -198,6 +198,7 @@ enum ETChainEditing {
     /// BassManagementDesigners.typeと同じ字（あちらはSwiftUIを連れてくるのでここからは引けない）。
     static let bassManagementType = "BassManagementPlugin"
     static let adaptivePredictionType = "AdaptivePredictionEffectPlugin"
+    static let justIntonationType = "JustIntonationPlugin"
 
     /// 上流が受けないChに置かれた段。**descriptorではenabled 0で渡す**
     /// （カーネルを回さず、遅延もengineの合計に入らない）。
@@ -209,11 +210,14 @@ enum ETChainEditing {
     ///   Bass Management all（bass_management.js:15-19）→ All（-2）だけ
     ///   Adaptive Prediction mono / single / stereo-pair（adaptive_prediction_effect.js:21-24）
     ///     → All（-2）だけ外す。幅によらない（カーネルも 3ch 以上は素通し。kernel.cpp の process）
+    ///   Just Intonation mono / stereo-pair（just_intonation.js:15-19）→ Bass Extender と同じ。
+    ///     カーネルは 3ch 以上を素通しするのに遅延は申告したまま（kernel.cpp の process と
+    ///     latencySamples）なので、外さないと他の経路だけが遅れる
     /// 上流のbypassは入力をそのまま出力busへ渡す（offline-processor.js:878-879）。
     /// enabled 0はbusを移さないので、**入力と出力のbusが違う段だけ**音が食い違う。
     static func isChannelBypassed(type: String, channelSpec: Int8) -> Bool {
         switch type {
-        case bassExtenderType:
+        case bassExtenderType, justIntonationType:
             return !(channelSpec == -1 || channelSpec >= 16)
         case bassManagementType:
             return channelSpec != -2

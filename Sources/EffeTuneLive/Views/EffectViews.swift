@@ -37,6 +37,8 @@ enum ETEffectViews {
         "BassExtenderPlugin",
         // つまみと Reset だけ（AdaptivePredictionView.swift）。
         "AdaptivePredictionEffectPlugin",
+        // 状態の一語とつまみだけ（JustIntonationView.swift）。
+        "JustIntonationPlugin",
     ]
 
     /// 畳んだときに図だけを出せるか。
@@ -75,6 +77,7 @@ enum ETEffectViews {
         "HardClippingPlugin",
         "HarmonicDistortionPlugin",
         "IRReverbPlugin",
+        "JustIntonationPlugin",
         "LevelMeterPlugin",
         "MatrixPlugin",
         "MultibandSaturationPlugin",
@@ -124,6 +127,8 @@ enum ETEffectViews {
             AutoLevelerView(index: index, node: node, dsp: dsp)
         case "BassExtenderPlugin":
             BassExtenderView(index: index, node: node, dsp: dsp)
+        case "JustIntonationPlugin":
+            JustIntonationView(index: index, node: node, dsp: dsp)
         case "BassManagementPlugin":
             BassManagementView(index: index, node: node, dsp: dsp)
         case "ChannelDividerPlugin":

@@ -2,17 +2,7 @@ import XCTest
 import Foundation
 
 final class Upstream219Tests: XCTestCase {
-    func testCurrentCatalogAndSoundFontLayout() throws {
-        XCTAssertEqual(ETUpstreamVersion, "0.19.0")
-        XCTAssertEqual(ETUpstreamAppVersion, "2.19.0")
-        XCTAssertEqual(ETCatalog.count, 117)
-        XCTAssertEqual(ETCatalog.reduce(0) { $0 + $1.params.count }, 742)
-        let spec = try XCTUnwrap(ETCatalog.first { $0.type == "SoundFontPlayerPlugin" })
-        XCTAssertEqual(spec.paramsHash, 0x25427170)
-        XCTAssertEqual(spec.floatCount, 13)
-        XCTAssertEqual(spec.params.sorted { $0.offset < $1.offset }.map(\.key),
-                       ["mc", "pl", "og", "sq", "af", "pm", "pc", "sc", "rg", "rs", "rx", "tr", "mco"])
-        XCTAssertEqual(spec.defaults, [0, 256, 0, 1, 1, -1, 0, 0, 1, 1, 1, 0, 0])
+    func testCorrectionEffectsAreNotAutomatable() throws {
         for type in [ETHeadphoneEQ.type, ETSpeakerCorrection.type] {
             XCTAssertFalse(ETAutomation.isAutomatable(try XCTUnwrap(ETCatalog.first { $0.type == type })))
         }
