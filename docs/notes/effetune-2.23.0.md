@@ -83,4 +83,5 @@ Windows / WSL, 2026-12-19:
 - Linux Swift Logic suite: 1381 tests, 0 failures, 1 platform-dependent skip.
 - Python tool tests: 273, 0 failures, 9 platform-dependent skips. Node tool / SFZ bundle tests: 221, 0 failures.
 - `check_repo.py`: ok.
+- Native host tests with the actual pinned, patched engine (ASan + UBSan, `Tests/Native/lsan.supp`): 179, 0 failures.
 - Mac: Release build succeeded and installed on the iPhone 16 (`~/work/effectdeck-2230`, `~/gui_build_2230.sh`).
