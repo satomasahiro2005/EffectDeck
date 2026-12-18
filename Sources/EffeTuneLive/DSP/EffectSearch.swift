@@ -348,10 +348,12 @@ enum ETEffectSearch {
         "ChorusPlugin": ["ensemble", "flanger", "vibrato"],
         "DopplerDistortionPlugin": ["speaker doppler"],
         "FrequencyShifterPlugin": ["ring modulator", "ring mod", "bode shifter"],
+        "ModeSwapPlugin": ["major to minor", "minor to major", "mode change"],
         "PhaserPlugin": ["phase shifter"],
         "PitchShifterHQPlugin": ["transpose", "key change"],
         "PitchShifterPlugin": ["transpose", "key change"],
         "RotarySpeakerPlugin": ["leslie"],
+        "SwingPlugin": ["groove", "shuffle"],
         "TremoloPlugin": ["amplitude modulation"],
         "WowFlutterPlugin": ["tape wobble", "warble"],
 
@@ -396,6 +398,7 @@ enum ETEffectSearch {
         "MultibandBalancePlugin": ["multiband stereo"],
         "PhaseSelectEqPlugin": ["center extraction", "vocal remover"],
         "SpatialMapperPlugin": ["upmix", "ambience extraction"],
+        "SpeakerVirtualizerPlugin": ["headphone speakers", "virtual speakers", "hrtf", "speakers on headphones"],
         "StereoBlendPlugin": ["stereo width", "stereo widener", "stereo imager"],
     ]
 }

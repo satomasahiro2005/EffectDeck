@@ -1306,13 +1306,14 @@ final class EffeTuneDSP: ObservableObject {
     /// 係数はdesignerが送り込んでいて、ここに書くのは「次に鎖を読んだときどう設計し直すか」の印
     /// （DSP/DesignParams.swift）。書き手はdesignerの置き場で、settingsが変わるたびに来る。
     /// 位置ではなくidで引くのは、置き場が段をidで持っていて、並べ替えを跨ぐため。
-    /// Headphone EQ と Distortion Correction はここを操作の入口にし、資産も更新する。
+    /// Headphone EQ・Distortion Correction・Speaker Virtualizer はここを操作の入口にし、資産も更新する。
     func setDesign(_ design: [String: String], nodeID: UUID) {
         guard let index = slot(of: nodeID),
               self[slot: index].design != design else { return }
         self[slot: index].design = design
         persistSoon()
-        if [ETHeadphoneEQ.type, ETSpeakerCorrection.type].contains(self[slot: index].spec.type) {
+        if [ETHeadphoneEQ.type, ETSpeakerCorrection.type,
+            ETSpeakerVirtualizerAssets.type].contains(self[slot: index].spec.type) {
             ETAssetReattach.paramsChanged(self[slot: index])
             if index < chain.count { RemoteMirror.shared.paramsChanged(at: index) }
         }

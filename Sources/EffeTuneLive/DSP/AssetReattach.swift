@@ -43,6 +43,9 @@ enum ETAssetReattach {
         switch node.spec.type {
         case ETHeadphoneEQ.type, ETSpeakerCorrection.type:
             ETCorrectionAssets.shared.sync(node)
+        case ETSpeakerVirtualizerAssets.type:
+            // 材料が無くても既定（KU100・30°）で設計する。資産が無いと音が素通しになるだけなので。
+            ETSpeakerVirtualizerAssets.shared.sync(node)
         case "RoomEqPlugin":
             RoomEQStore.shared.resendIfGone(node: node)
         case "CrosstalkCancellationPlugin":
@@ -76,7 +79,7 @@ enum ETAssetReattach {
     static func paramsChanged(_ node: EffeTuneDSP.Node) {
         guard node.instance != 0 else { return }
         switch node.spec.type {
-        case ETHeadphoneEQ.type, ETSpeakerCorrection.type:
+        case ETHeadphoneEQ.type, ETSpeakerCorrection.type, ETSpeakerVirtualizerAssets.type:
             one(node)
         case ETDesignParam.fiveBandFIRPEQ:
             BandFIRPEQDesignerStore.shared.adopt(node: node)
@@ -97,7 +100,8 @@ enum ETAssetReattach {
     static func loaded(_ nodes: [EffeTuneDSP.Node]) {
         for node in nodes where node.instance != 0 {
             if node.spec.type == BassManagementDesigners.type || node.spec.type == ETHeadphoneEQ.type
-                || node.spec.type == ETSpeakerCorrection.type || !node.design.isEmpty
+                || node.spec.type == ETSpeakerCorrection.type
+                || node.spec.type == ETSpeakerVirtualizerAssets.type || !node.design.isEmpty
                 || BandFIRPEQDesignerStore.carriesDesign(node) {
                 one(node)
             }

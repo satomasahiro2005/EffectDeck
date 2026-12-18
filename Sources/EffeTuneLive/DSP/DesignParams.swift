@@ -15,6 +15,7 @@
 //      group_delay_peq.js:169-196     tp / t0-4 / f0-4 / d0-4 / q0-4 / e0-4
 //      fir_crossover.js:96-121        pm / tp / f1-3 / s1-3
 //      ir_reverb.js:171-174           dc / co / dt / tr（IRを送る前の下ごしらえ。IRPreparation.swift）
+//      speaker_virtualizer.js         hd / sa / hs / tc / rm / rd（2.23.0。SpeakerVirtualizerAssets.swift）
 //  Sectionの名前（`cm`）・IRの鍵（`ir`）・表示の設定（DisplayParams.swift）と同じ立場なので、
 //  同じようにNode側へ文字列で持ち、保存形式では**上流と同じ綴り**で書く。
 //
@@ -39,6 +40,7 @@ enum ETDesignParam {
     static let irReverb = "IRReverbPlugin"
     static let headphoneEQ = "HeadphoneEQPlugin"
     static let distortionCorrection = "SpeakerDistortionCorrectionPlugin"
+    static let speakerVirtualizer = "SpeakerVirtualizerPlugin"
 
     /// その型が持つ設計の材料。持たないものは空。
     static func table(for type: String) -> [String: Kind] {
@@ -67,6 +69,9 @@ enum ETDesignParam {
                 .merging(indexed(["ea"], 0..<5, .flag)) { a, _ in a }
                 .merging(["pm": .text, "tp": .number, "ca": .number, "uf": .number,
                           "mb": .number, "sm": .number, "ah": .flag, "mn": .text, "tn": .text]) { a, _ in a }
+        case speakerVirtualizer:
+            // speaker_virtualizer.js の getParameters（hd / sa / hs / tc / rm / rd）。
+            return ["hd": .text, "sa": .number, "hs": .number, "tc": .number, "rm": .number, "rd": .number]
         case distortionCorrection:
             return ["ms": .text, "mn": .text, "fl": .text, "cn": .number, "co": .number,
                     "cn3": .number, "co3": .number, "dvs": .text, "dc": .number, "mr": .number]

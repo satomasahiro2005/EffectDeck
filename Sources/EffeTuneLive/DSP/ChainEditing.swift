@@ -200,6 +200,7 @@ enum ETChainEditing {
     static let adaptivePredictionType = "AdaptivePredictionEffectPlugin"
     static let justIntonationType = "JustIntonationPlugin"
     static let modeSwapType = "ModeSwapPlugin"
+    static let speakerVirtualizerType = "SpeakerVirtualizerPlugin"
 
     /// 上流が受けないChに置かれた段。**descriptorではenabled 0で渡す**
     /// （カーネルを回さず、遅延もengineの合計に入らない）。
@@ -215,11 +216,13 @@ enum ETChainEditing {
     ///     カーネルは 3ch 以上を素通しするのに遅延は申告したまま（kernel.cpp の process と
     ///     latencySamples）なので、外さないと他の経路だけが遅れる
     ///   Mode Swap       mono / stereo-pair（mode_swap.js:4-8）→ Just Intonation と同じ
+    ///   Speaker Virtualizer stereo-pair（speaker_virtualizer.js の executionCapabilities）→ 同じ。
+    ///     既定（-1）は出口がステレオなら対で、資産も 2 本の処理幅で組む
     /// 上流のbypassは入力をそのまま出力busへ渡す（offline-processor.js:878-879）。
     /// enabled 0はbusを移さないので、**入力と出力のbusが違う段だけ**音が食い違う。
     static func isChannelBypassed(type: String, channelSpec: Int8) -> Bool {
         switch type {
-        case bassExtenderType, justIntonationType, modeSwapType:
+        case bassExtenderType, justIntonationType, modeSwapType, speakerVirtualizerType:
             return !(channelSpec == -1 || channelSpec >= 16)
         case bassManagementType:
             return channelSpec != -2

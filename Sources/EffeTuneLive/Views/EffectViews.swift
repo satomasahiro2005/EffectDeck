@@ -40,6 +40,8 @@ enum ETEffectViews {
         // 状態の一語とつまみと状態行だけ（KeyModeView.swift）。
         "JustIntonationPlugin",
         "ModeSwapPlugin",
+        // 材料のつまみと状態の行だけ（SpeakerVirtualizerView.swift）。
+        "SpeakerVirtualizerPlugin",
     ]
 
     /// 畳んだときに図だけを出せるか。
@@ -99,6 +101,7 @@ enum ETEffectViews {
         "SaturationPlugin",
         "SpectrogramPlugin",
         "SpectrumAnalyzerPlugin",
+        "SpeakerVirtualizerPlugin",
         "StereoMeterPlugin",
         "SubSynthPlugin",
         "SWRadioSimulatorPlugin",
@@ -131,6 +134,8 @@ enum ETEffectViews {
             BassExtenderView(index: index, node: node, dsp: dsp)
         case "JustIntonationPlugin", "ModeSwapPlugin":
             KeyModeView(index: index, node: node, dsp: dsp)
+        case "SpeakerVirtualizerPlugin":
+            SpeakerVirtualizerView(index: index, node: node, dsp: dsp)
         case "BassManagementPlugin":
             BassManagementView(index: index, node: node, dsp: dsp)
         case "ChannelDividerPlugin":
