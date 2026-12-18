@@ -32,6 +32,9 @@ ITEMS = [
     # SoundFont 3（SF3）の Vorbis 標本を native で読む（Sources/Shared/ETVorbis.c が使う）。
     # 上流の stb_vorbis.c を手を入れずに置いてある。本文は MIT か public domain の二択で、ファイルの末尾にある。
     ("stb_vorbis", "MIT or public domain", "Sean Barrett", "Licenses/stb_vorbis.LICENSE"),
+    # Speaker Virtualizer（2.23.0）の頭の応答。上流が SADIE II から方向を選んで 16 ビットにしたもの
+    # （Resources/SpeakerVirtualizer/speaker-virtualizer-hrir.json）。注意書きと Apache-2.0 の本文は上流の 1 本。
+    ("SADIE II", "Apache-2.0", "University of York", "Vendor/effetune/js/speaker-virtualizer/SADIE-II.NOTICE.txt"),
     # Synthetic Binaural Room（MIT、M0Rf30/easyeffects-presets）は外してある。使うのは
     # Virtual Room（feature/brir）で、まだアプリに入っていない。入れるときに、
     # 142c217で足したLicenses/easyeffects-presets.LICENSEとNOTICE.mdの節と一緒に戻す。

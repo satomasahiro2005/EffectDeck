@@ -454,6 +454,33 @@ enum FIRDesign {
                                      beta: Double? = nil) -> [Float] {
         guard sourceRate > 0, targetRate > 0 else { return input }
         if sourceRate == targetRate { return input }
+        return resampleCore(input, sourceRate: sourceRate, targetRate: targetRate,
+                            radius: radius, beta: beta) ?? input
+    }
+
+    /// 同じもので、Double の並みを受ける形。上流は Float64Array もそのまま受け、
+    /// 出すのはどちらも Float32Array（同じレートでも Float32Array.from で写す）。
+    /// speaker-virtualizer/design-core.js が Float64Array を渡す。
+    /// レートか radius・beta が正しくなければ Float へ落としただけのものを返す。
+    static func resampleWindowedSinc(doubles input: [Double],
+                                     sourceRate: Int,
+                                     targetRate: Int,
+                                     radius: Int? = nil,
+                                     beta: Double? = nil) -> [Float] {
+        guard sourceRate > 0, targetRate > 0, sourceRate != targetRate,
+              let output = resampleCore(input, sourceRate: sourceRate, targetRate: targetRate,
+                                        radius: radius, beta: beta) else {
+            return input.map { Float($0) }
+        }
+        return output
+    }
+
+    /// 2 本の共通の中身。レートが同じかどうかは呼ぶ側が見る。radius・beta が正しくなければ nil。
+    private static func resampleCore<Sample: BinaryFloatingPoint>(_ input: [Sample],
+                                                                  sourceRate: Int,
+                                                                  targetRate: Int,
+                                                                  radius: Int?,
+                                                                  beta: Double?) -> [Float]? {
         let outputLength = max(1, Int(jsRound(Double(input.count) * Double(targetRate) / Double(sourceRate))))
         let bandLimit = targetRate < sourceRate ? Double(targetRate) / Double(sourceRate) : 1
         let cutoff = bandLimit * 0.95
@@ -461,7 +488,7 @@ enum FIRDesign {
         let attenuationDb = 100.0
         let kaiserBeta = beta ?? 0.1102 * (attenuationDb - 8.7)
         let support = radius ?? Int(((attenuationDb - 8) / (4.57 * transitionWidthRadians)).rounded(.up))
-        guard support >= 1, kaiserBeta.isFinite, kaiserBeta >= 0 else { return input }
+        guard support >= 1, kaiserBeta.isFinite, kaiserBeta >= 0 else { return nil }
         let normalizer = besselI0(kaiserBeta)
 
         let divisor = greatestCommonDivisor(sourceRate, targetRate)

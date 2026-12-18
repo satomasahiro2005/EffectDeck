@@ -123,3 +123,16 @@ under the MIT license or as public domain; `Licenses/stb_vorbis.LICENSE` has bot
 `Tools/gen_licenses.py` reads.
 
 Copyright (c) 2017 Sean Barrett
+
+## SADIE II
+
+Speaker Virtualizer places virtual speakers with head-related impulse responses from the
+SADIE II database (AudioLab, University of York). EffeTune selects five horizontal directions
+from the 48 kHz responses and quantizes them to 16 bits
+(`Vendor/effetune/js/speaker-virtualizer/hrir-data.generated.js`). `Tools/gen_speaker_virtualizer_hrir.py`
+copies that data unchanged to `Sources/EffeTuneLive/Resources/SpeakerVirtualizer/speaker-virtualizer-hrir.json`.
+
+Copyright 2018, University of York
+
+Apache License 2.0. The notice and the full text are in
+`Vendor/effetune/js/speaker-virtualizer/SADIE-II.NOTICE.txt`.

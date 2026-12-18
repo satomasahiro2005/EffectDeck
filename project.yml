@@ -527,6 +527,12 @@ targets:
       - path: Sources/EffeTuneLive/DSP/Designers/CrosstalkDesign.swift
       - path: Sources/EffeTuneLive/DSP/Designers/RoomEQDesign.swift
       - path: Sources/EffeTuneLive/DSP/Designers/RoomEQPreview.swift
+      # 2.23.0 の Speaker Virtualizer（SpeakerVirtualizerDesignTests）。頭の応答の JSON と見本も入れる。
+      - path: Sources/EffeTuneLive/DSP/Designers/SpeakerVirtualizerDesign.swift
+      - path: Sources/EffeTuneLive/Resources/SpeakerVirtualizer/speaker-virtualizer-hrir.json
+        buildPhase: resources
+      - path: Tests/Fixtures/Designers/speaker-virtualizer-golden.json
+        buildPhase: resources
       - path: Sources/EffeTuneLive/DSP/CrosstalkMeasurementCore.swift
       - path: Tests/Fixtures/Designers/designers-a-golden.json
         buildPhase: resources

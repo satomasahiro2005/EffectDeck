@@ -196,6 +196,9 @@ python3 Tools/gen_effect_presets.py 2>&1 | tail -1
 gen_ok "${PIPESTATUS[0]}" gen_effect_presets.py
 python3 Tools/gen_licenses.py 2>&1 | tail -1
 gen_ok "${PIPESTATUS[0]}" gen_licenses.py
+# Speaker Virtualizer（2.23.0）の頭の応答（SADIE II）。上流の JS から JSON を抜くだけ。
+python3 Tools/gen_speaker_virtualizer_hrir.py 2>&1 | tail -1
+gen_ok "${PIPESTATUS[0]}" gen_speaker_virtualizer_hrir.py
 
 echo "--- 解析のモデルを埋め込む ---"
 # upstream の tree_models/models.cmake と同じことをする。
