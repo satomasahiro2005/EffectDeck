@@ -82,7 +82,7 @@ enum FIRCrossoverDesignCore {
     /// design-core.js:4。20*log10(2) ＝ 1 オクターブぶんの dB。
     static let octaveDecibels = 20 * log10(2.0)
     /// design-core.js:5
-    static let allowedTaps: Set<Int> = [8192, 16384, 32768, 65536, 131072]
+    static let allowedTaps: Set<Int> = [512, 1024, 2048, 4096, 8192, 16384, 32768, 65536, 131072]
     /// design-core.js:6
     static let allowedSlopes: Set<Int> = [24, 48, 72, 96, 144, 192, 288, 384]
 
@@ -366,7 +366,7 @@ struct FIRCrossoverSettings: Equatable, Sendable {
     /// latencyMode の選択肢。params.json:9 と同じ並び。float で渡すのは**この添字**。
     static let latencyModeValues = [0, 128, 256, 512, 1024]
     /// 画面に出す taps の選択肢。fir_crossover.js:141。
-    static let tapChoices = [8192, 16384, 32768, 65536, 131072]
+    static let tapChoices = [512, 1024, 2048, 4096, 8192, 16384, 32768, 65536, 131072]
     /// 画面に出す傾きの選択肢。fir_crossover.js:4（負の値で持っている）。
     static let slopeChoices = [-24, -48, -72, -96, -144, -192, -288, -384]
 
