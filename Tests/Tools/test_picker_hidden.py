@@ -1,4 +1,4 @@
-"""SoundFont Player（2.17.0）と Live Audio Receive / Send（2.18.0）を一覧に出さず、
+"""SoundFont Player（2.17.0）と Live Audio Receive / Send（2.18.0）と Room Tuning Reverb（2.23.0）を一覧に出さず、
 SoundFont Player は音量の追従からも外していること。
 
 EffectPickerView は SwiftUI なので Linux では建てられない。ソースの字で見張る。
@@ -22,7 +22,7 @@ def swift_set(path, name):
 class PickerHiddenTests(unittest.TestCase):
     def test_picker_hides_exactly_these(self):
         hidden = swift_set("Sources/EffeTuneLive/Views/EffectPickerView.swift", "hiddenTypes")
-        self.assertEqual(hidden, {TYPE, "NetworkReceivePlugin", "NetworkSendPlugin"})
+        self.assertEqual(hidden, {TYPE, "NetworkReceivePlugin", "NetworkSendPlugin", "RoomTuningReverbPlugin"})
 
     def test_automation_excludes_both_soundfont_types(self):
         excluded = swift_set("Sources/EffeTuneLive/DSP/Automation.swift", "excludedTypes")
@@ -31,7 +31,7 @@ class PickerHiddenTests(unittest.TestCase):
 
     def test_catalog_still_has_it(self):
         catalog = (ROOT / "Sources/EffeTuneLive/Generated/EffectCatalog.swift").read_text("utf-8")
-        for t in (TYPE, "NetworkReceivePlugin", "NetworkSendPlugin"):
+        for t in (TYPE, "NetworkReceivePlugin", "NetworkSendPlugin", "RoomTuningReverbPlugin"):
             self.assertIn('type: "%s"' % t, catalog)
 
 
