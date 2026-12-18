@@ -181,6 +181,10 @@ CHAIN_UNSUPPORTED = {
     # 2.18.0。EffeTune どうしで音を送り合う位置の印。カーネルは素通しで、送り合う仕組みはこのアプリに無い。
     "NetworkReceivePlugin": "it marks where live audio from another EffeTune enters, which this app does not receive",
     "NetworkSendPlugin": "it marks where live audio is sent to another EffeTune, which this app does not send",
+    # 2.22.0。PC の Room Tuning が保存した部屋（測定と配置の計画）から残響を作る。部屋を作る仕組みがこのアプリに無い。
+    "RoomTuningReverbPlugin": "it needs a room saved by EffeTune's Room Tuning, which this app does not have",
+    # 2.23.0。頭と角度などの材料からアプリがフィルタを設計する（DesignParams.swift）。
+    "SpeakerVirtualizerPlugin": "its filter is designed in the app, not from the keys listed here",
 }
 
 # params.json の default と上流の JS の既定値が違うもの。(type, メンバ名) -> 既定値。

@@ -796,6 +796,46 @@ let ETEffectPresetList: [ETEffectPreset] = [
       {"ss":"Fast","sp":100,"ac":1.8,"xo":800,"rb":-5,"sw":90,"dd":70,"ad":75,"mx":82}
       """#),
     ETEffectPreset(
+      effect: "Swing",
+      presetId: "light-swing",
+      label: "Light Swing",
+      group: "",
+      json: #"""
+      {"am4":5,"am8":0,"am16":0}
+      """#),
+    ETEffectPreset(
+      effect: "Swing",
+      presetId: "double-time",
+      label: "Double Time",
+      group: "",
+      json: #"""
+      {"am4":0,"am8":9,"am16":0}
+      """#),
+    ETEffectPreset(
+      effect: "Swing",
+      presetId: "fine-swing",
+      label: "Fine Swing",
+      group: "",
+      json: #"""
+      {"am4":0,"am8":0,"am16":6}
+      """#),
+    ETEffectPreset(
+      effect: "Swing",
+      presetId: "compound-swing",
+      label: "Compound Swing",
+      group: "",
+      json: #"""
+      {"am4":7,"am8":4,"am16":2}
+      """#),
+    ETEffectPreset(
+      effect: "Swing",
+      presetId: "push-and-pull",
+      label: "Push and Pull",
+      group: "",
+      json: #"""
+      {"am4":8,"am8":-6,"am16":0}
+      """#),
+    ETEffectPreset(
       effect: "Wow Flutter",
       presetId: "warped-record",
       label: "Warped Record",

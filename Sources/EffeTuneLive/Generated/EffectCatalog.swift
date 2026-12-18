@@ -223,15 +223,16 @@ let ETCatalog: [ETEffect] = [
       name: "MultiChannel Panel",
       about: "Control panel for multiple channels",
       category: "basics",
-      paramsHash: 0x9d3d18b9,
-      floatCount: 79,
-      defaults: [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+      paramsHash: 0xd3e936c3,
+      floatCount: 95,
+      defaults: [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
       params: [
         ETParam(name: "mute", key: "m", label: "Mute", kind: .toggle, defaultValue: 0.0, offset: 0, count: 16),
         ETParam(name: "solo", key: "s", label: "Solo", kind: .toggle, defaultValue: 0.0, offset: 16, count: 16),
         ETParam(name: "volume", key: "v", label: "Vol", kind: .number(min: -20.0, max: 10.0, step: 0.1, unit: "dB", isInteger: false), defaultValue: 0.0, offset: 32, count: 16),
         ETParam(name: "delay", key: "d", label: "Delay", kind: .number(min: 0.0, max: 30.0, step: 0.01, unit: "ms", isInteger: false), defaultValue: 0.0, offset: 48, count: 16),
-        ETParam(name: "link", key: "l", label: "Link", kind: .toggle, defaultValue: 0.0, offset: 64, count: 15)
+        ETParam(name: "link", key: "l", label: "Link", kind: .toggle, defaultValue: 0.0, offset: 64, count: 15),
+        ETParam(name: "invertPolarity", key: "p", label: "Invert Polarity", kind: .toggle, defaultValue: 0.0, offset: 79, count: 16)
       ]),
     ETEffect(
       type: "MutePlugin",
@@ -854,7 +855,7 @@ let ETCatalog: [ETEffect] = [
         ETParam(name: "noiseReduction", key: "nr", label: "Noise Reduction", kind: .enumeration(["Off", "Dolby B", "Dolby C"]), defaultValue: 1.0, offset: 2, count: 1),
         ETParam(name: "bias", key: "bs", label: "Bias", kind: .number(min: -6.0, max: 6.0, step: 0.1, unit: "dB", isInteger: false), defaultValue: 0.0, offset: 3, count: 1),
         ETParam(name: "recordLevel", key: "rl", label: "Record Level", kind: .number(min: -12.0, max: 18.0, step: 0.1, unit: "dB", isInteger: false), defaultValue: 9.0, offset: 4, count: 1),
-        ETParam(name: "wowFlutter", key: "wf", label: "Wow/Flutter", kind: .number(min: 0.0, max: 1.0, step: 0.001, unit: "%", isInteger: false), defaultValue: 0.2, offset: 5, count: 1),
+        ETParam(name: "wowFlutter", key: "wf", label: "Wow/Flutter", kind: .number(min: 0.0, max: 3.0, step: 0.001, unit: "%", isInteger: false), defaultValue: 0.2, offset: 5, count: 1),
         ETParam(name: "hiss", key: "hs", label: "Hiss", kind: .number(min: -92.0, max: -42.0, step: 0.1, unit: "dB re 250 nWb/m", isInteger: false), defaultValue: -60.5, offset: 6, count: 1),
         ETParam(name: "dropouts", key: "dp", label: "Dropouts", kind: .number(min: 0.0, max: 20.0, step: 0.1, unit: "events/min", isInteger: false), defaultValue: 2.0, offset: 7, count: 1),
         ETParam(name: "azimuth", key: "az", label: "Azimuth", kind: .number(min: -6.0, max: 6.0, step: 0.1, unit: "arcmin", isInteger: false), defaultValue: 2.0, offset: 8, count: 1),
@@ -1254,14 +1255,27 @@ let ETCatalog: [ETEffect] = [
     ETEffect(
       type: "JustIntonationPlugin",
       name: "Just Intonation",
-      about: "Adjusts the pitch of notes toward just intonation for the selected key and mode",
+      about: "Adjusts the pitch of notes toward just intonation for the detected or selected key",
       category: "modulation",
-      paramsHash: 0xa30f649b,
+      paramsHash: 0x876d86d8,
       floatCount: 2,
-      defaults: [0.0, 0.0],
+      defaults: [0.0, 2.0],
       params: [
         ETParam(name: "key", key: "ky", label: "Key", kind: .enumeration(["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"]), defaultValue: 0.0, offset: 0, count: 1),
-        ETParam(name: "mode", key: "md", label: "Mode", kind: .enumeration(["Major", "Minor"]), defaultValue: 0.0, offset: 1, count: 1)
+        ETParam(name: "mode", key: "md", label: "Mode", kind: .enumeration(["Major", "Minor", "Auto"]), defaultValue: 2.0, offset: 1, count: 1)
+      ]),
+    ETEffect(
+      type: "ModeSwapPlugin",
+      name: "Mode Swap",
+      about: "Switches music between major and minor while keeping the same tonic",
+      category: "modulation",
+      paramsHash: 0x32caacff,
+      floatCount: 3,
+      defaults: [0.0, 0.0, 0.0],
+      params: [
+        ETParam(name: "inputMode", key: "im", label: "Input Mode", kind: .enumeration(["Auto", "Major", "Minor"]), defaultValue: 0.0, offset: 0, count: 1),
+        ETParam(name: "key", key: "ky", label: "Key", kind: .enumeration(["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"]), defaultValue: 0.0, offset: 1, count: 1),
+        ETParam(name: "minorScale", key: "ms", label: "Minor Scale", kind: .enumeration(["Natural", "Harmonic", "Melodic"]), defaultValue: 0.0, offset: 2, count: 1)
       ]),
     ETEffect(
       type: "PhaserPlugin",
@@ -1326,6 +1340,19 @@ let ETCatalog: [ETEffect] = [
         ETParam(name: "dopplerDepth", key: "dd", label: "Doppler Depth", kind: .number(min: 0.0, max: 100.0, step: 1.0, unit: "%", isInteger: true), defaultValue: 45.0, offset: 6, count: 1),
         ETParam(name: "amplitudeDepth", key: "ad", label: "Amplitude Depth", kind: .number(min: 0.0, max: 100.0, step: 1.0, unit: "%", isInteger: true), defaultValue: 55.0, offset: 7, count: 1),
         ETParam(name: "mix", key: "mx", label: "Mix", kind: .number(min: 0.0, max: 100.0, step: 1.0, unit: "%", isInteger: true), defaultValue: 70.0, offset: 8, count: 1)
+      ]),
+    ETEffect(
+      type: "SwingPlugin",
+      name: "Swing",
+      about: "Moves offbeats earlier or later while preserving pitch",
+      category: "modulation",
+      paramsHash: 0x378f6eda,
+      floatCount: 3,
+      defaults: [12.5, 0.0, 0.0],
+      params: [
+        ETParam(name: "quarterNote", key: "am4", label: "Quarter Note", kind: .number(min: -12.5, max: 12.5, step: 0.5, unit: "%", isInteger: false), defaultValue: 12.5, offset: 0, count: 1),
+        ETParam(name: "eighthNote", key: "am8", label: "Eighth Note", kind: .number(min: -12.5, max: 12.5, step: 0.5, unit: "%", isInteger: false), defaultValue: 0.0, offset: 1, count: 1),
+        ETParam(name: "sixteenthNote", key: "am16", label: "Sixteenth Note", kind: .number(min: -12.5, max: 12.5, step: 0.5, unit: "%", isInteger: false), defaultValue: 0.0, offset: 2, count: 1)
       ]),
     ETEffect(
       type: "TremoloPlugin",
@@ -1654,6 +1681,23 @@ let ETCatalog: [ETEffect] = [
         ETParam(name: "mix", key: "mx", label: "Mix", kind: .number(min: 0.0, max: 100.0, step: 1.0, unit: "%", isInteger: true), defaultValue: 16.0, offset: 8, count: 1)
       ]),
     ETEffect(
+      type: "RoomTuningReverbPlugin",
+      name: "Room Tuning Reverb",
+      about: "Adds the predicted reflections and reverb from a saved room",
+      category: "reverb",
+      paramsHash: 0x96be6b1a,
+      floatCount: 7,
+      defaults: [0.0, 1.0, 0.0, 0.0, 1.0, 0.0, 0.0],
+      params: [
+        ETParam(name: "dryLevel", key: "dl", label: "Dry Level", kind: .number(min: -96.0, max: 12.0, step: 0.1, unit: "dB", isInteger: false), defaultValue: 0.0, offset: 5, count: 1),
+        ETParam(name: "channelMode", key: "cm", label: "Channel Mode", kind: .enumeration(["auto", "mono", "indep", "true", "multi"]), defaultValue: 0.0, offset: 0, count: 1),
+        ETParam(name: "latency", key: "lt", label: "Latency", kind: .enumeration(["0", "128", "256", "512", "1024"]), defaultValue: 1.0, offset: 1, count: 1),
+        ETParam(name: "convRate", key: "cr", label: "Conv Rate", kind: .enumeration(["auto", "full", "half", "quarter"]), defaultValue: 0.0, offset: 2, count: 1),
+        ETParam(name: "wetLevel", key: "dw", label: "Wet Level", kind: .number(min: -96.0, max: 12.0, step: 0.1, unit: "dB", isInteger: false), defaultValue: 0.0, offset: 3, count: 1),
+        ETParam(name: "dryEnabled", key: "de", label: "Dry", kind: .toggle, defaultValue: 1.0, offset: 4, count: 1),
+        ETParam(name: "preDelay", key: "pd", label: "Pre Delay", kind: .number(min: 0.0, max: 500.0, step: 0.1, unit: "ms", isInteger: false), defaultValue: 0.0, offset: 6, count: 1)
+      ]),
+    ETEffect(
       type: "BandwidthExtenderPlugin",
       name: "Bandwidth Extender",
       about: "Generates plausible high-frequency content for bandwidth-limited audio",
@@ -1929,6 +1973,20 @@ let ETCatalog: [ETEffect] = [
         ETParam(name: "directMatrix", key: "dm", label: "Direct Matrix", kind: .number(min: -1.0, max: 1.0, step: 0.01, unit: "", isInteger: false), defaultValue: 1.0, offset: 8, count: 256, flatArrayKey: "dm"),
         ETParam(name: "diffuseMatrix", key: "fm", label: "Diffuse Matrix", kind: .number(min: -1.0, max: 1.0, step: 0.01, unit: "", isInteger: false), defaultValue: 1.0, offset: 264, count: 256, flatArrayKey: "fm"),
         ETParam(name: "residualMatrix", key: "rm", label: "Residual Matrix", kind: .number(min: -1.0, max: 1.0, step: 0.01, unit: "", isInteger: false), defaultValue: 1.0, offset: 520, count: 256, flatArrayKey: "rm")
+      ]),
+    ETEffect(
+      type: "SpeakerVirtualizerPlugin",
+      name: "Speaker Virtualizer",
+      about: "Places virtual stereo speakers in front of you for listening on headphones",
+      category: "spatial",
+      paramsHash: 0x3d9c1632,
+      floatCount: 4,
+      defaults: [1.0, 160.0, 100.0, 0.0],
+      params: [
+        ETParam(name: "strength", key: "st", label: "Strength", kind: .number(min: 0.0, max: 100.0, step: 1.0, unit: "%", isInteger: true), defaultValue: 100.0, offset: 2, count: 1),
+        ETParam(name: "outputGain", key: "og", label: "Output Gain", kind: .number(min: -24.0, max: 24.0, step: 0.1, unit: "dB", isInteger: false), defaultValue: 0.0, offset: 3, count: 1),
+        ETParam(name: "latencyMode", key: "lt", label: "Latency", kind: .enumeration(["0", "128", "256", "512", "1024"]), defaultValue: 1.0, offset: 0, count: 1),
+        ETParam(name: "filterDelaySamples", key: "fd", label: "Filter Delay Samples", kind: .number(min: 0.0, max: 65536.0, step: 0.0, unit: "", isInteger: true), defaultValue: 160.0, offset: 1, count: 1)
       ]),
     ETEffect(
       type: "StereoBlendPlugin",
