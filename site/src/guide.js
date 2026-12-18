@@ -237,9 +237,16 @@ export const GUIDE = {
           ["g-brir-10", "Wet Level raised, meters below clipping"],
         ] },
         { note: `${b("Dry")} adds the plain headphone sound back in. With a BRIR you only want the speakers, so it stays off.` },
+        { h: "Without a file: Speaker Virtualizer", id: "speaker-virtualizer" },
+        { p: `${b("Speaker Virtualizer")} does the same without a download. Instead of a measured room it uses responses measured at the ears of dummy heads and listeners, and places two speakers in front of you.` },
+        { ol: [
+          `Add ${b("Speaker Virtualizer")} to the chain (${b("Available Effects &rarr; Effects")}).`,
+          `Pick a ${b("Head")} and a ${b("Speaker Angle")}. The defaults, KU100 at 30&deg;, are a good start.`,
+          `Raise ${b("Room")} to put reflections and reverb around the speakers. ${b("Room Decay")} sets how long the room rings.`,
+        ] },
         { done: [
           "The music sits in front of you instead of between your ears.",
-          "Switching IR Reverb off and on makes the difference obvious.",
+          "Switching IR Reverb or Speaker Virtualizer off and on makes the difference obvious.",
         ] },
       ],
     },
