@@ -30,6 +30,18 @@ enum ETParamGate {
             return adaptiveDisabled(key: key, value: value)
         case "SFZNotePlayerPlugin":
             return sfzDisabled(key: key, value: value)
+        case "JustIntonationPlugin":
+            // key-mode-plugin.js の createUI の refresh。Mode が Auto（並びの 2）の間は Key を止める。
+            return key == "ky" && Int((value("md") ?? 2).rounded()) == 2
+        case "ModeSwapPlugin":
+            // 同じく Input Mode が Auto（0）の間は Key を止める。mode_swap.js の createUI は
+            // Input Mode が Minor（2）の間 Minor Scale も止める（短調から長調へ移すので使わない）。
+            let mode = Int((value("im") ?? 0).rounded())
+            switch key {
+            case "ky": return mode == 0
+            case "ms": return mode == 2
+            default: return false
+            }
         default:
             return false
         }

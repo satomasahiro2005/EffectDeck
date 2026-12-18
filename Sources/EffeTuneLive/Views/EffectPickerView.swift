@@ -145,7 +145,10 @@ struct EffectPickerView: View {
     /// SoundFont Note Player（SFZNotePlayerPlugin）は 2.13.0 の取り込みを入れたので出す。
     /// Live Audio Receive / Send（2.18.0）は EffeTune どうしで音を送り合う位置の印で、カーネルは何もしない。
     /// 送り合う仕組み（Network Output）がこちらに無いので出さない。鎖に居ても音は素通しする。
-    static let hiddenTypes: Set<String> = ["SoundFontPlayerPlugin", "NetworkReceivePlugin", "NetworkSendPlugin"]
+    /// Room Tuning Reverb（2.23.0）は PC の Room Tuning が保存した部屋から残響を作る。部屋を作る
+    /// 仕組みがこちらに無く、資産が届かないので、鎖に居ても Dry だけが通る。
+    static let hiddenTypes: Set<String> = ["SoundFontPlayerPlugin", "NetworkReceivePlugin", "NetworkSendPlugin",
+                                           "RoomTuningReverbPlugin"]
 
     /// 効果のカテゴリ。**Section の居る control も上流と同じく「Control」で並べる。**
     /// 一度「Grouping」と呼び替えて末尾に分けたが、EffeTune に慣れた人は Control の中を探す。

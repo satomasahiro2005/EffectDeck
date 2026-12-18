@@ -1,5 +1,5 @@
 //  MultiChannelPanelView.swift
-//  MultiChannel Panel。チャンネルごとのメーターと、Mute / Solo / Link / Volume / Delay。
+//  MultiChannel Panel。チャンネルごとのメーターと、Mute / Solo / 極性 / Link / Volume / Delay。
 //
 //  テレメトリ: ETFrameType.multiChannelLevels = 10、formatVersion 1
 //  （kernel.cpp:16-17 の kTapMultiChannelLevels / kTelemetryVersion、
@@ -177,6 +177,14 @@ struct MultiChannelPanelView: View {
             if let solo = param("solo") {
                 badgeButton("S", name: "Solo", on: isOn(solo.offset + channel)) {
                     apply(solo.offset, isOn(solo.offset + channel) ? 0 : 1, channel: channel)
+                }
+            }
+            // 極性はスピーカー 1 本ごとのもので、Link でつないでいても隣へ写さない
+            // （multi_channel_panel.js の _syncPhaseButton。2.23.0 で入った）。
+            if let polarity = param("invertPolarity") {
+                badgeButton("Ø", name: "Invert Polarity", on: isOn(polarity.offset + channel)) {
+                    dsp.setValue(isOn(polarity.offset + channel) ? 0 : 1, at: index,
+                                 offset: polarity.offset + channel)
                 }
             }
             if let link = param("link"), channel < link.count {

@@ -8,11 +8,8 @@ final class Upstream221Tests: XCTestCase {
         try XCTUnwrap(ETCatalog.first { $0.type == type }, "\(type) が目録に無い")
     }
 
-    func testCurrentCatalogAndSoundFontLayout() throws {
-        XCTAssertEqual(ETUpstreamVersion, "0.21.0")
-        XCTAssertEqual(ETUpstreamAppVersion, "2.21.0")
-        XCTAssertEqual(ETCatalog.count, 118)
-        XCTAssertEqual(ETCatalog.reduce(0) { $0 + $1.params.count }, 746)
+    /// 版と数の固定は Upstream223Tests へ移した。SoundFont Player の並びは 2.23.0 でも変わらない。
+    func testSoundFontLayout() throws {
         // SoundFont Player は一覧に出さない（2.18.0 の決定）。PC の鎖が読めるよう並びだけ追う。
         let s = try spec("SoundFontPlayerPlugin")
         XCTAssertEqual(s.paramsHash, 0x98b0761b)
@@ -28,16 +25,17 @@ final class Upstream221Tests: XCTestCase {
         let s = try spec("JustIntonationPlugin")
         XCTAssertEqual(s.name, "Just Intonation")
         XCTAssertEqual(s.category, "modulation")
-        XCTAssertEqual(s.paramsHash, 0xa30f649b)
+        // 2.23.0 で Mode に Auto が増え（並びの最後）、既定になった。
+        XCTAssertEqual(s.paramsHash, 0x876d86d8)
         XCTAssertEqual(s.floatCount, 2)
-        XCTAssertEqual(s.defaults, [0, 0])
+        XCTAssertEqual(s.defaults, [0, 2])
         XCTAssertEqual(s.params.map(\.key), ["ky", "md"])
         guard case .enumeration(let keys) = s.params[0].kind,
               case .enumeration(let modes) = s.params[1].kind else {
             return XCTFail("Key と Mode は選択肢")
         }
         XCTAssertEqual(keys, ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"])
-        XCTAssertEqual(modes, ["Major", "Minor"])
+        XCTAssertEqual(modes, ["Major", "Minor", "Auto"])
     }
 
     /// 上流は mono と stereo-pair しか受けない（just_intonation.js:15-19）。

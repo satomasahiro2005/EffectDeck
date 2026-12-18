@@ -48,9 +48,11 @@ final class EffectPresetTests: XCTestCase {
             XCTAssertNotNil(ETCatalog.first { $0.name == name }, "\(name) が catalog に無い")
         }
         // 数が変わったら、上流を進めたということ。意図した変更か確かめる。
-        XCTAssertEqual(names.count, 30)
+        // 30 → 31 は EffeTune 2.23.0 の Swing。
+        XCTAssertEqual(names.count, 31)
         // 167 → 170 は EffeTune 2.14.0 の Analog Meter の Custom の 3 件（Bouncy VU・Slow RMS・Fast Peak）。
-        XCTAssertEqual(ETEffectPresetList.count, 170)
+        // 170 → 175 は 2.23.0 の Swing の 5 件（Light Swing・Double Time・Fine Swing・Compound Swing・Push and Pull）。
+        XCTAssertEqual(ETEffectPresetList.count, 175)
     }
 
     /// 131 件の params が全部読めて、鍵が catalog に届いていること。

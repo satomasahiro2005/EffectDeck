@@ -270,11 +270,12 @@ final class RemoteProtocolTests: XCTestCase {
         // 公式 2.13.0 の効果の一覧は 113 個（カタログの 112 と Section）。2.14.0・2.15.0・2.16.0 も同じ 112 種。
         // 2.19.0 adds Headphone EQ and Distortion Correction: 117 kernels plus Section.
         // 2.21.0 adds Just Intonation: 118 kernels plus Section.
-        XCTAssertEqual(ETRemoteHostInfo.localEffectNames.count, 119)
+        // 2.23.0 adds Mode Swap, Swing, Room Tuning Reverb and Speaker Virtualizer: 122 kernels plus Section.
+        XCTAssertEqual(ETRemoteHostInfo.localEffectNames.count, 123)
         XCTAssertNil(official().mismatch(localDSP: ETUpstreamVersion,
                                          localEffects: ETRemoteHostInfo.localEffectNames,
                                          localApp: "2.13.0"))
-        XCTAssertEqual(ETUpstreamAppVersion, "2.21.0", "Vendor/effetune/package.json の版")
+        XCTAssertEqual(ETUpstreamAppVersion, "2.23.0", "Vendor/effetune/package.json の版")
     }
 
     func testOfficialHostOfAnotherAppVersionSaysSo() throws {

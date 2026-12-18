@@ -41,6 +41,8 @@ enum ETFrameType: UInt16 {
     case sfzScriptMessage   = 33
     /// 鍵盤スイッチ（2.17.0、版 1・32 バイト）。SFZ Note Player が毎回出す。SFZInstrumentDetails.swift。
     case sfzKeyswitches     = 34
+    /// Just Intonation と Mode Swap の調と遅延（2.23.0、版 1・12 バイト）。KeyModeView.swift。
+    case keyStatus          = 36
 }
 
 struct ETFrame {

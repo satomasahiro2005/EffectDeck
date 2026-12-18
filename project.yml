@@ -363,6 +363,8 @@ targets:
       - path: Sources/EffeTuneLive/DSP/RhythmAnalyzerModel.swift
       # 2.13.0 の Note Spectrogram の枠（版 5）の読み。Foundation だけ（Upstream213Tests）。
       - path: Sources/EffeTuneLive/DSP/NoteSpectrogramFrame.swift
+      # 2.23.0 の Just Intonation・Mode Swap の調と遅延の枠（版 1）。Foundation だけ（Upstream223Tests）。
+      - path: Sources/EffeTuneLive/DSP/KeyStatusFrame.swift
       # 2.13.0 の SFZ Note Player の取り込み（鍵の枠・共有のエラーと上限の型）。
       # Foundation だけ（SFZTests）。
       - path: Sources/EffeTuneLive/DSP/SFZVoiceFrame.swift
