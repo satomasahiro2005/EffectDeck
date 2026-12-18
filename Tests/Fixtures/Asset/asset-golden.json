@@ -2973,6 +2973,6 @@
  ],
  "upstream": {
   "js/ir-library/ir-asset-payload.js": "34cbab2b65ec651b5f36eb11bbc9f42d9fc78a2fd09753f6b182066894497fe5",
-  "js/ir-library/ir-plugin-contract.js": "e890f8d346faf1a25c8d0178dc52d2bb66d6b84e226a129f9409387d95c7857d"
+  "js/ir-library/ir-plugin-contract.js": "c7d1aa3bc60e5f7fde7cf8c7d85295d2b616f7153c304a024e6cf25d37a686a1"
  }
 }
