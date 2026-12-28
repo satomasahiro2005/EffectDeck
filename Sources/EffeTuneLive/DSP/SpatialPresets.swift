@@ -26,7 +26,80 @@ enum ETSpatialPresets {
         make("5.1 Wide", wide: true, height: false),
         make("7.1.4", wide: false, height: true),
         make("7.1.4 Wide", wide: true, height: true),
+        stage("Club Stage", stay: 0.35, cross: 0.2, send: [0.5, 0.45, 0.5, 0.4], halls: [
+            Hall(time: 1.7, wait: 14, base: 13, spread: 6, damp: 4.5, lowCut: 150, wet: 48),
+            Hall(time: 1.9, wait: 34, base: 17, spread: 7, damp: 5, lowCut: 160, wet: 48),
+            Hall(time: 1.6, wait: 11, base: 12, spread: 5, damp: 4.5, lowCut: 220, wet: 40),
+            Hall(time: 1.8, wait: 26, base: 16, spread: 6, damp: 5, lowCut: 220, wet: 40),
+        ]),
+        stage("Arena Stage", stay: 0.3, cross: 0.25, send: [0.5, 0.55, 0.4, 0.45], halls: [
+            Hall(time: 4.2, wait: 36, base: 38, spread: 14, damp: 4.5, lowCut: 140, wet: 46),
+            Hall(time: 5, wait: 88, base: 52, spread: 18, damp: 5, lowCut: 150, wet: 58),
+            Hall(time: 4.4, wait: 48, base: 42, spread: 14, damp: 4.5, lowCut: 200, wet: 40),
+            Hall(time: 5, wait: 96, base: 56, spread: 18, damp: 5.2, lowCut: 200, wet: 46),
+        ]),
     ]
+
+    /// 会場の 1 方向ぶんの響き（FDN Reverb）。
+    private struct Hall {
+        let time, wait, base, spread, damp, lowCut, wet: Double
+    }
+
+    /// ライブ会場。音は正面のステージからだけ出し、横・後ろ・上には響きだけを返す。
+    ///
+    /// Spatial Mapper が前の音を横・後ろ・上へも送り、その 4 組を FDN Reverb が響き 100% に
+    /// 替える（元の音が横から直に聞こえると、ステージの位置が崩れる）。壁の遠い所ほど遅らせる。
+    ///
+    /// 実際の処理を手元で回して測った値（2026-12-28。前の音に対する響きの合計 / 残響の長さ /
+    /// 後ろの壁から返るまで）: Club -4.4dB / 0.8〜1.1 秒 / 49ms、Arena -3.4dB / 2.3〜2.9 秒 / 138ms。
+    /// 残響の長さが time より短いのは、高い所が damp で先に減るため。
+    private static func stage(_ name: String, stay: Double, cross: Double, send: [Double],
+                              halls: [Hall]) -> ETSystemPreset {
+        let front: [Int: (Double, Double)] = [0: (0.85, -0.15), 1: (-0.15, 0.85), 2: (0.5, 0.5)]
+        var direct = front
+        var diffuse: [Int: (Double, Double)] = [0: (stay, 0), 1: (0, stay)]
+        for (i, left) in [4, 6, 8, 10].enumerated() {
+            direct[left] = (send[i], send[i] * cross)
+            direct[left + 1] = (send[i] * cross, send[i])
+            diffuse[left] = (0.9, 0)
+            diffuse[left + 1] = (0, 0.9)
+        }
+        // 会場の拡声器らしく、低い所を持ち上げる。足した分と響きの分は先に下げておく。
+        var chain: [[String: Any]] = [
+            ["name": "Volume", "enabled": true, "parameters": ["vl": -4]],
+            ["name": "5Band PEQ", "enabled": true, "parameters": [
+                "f0": 80, "g0": 3.5, "q0": 0.7, "t0": "ls", "e0": true,
+                "f1": 300, "g1": -1.5, "q1": 0.9, "t1": "pk", "e1": true,
+                "f2": 1000, "g2": 0, "q2": 1, "t2": "pk", "e2": true,
+                "f3": 3200, "g3": 1.5, "q3": 0.9, "t3": "pk", "e3": true,
+                "f4": 10000, "g4": -1, "q4": 0.7, "t4": "hs", "e4": true,
+            ] as [String: Any]],
+            mapper(directness: 90, direct: direct, diffuse: diffuse, residual: direct),
+        ]
+        for (channel, hall) in zip(["56", "78", "910", "1112"], halls) {
+            chain.append(["name": "FDN Reverb", "enabled": true, "channel": channel, "parameters": [
+                "rt": hall.time, "dt": 8, "pd": hall.wait, "bd": hall.base, "ds": hall.spread,
+                "hd": hall.damp, "lc": hall.lowCut, "md": 3, "mr": 0.3, "df": 100,
+                "wm": hall.wet, "dm": 0, "sw": 100,
+            ] as [String: Any]])
+        }
+        return preset(name, chain)
+    }
+
+    private static func mapper(directness: Double, direct: [Int: (Double, Double)],
+                               diffuse: [Int: (Double, Double)],
+                               residual: [Int: (Double, Double)]) -> [String: Any] {
+        ["name": "Spatial Mapper", "enabled": true, "channel": "A", "parameters": [
+            "ic": 2, "bd": "32", "dr": directness, "sp": 0, "de": 100, "ph": 20, "ts": 55, "ep": false,
+            "dm": matrix(direct), "fm": matrix(diffuse), "rm": matrix(residual),
+        ] as [String: Any]]
+    }
+
+    private static func preset(_ name: String, _ chain: [[String: Any]]) -> ETSystemPreset {
+        let data = try? JSONSerialization.data(withJSONObject: ["pipeline": chain])
+        return ETSystemPreset(category: category, name: name, effectCount: chain.count,
+                              json: data.flatMap { String(data: $0, encoding: .utf8) } ?? "{}")
+    }
 
     private static func make(_ name: String, wide: Bool, height: Bool) -> ETSystemPreset {
         // 出力の番号（0 始まり）→ (L から, R から)
@@ -51,22 +124,14 @@ enum ETSpatialPresets {
             residual[left + 1] = (-sides[i], sides[i])
         }
 
-        var chain: [[String: Any]] = [[
-            "name": "Spatial Mapper", "enabled": true, "channel": "A",
-            "parameters": [
-                "ic": 2, "bd": "32", "dr": 90, "sp": 0, "de": 100, "ph": 20, "ts": 55, "ep": false,
-                "dm": matrix(direct), "fm": matrix(diffuse), "rm": matrix(residual),
-            ] as [String: Any],
-        ]]
+        var chain = [mapper(directness: 90, direct: direct, diffuse: diffuse, residual: residual)]
         let delays: [(String, Double)] = height
             ? [("56", 9), ("78", 17), ("910", 6), ("1112", 23)] : [("56", 12)]
         for (channel, ms) in delays {
             chain.append(["name": "Time Alignment", "enabled": true, "channel": channel,
                           "parameters": ["dl": ms]])
         }
-        let data = try? JSONSerialization.data(withJSONObject: ["pipeline": chain])
-        return ETSystemPreset(category: category, name: name, effectCount: chain.count,
-                              json: data.flatMap { String(data: $0, encoding: .utf8) } ?? "{}")
+        return preset(name, chain)
     }
 
     /// 16×16。行が出力、列が入力。
