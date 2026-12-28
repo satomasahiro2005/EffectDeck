@@ -32,13 +32,7 @@ enum ETSpatialPresets {
             Hall(time: 1.6, wait: 11, base: 12, spread: 5, damp: 4.5, lowCut: 220, wet: 40),
             Hall(time: 1.8, wait: 26, base: 16, spread: 6, damp: 5, lowCut: 220, wet: 40),
         ]),
-        stage("Arena Stage", stay: 0.3, cross: 0.25, send: [0.5, 0.55, 0.4, 0.45], halls: [
-            Hall(time: 4.2, wait: 36, base: 38, spread: 14, damp: 4.5, lowCut: 140, wet: 46),
-            Hall(time: 5, wait: 88, base: 52, spread: 18, damp: 5, lowCut: 150, wet: 58),
-            Hall(time: 4.4, wait: 48, base: 42, spread: 14, damp: 4.5, lowCut: 200, wet: 40),
-            Hall(time: 5, wait: 96, base: 56, spread: 18, damp: 5.2, lowCut: 200, wet: 46),
-        ]),
-        stage("Arena Stage Natural", stay: 0.35, cross: 0.1, send: [0.4, 0.42, 0.32, 0.34], ambience: 1, halls: [
+        stage("Arena Stage", stay: 0.35, cross: 0.1, send: [0.4, 0.42, 0.32, 0.34], ambience: 1, halls: [
             Hall(time: 4.4, wait: 30, base: 29, spread: 23, damp: 4.5, lowCut: 140, wet: 38,
                  drift: 5, width: 200, scatter: 0.35),
             Hall(time: 5, wait: 84, base: 41, spread: 25, damp: 5, lowCut: 150, wet: 42,
@@ -65,12 +59,13 @@ enum ETSpatialPresets {
     /// 替える（元の音が横から直に聞こえると、ステージの位置が崩れる）。壁の遠い所ほど遅らせる。
     ///
     /// 実際の処理を手元で回して測った値（2026-12-28。前の音に対する響きの合計 / 残響の長さ /
-    /// 後ろの壁から返るまで）: Club -4.4dB / 0.8〜1.1 秒 / 49ms、Arena -3.4dB / 2.3〜2.9 秒 / 138ms。
+    /// 後ろの壁から返るまで）: Club -4.4dB / 0.8〜1.1 秒 / 49ms、Arena -6.0dB / 2.5〜2.9 秒 / 135ms。
     /// 残響の長さが time より短いのは、高い所が damp で先に減るため。
     ///
-    /// Arena Stage は反射がまばらに始まり、なめらかになるまで後ろで 0.26 秒かかる。効きが
-    /// 分かりやすいのでこのまま残し、Natural を別に置く。Natural は短い響きを前段に挟んで
-    /// 0.05〜0.07 秒でなめらかにし、左右の響きを似せず（相関 0.79 → 0.36）、量も 2.5dB ほど少ない。
+    /// Arena は横と後ろに短い響き（scatter）を前段で挟む。FDN Reverb 1 段だけで広い会場を作ると
+    /// 反射がまばらに始まり、なめらかになるまで 0.26 秒かかって響きが浮いて聞こえた。挟むと
+    /// 0.05〜0.07 秒。Stereo Width は 200 にする（100 だと左右の響きの相関が 0.79、200 で 0.36）。
+    /// 1 段の版と聴き比べて、こちらだけを残した（2026-12-28、本人）。
     private static func stage(_ name: String, stay: Double, cross: Double, send: [Double],
                               ambience: Double = 0.9, halls: [Hall]) -> ETSystemPreset {
         let front: [Int: (Double, Double)] = [0: (0.85, -0.15), 1: (-0.15, 0.85), 2: (0.5, 0.5)]
