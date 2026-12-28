@@ -38,11 +38,25 @@ enum ETSpatialPresets {
             Hall(time: 4.4, wait: 48, base: 42, spread: 14, damp: 4.5, lowCut: 200, wet: 40),
             Hall(time: 5, wait: 96, base: 56, spread: 18, damp: 5.2, lowCut: 200, wet: 46),
         ]),
+        stage("Arena Stage Natural", stay: 0.35, cross: 0.1, send: [0.4, 0.42, 0.32, 0.34], ambience: 1, halls: [
+            Hall(time: 4.4, wait: 30, base: 29, spread: 23, damp: 4.5, lowCut: 140, wet: 38,
+                 drift: 5, width: 200, scatter: 0.35),
+            Hall(time: 5, wait: 84, base: 41, spread: 25, damp: 5, lowCut: 150, wet: 42,
+                 drift: 5, width: 200, scatter: 0.35),
+            Hall(time: 4.2, wait: 44, base: 17, spread: 18, damp: 4.5, lowCut: 200, wet: 33,
+                 drift: 6, width: 200),
+            Hall(time: 4.8, wait: 92, base: 19, spread: 21, damp: 5.2, lowCut: 200, wet: 35,
+                 drift: 6, width: 200),
+        ]),
     ]
 
     /// 会場の 1 方向ぶんの響き（FDN Reverb）。
     private struct Hall {
         let time, wait, base, spread, damp, lowCut, wet: Double
+        var drift = 3.0
+        var width = 100.0
+        /// 前段で反射を細かく散らす響きの長さ（秒）。0 は置かない。
+        var scatter = 0.0
     }
 
     /// ライブ会場。音は正面のステージからだけ出し、横・後ろ・上には響きだけを返す。
@@ -53,16 +67,20 @@ enum ETSpatialPresets {
     /// 実際の処理を手元で回して測った値（2026-12-28。前の音に対する響きの合計 / 残響の長さ /
     /// 後ろの壁から返るまで）: Club -4.4dB / 0.8〜1.1 秒 / 49ms、Arena -3.4dB / 2.3〜2.9 秒 / 138ms。
     /// 残響の長さが time より短いのは、高い所が damp で先に減るため。
+    ///
+    /// Arena Stage は反射がまばらに始まり、なめらかになるまで後ろで 0.26 秒かかる。効きが
+    /// 分かりやすいのでこのまま残し、Natural を別に置く。Natural は短い響きを前段に挟んで
+    /// 0.05〜0.07 秒でなめらかにし、左右の響きを似せず（相関 0.79 → 0.36）、量も 2.5dB ほど少ない。
     private static func stage(_ name: String, stay: Double, cross: Double, send: [Double],
-                              halls: [Hall]) -> ETSystemPreset {
+                              ambience: Double = 0.9, halls: [Hall]) -> ETSystemPreset {
         let front: [Int: (Double, Double)] = [0: (0.85, -0.15), 1: (-0.15, 0.85), 2: (0.5, 0.5)]
         var direct = front
         var diffuse: [Int: (Double, Double)] = [0: (stay, 0), 1: (0, stay)]
         for (i, left) in [4, 6, 8, 10].enumerated() {
             direct[left] = (send[i], send[i] * cross)
             direct[left + 1] = (send[i] * cross, send[i])
-            diffuse[left] = (0.9, 0)
-            diffuse[left + 1] = (0, 0.9)
+            diffuse[left] = (ambience, 0)
+            diffuse[left + 1] = (0, ambience)
         }
         // 会場の拡声器らしく、低い所を持ち上げる。足した分と響きの分は先に下げておく。
         var chain: [[String: Any]] = [
@@ -77,10 +95,16 @@ enum ETSpatialPresets {
             mapper(directness: 90, direct: direct, diffuse: diffuse, residual: direct),
         ]
         for (channel, hall) in zip(["56", "78", "910", "1112"], halls) {
+            if hall.scatter > 0 {
+                chain.append(["name": "FDN Reverb", "enabled": true, "channel": channel, "parameters": [
+                    "rt": hall.scatter, "dt": 8, "pd": 0, "bd": 12.7, "ds": 11.3, "hd": 1.5, "lc": 60,
+                    "md": 2, "mr": 0.47, "df": 100, "wm": 100, "dm": 0, "sw": 200,
+                ] as [String: Any]])
+            }
             chain.append(["name": "FDN Reverb", "enabled": true, "channel": channel, "parameters": [
                 "rt": hall.time, "dt": 8, "pd": hall.wait, "bd": hall.base, "ds": hall.spread,
-                "hd": hall.damp, "lc": hall.lowCut, "md": 3, "mr": 0.3, "df": 100,
-                "wm": hall.wet, "dm": 0, "sw": 100,
+                "hd": hall.damp, "lc": hall.lowCut, "md": hall.drift, "mr": hall.scatter > 0 ? 0.23 : 0.3, "df": 100,
+                "wm": hall.wet, "dm": 0, "sw": hall.width,
             ] as [String: Any]])
         }
         return preset(name, chain)
