@@ -38,8 +38,20 @@ enum ETSpatialTest {
         }
     }
 
+    /// iOS へ 1 回に渡す長さ。iOS は受け取ったものを 8 個ほどしか再生待ちに並べないので、
+    /// 5ms だと 40ms 分しか溜まらず、補充が少し遅れるだけで途切れる（2026-12-28 実機）。
+    enum Block: Int, CaseIterable, Identifiable {
+        case ms5 = 1, ms20 = 4, ms40 = 8
+        var id: Int { rawValue }
+        var label: String { "\(rawValue * 5) ms" }
+    }
+
     private static var d: UserDefaults { .standard }
 
+    static var block: Block {
+        get { Block(rawValue: d.integer(forKey: "test.spatial.block")) ?? .ms20 }
+        set { d.set(newValue.rawValue, forKey: "test.spatial.block") }
+    }
     static var layout: Layout {
         get { Layout(rawValue: d.string(forKey: "test.spatial.layout") ?? "") ?? .surround51 }
         set { d.set(newValue.rawValue, forKey: "test.spatial.layout") }
@@ -92,7 +104,8 @@ final class ETSpatialOutput: @unchecked Sendable {
         var error = ""
     }
 
-    private static let chunk = 240          // 48kHz で 5ms
+    private static let chunk = 240          // 鎖を回す単位。48kHz で 5ms
+    private static let maxBlocks = 8
     /// 受信の輪に溜めておく量（フレーム、48kHz で 64ms）。
     static let inputTarget: UInt32 = 3072
 
@@ -133,6 +146,9 @@ final class ETSpatialOutput: @unchecked Sendable {
         var errMin = 0.0, errMax = 0.0
         var leadMin = 1.0e9
         var notReady = 0, snaps = 0
+        /// チャンネルごとの二乗和と、足したフレーム数（左右の片寄りを見る）。
+        var power = [Double](repeating: 0, count: 12)
+        var frames = 0
     }
     private var clockSince = 0.0
     private var lastPump = 0.0
@@ -161,12 +177,12 @@ final class ETSpatialOutput: @unchecked Sendable {
             formatDescriptionOut: &made) == noErr, let made else { return nil }
         format = made
 
-        let count = Self.chunk * channels
+        let count = Self.chunk * Self.maxBlocks * channels
         samples = .allocate(capacity: count)
         samples.initialize(repeating: 0, count: count)
         list = AudioBufferList.allocate(maximumBuffers: 1)
         list[0] = AudioBuffer(mNumberChannels: UInt32(channels),
-                              mDataByteSize: UInt32(count * MemoryLayout<Float>.size),
+                              mDataByteSize: UInt32(Self.chunk * channels * MemoryLayout<Float>.size),
                               mData: UnsafeMutableRawPointer(samples))
     }
 
@@ -334,19 +350,34 @@ final class ETSpatialOutput: @unchecked Sendable {
             r.errMin * 1000, r.errMax * 1000, r.leadMin * 1000, (now - startHost - clockSeen) * 1000,
             r.notReady, r.snaps, ETLinkReceiver.shared.bufferedFrames,
             ETLinkReceiver.starveCount, ETLinkReceiver.trimCount)
-        log.notice("\(line, privacy: .public)")
+        let n = Double(max(1, r.frames))
+        let levels = (0..<channels).map { String(format: "%.1f", 10 * log10(r.power[$0] / n + 1e-12)) }
+            .joined(separator: " ")
+        log.notice("\(line, privacy: .public) block=\(ETSpatialTest.block.rawValue * 5) lv=[\(levels, privacy: .public)]")
         report = Report()
         report.at = now
     }
 
     private func enqueue(silent: Bool) -> Bool {
-        let bytes = Self.chunk * channels * MemoryLayout<Float>.size
-        list[0].mDataByteSize = UInt32(bytes)
+        let blocks = min(Self.maxBlocks, max(1, ETSpatialTest.block.rawValue))
+        let frames = Self.chunk * blocks
+        let bytes = frames * channels * MemoryLayout<Float>.size
         if silent {
-            samples.update(repeating: 0, count: Self.chunk * channels)
+            samples.update(repeating: 0, count: frames * channels)
         } else {
-            render(UInt32(Self.chunk), list.unsafeMutablePointer)
-            if testTone { writeTone() }
+            for i in 0..<blocks {
+                let at = samples + i * Self.chunk * channels
+                list[0].mData = UnsafeMutableRawPointer(at)
+                list[0].mDataByteSize = UInt32(Self.chunk * channels * MemoryLayout<Float>.size)
+                render(UInt32(Self.chunk), list.unsafeMutablePointer)
+                if testTone { writeTone(at) }
+            }
+            for ch in 0..<channels {
+                var sum: Float = 0
+                for i in 0..<frames { let v = samples[i * channels + ch]; sum += v * v }
+                report.power[ch] += Double(sum)
+            }
+            report.frames += frames
         }
 
         var block: CMBlockBuffer?
@@ -361,17 +392,17 @@ final class ETSpatialOutput: @unchecked Sendable {
         var sample: CMSampleBuffer?
         guard CMAudioSampleBufferCreateReadyWithPacketDescriptions(
             allocator: kCFAllocatorDefault, dataBuffer: block, formatDescription: format,
-            sampleCount: Self.chunk,
+            sampleCount: frames,
             presentationTimeStamp: CMTime(value: queued, timescale: CMTimeScale(sampleRate)),
             packetDescriptions: nil, sampleBufferOut: &sample) == noErr, let sample
         else { return false }
         renderer.enqueue(sample)
-        queued += Int64(Self.chunk)
+        queued += Int64(frames)
         return true
     }
 
     /// 切れ目を作らない。次の場所へは 10ms で重ねて移る（途切れと聞き分けるため）。
-    private func writeTone() {
+    private func writeTone(_ out: UnsafeMutablePointer<Float>) {
         let order = layout.tour
         let step = Int(sampleRate)
         for i in 0..<Self.chunk {
@@ -383,7 +414,7 @@ final class ETSpatialOutput: @unchecked Sendable {
             let value = (Float(noise) / Float(UInt32.max) * 2 - 1) * 0.12
             let enter = min(1, Float(position) / 480)
             for c in 0..<channels {
-                samples[i * channels + c] = c == lane ? value * enter
+                out[i * channels + c] = c == lane ? value * enter
                     : c == before ? value * (1 - enter) : 0
             }
             toneFrame += 1

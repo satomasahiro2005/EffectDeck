@@ -339,6 +339,7 @@ private struct SpatialTestSection: View {
     @State private var on = ETSpatialTest.enabled
     @State private var margin = ETSpatialTest.margin
     @State private var layout = ETSpatialTest.layout
+    @State private var block = ETSpatialTest.block
     @State private var tone = false
 
     var body: some View {
@@ -354,6 +355,9 @@ private struct SpatialTestSection: View {
             ETSegmentedChoice(title: "Extra buffer", values: ETSpatialTest.Margin.allCases,
                               label: \.label, selection: $margin)
                 .onChange(of: margin) { _, v in ETSpatialTest.margin = v }
+            ETSegmentedChoice(title: "Block size", values: ETSpatialTest.Block.allCases,
+                              label: \.label, selection: $block)
+                .onChange(of: block) { _, v in ETSpatialTest.block = v }
             TimelineView(.periodic(from: .now, by: 0.5)) { _ in
                 VStack(spacing: 4) {
                     ForEach(io.spatialReport, id: \.0) { row in
