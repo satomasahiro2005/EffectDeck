@@ -99,6 +99,16 @@ final class RemoteFileTests: XCTestCase {
         XCTAssertEqual(ETRemoteFile.address(from: raw)?.absoluteString, raw)
     }
 
+    /// 取りに行く先が無いものは断る。`http://[]` は毎晩のファジングが見つけた。
+    func testLinksWithoutAHostAreRefused() {
+        for text in ["http://[]", "https:///blob/x", "https://", "http://", "https://?a=b", "https://#x"] {
+            XCTAssertNil(ETRemoteFile.address(from: text), text)
+        }
+        XCTAssertEqual(ETRemoteFile.address(from: "http://[::1]/a.jsfx")?.absoluteString, "http://[::1]/a.jsfx")
+        XCTAssertEqual(ETRemoteFile.address(from: "https://example.org/a.jsfx")?.absoluteString,
+                       "https://example.org/a.jsfx")
+    }
+
     func testGitHubBlobBecomesRaw() {
         XCTAssertEqual(ETRemoteFile.address(from: "https://github.com/u/r/blob/main/fx/a.jsfx?plain=1")?.absoluteString,
                        "https://raw.githubusercontent.com/u/r/main/fx/a.jsfx")

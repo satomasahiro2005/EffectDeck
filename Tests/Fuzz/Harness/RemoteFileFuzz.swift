@@ -21,12 +21,7 @@ enum RemoteFileFuzz {
         if let url = ETRemoteFile.address(from: text) {
             let scheme = url.scheme?.lowercased()
             Fuzz.oracle(scheme == "http" || scheme == "https", "読み替えた先の scheme: \(url.absoluteString)")
-            // **既知（報告済み・未修正）:** host が空のリンク（`https:///blob/x`）を address(from:) が通す。
-            // URLComponents の host は nil でなく "" なので guard を抜ける。落ちはせず、download が網の
-            // 失敗で断る（「リンクに見えない」とは言わない）。ETRemoteFile.swift は P-Share の持ち物なので
-            // ここでは直さない。直ったらこの例外を外す。
-            let emptyHost = URLComponents(string: text.trimmingCharacters(in: .whitespacesAndNewlines))?.host == ""
-            Fuzz.oracle(url.host.map { !$0.isEmpty } ?? false || emptyHost,
+            Fuzz.oracle(url.host.map { !$0.isEmpty } ?? false,
                         "読み替えた先に host が無い: \(url.absoluteString)")
             // gist の画面から読み替えた API は /gists/<id> で、id は空でない。
             // **貼られた api.github.com はそのまま通す（設計どおり）ので見ない。**`https://api.github.com/gists/`

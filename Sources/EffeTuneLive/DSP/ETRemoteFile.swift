@@ -53,7 +53,9 @@ enum ETRemoteFile {
         guard var comps = URLComponents(string: trimmed),
               let scheme = comps.scheme?.lowercased(),
               scheme == "http" || scheme == "https",
-              let host = comps.host?.lowercased() else { return nil }
+              // **組んだ URL の側で見る。**comps.host は空のとき nil でなく "" で（`https:///x`）、
+              // `http://[]` では "[]" になる。どちらも取りに行く先が無い。
+              let host = comps.url?.host?.lowercased(), !host.isEmpty else { return nil }
 
         let parts = comps.path.split(separator: "/", omittingEmptySubsequences: true).map(String.init)
 
