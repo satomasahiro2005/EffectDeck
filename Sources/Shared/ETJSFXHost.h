@@ -74,6 +74,8 @@ int32_t ETJSFX_EELExecutor(const ETJSFX *host);
 bool ETJSFX_ConsumeLatencyChange(ETJSFX *host);
 bool ETJSFX_ConsumeSliderChange(ETJSFX *host);
 bool ETJSFX_HasGFX(const ETJSFX *host);
+/// スクリプトが書いた out_pin の数。書いていなければ 2（ysfx の既定）。
+uint32_t ETJSFX_OutputCount(ETJSFX *host);
 bool ETJSFX_GFXWantsRetina(ETJSFX *host);
 void ETJSFX_PreferredGFXSize(ETJSFX *host, uint32_t *width, uint32_t *height);
 uint32_t ETJSFX_GFXFrameRate(ETJSFX *host);

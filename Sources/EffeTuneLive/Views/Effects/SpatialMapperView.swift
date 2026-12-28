@@ -33,7 +33,7 @@ struct SpatialMapperView: View {
                 get: { shownOutput },
                 set: { output = $0 }
             ), in: 0...(outputCount - 1)) {
-                Text("Output \(shownOutput + 1)").etFont(size: 14)
+                Text(outputName).etFont(size: 14)
             }
             if let matrix = node.spec.params.first(where: { $0.key == component }) {
                 ForEach(0..<inputCount, id: \.self) { input in
@@ -57,8 +57,20 @@ struct SpatialMapperView: View {
     }
 
     /// 段が受け取る幅。1〜16。
+    private var width: Int { min(16, max(1, EffeTuneDSP.routedChannels(of: node))) }
+
+    /// 選べる出力の数。**All なら 2ch の出力でも 7.1.4 まで選べる。**3 本目より先へ配ると、
+    /// そこでサラウンドに切り替わる（ETSurround）。
     private var outputCount: Int {
-        min(16, max(1, EffeTuneDSP.routedChannels(of: node)))
+        node.channelSpec == -2 && width == 2 ? ETSurroundLayout.height714.channels : width
+    }
+
+    /// サラウンドで使う場所の名前を番号に添える（Matrix の見出しと同じ形）。
+    private var outputName: String {
+        let places = (dsp.surround ?? .height714).places
+        guard node.channelSpec == -2, width == 2 || dsp.surround != nil,
+              places.indices.contains(shownOutput) else { return "Output \(shownOutput + 1)" }
+        return "Output \(shownOutput + 1) \(places[shownOutput])"
     }
 
     /// 選んでいた出力が幅の外へ出たら、端に寄せて見せる。**選択そのものは残す。**
@@ -69,8 +81,8 @@ struct SpatialMapperView: View {
 
     private var inputCount: Int {
         guard let param = node.spec.params.first(where: { $0.key == "ic" }) else {
-            return min(2, outputCount)
+            return min(2, width)
         }
-        return min(outputCount, min(16, max(1, Int(node.values[param.offset]))))
+        return min(width, min(16, max(1, Int(node.values[param.offset]))))
     }
 }

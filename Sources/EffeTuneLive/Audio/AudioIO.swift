@@ -163,6 +163,8 @@ final class AudioIO: ObservableObject {
     /// 作り直せるように let ではなく var。
     private var engine = AVAudioEngine()
     private var node: AVAudioSourceNode?
+    /// いまの engine で、mixer から出力へつないである本数。
+    private var mixerOutputs = 2
     /// 多チャンネルを畳まずに iOS へ渡す出口。立っている間は engine を回さない。
     private(set) var spatial: ETSpatialOutput?
     private var render: RenderState?
@@ -297,7 +299,9 @@ final class AudioIO: ObservableObject {
     /// 鎖が使う並び。**PC の鎖を編集している間は、いまのまま動かさない**（鳴っているのは PC）。
     private var wantedLayout: ETSurroundLayout? {
         guard !RemoteMirror.shared.isRemote else { return plan.layout }
-        return ETSurround.layout(of: EffeTuneDSP.shared.chain, current: running ? plan.layout : nil)
+        return ETSurround.layout(of: EffeTuneDSP.shared.chain, current: running ? plan.layout : nil) {
+            ETJSFXHost.shared.outputCount(instanceID: $0.externalInstanceID)
+        }
     }
 
     private func wantedPlan(_ session: AVAudioSession) -> ETOutputPlan {
@@ -437,6 +441,7 @@ final class AudioIO: ObservableObject {
         // 中断を解き、次の followPeer ですぐ試せるよう lastStartAttempt も 0 に戻す。
         lifecycle.mediaServicesReset()
         engine = AVAudioEngine()
+        mixerOutputs = 2
         node = nil
         // ロック画面の割り当ても作り直す（wired が立っていれば有効化だけ）。
         NowPlaying.start { on in EffeTuneDSP.shared.bypass = !on }
@@ -647,6 +652,13 @@ final class AudioIO: ObservableObject {
             // External node appears in the chain.
             engine.attach(src)
             engine.connect(src, to: engine.mainMixerNode, format: fmt)
+            // **3 本以上は mixer から先も明示してつなぐ。**任せると mixer の出口は 2 本のままで、
+            // 3 本目から先が消える（番号順の並びだと全部が無音になる）。Mac の AVAudioEngine で
+            // 8 本に別々の音を通して確かめた（2026-12-29）。2 本へ戻すときも、広げたままにしない。
+            if plan.outputs > 2 || mixerOutputs > 2 {
+                engine.connect(engine.mainMixerNode, to: engine.outputNode, format: fmt)
+                mixerOutputs = plan.outputs
+            }
             node = src
 
             do {

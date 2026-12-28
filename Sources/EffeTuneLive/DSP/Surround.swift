@@ -57,9 +57,11 @@ enum ETSurround {
     /// - Parameter current: いま回している並び。**いったん多チャンネルになったら、段を切っただけでは
     ///   戻さない。**戻すと出口を作り直すので、入切して聴き比べるたびに音が切れる。
     ///   段を消せば戻る。
-    static func layout(of nodes: [ETChainNode], current: ETSurroundLayout?) -> ETSurroundLayout? {
+    /// - Parameter scriptOutputs: JSFX が音を出すチャンネルの数（out_pin の数）。
+    static func layout(of nodes: [ETChainNode], current: ETSurroundLayout?,
+                       scriptOutputs: (ETChainNode) -> Int = { _ in 2 }) -> ETSurroundLayout? {
         func used(_ nodes: [ETChainNode]) -> Set<Int> {
-            nodes.reduce(into: []) { $0.formUnion(channels(of: $1)) }
+            nodes.reduce(into: []) { $0.formUnion(channels(of: $1, scriptOutputs: scriptOutputs)) }
         }
         // 並びは入れてある段だけで決める。切ってある 7.1.4 のプリセットが残っていても、
         // 4ch のプリセットは 4.0 で鳴らす。
@@ -69,7 +71,8 @@ enum ETSurround {
     }
 
     /// その段が音を送る、3 本目より先のチャンネル（0 始まり）。入切は見ない。
-    static func channels(of node: ETChainNode) -> Set<Int> {
+    static func channels(of node: ETChainNode,
+                         scriptOutputs: (ETChainNode) -> Int = { _ in 2 }) -> Set<Int> {
         guard node.role == .effect,
               !ETChainEditing.isChannelBypassed(type: node.spec.type, channelSpec: node.channelSpec)
         else { return [] }
@@ -81,6 +84,10 @@ enum ETSurround {
             return [first, first + 1]
         case -2:
             // All は「在るだけ全部」なので、それだけでは増えない。2 本から先へ配る段だけを見る。
+            if node.isExternal {
+                let count = node.externalID?.hasPrefix("jsfx:") == true ? scriptOutputs(node) : 2
+                return Set(2..<min(12, max(2, count)))
+            }
             switch node.spec.type {
             case ETMatrixRoutes.type:
                 let outputs = ETMatrixRoutes.routes(node.design).keys.map { Int($0 & 0x0f) }

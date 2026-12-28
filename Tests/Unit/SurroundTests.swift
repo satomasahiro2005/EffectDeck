@@ -100,6 +100,33 @@ final class SurroundTests: XCTestCase {
         XCTAssertNil(ETSurround.layout(of: [try node("MatrixPlugin", design: rear)], current: nil))
     }
 
+    /// JSFX は、All に置いてあって out_pin を 3 つ以上持つときだけ増やす。AU は増やさない。
+    func testExternalOutputs() {
+        func external(_ id: String, _ channel: String?) -> ETChainNode {
+            var n = ETChainNode(spec: ETEffect.external(type: "External:\(id)", name: id, category: ""), values: [])
+            n.externalID = id
+            n.channelSpec = ETChannel.spec(from: channel)
+            return n
+        }
+        let script = external("jsfx:a", "A")
+        XCTAssertNil(ETSurround.layout(of: [script], current: nil) { _ in 2 })
+        XCTAssertNil(ETSurround.layout(of: [script], current: nil) { _ in 0 })
+        XCTAssertEqual(ETSurround.layout(of: [script], current: nil) { _ in 4 }, .quad)
+        XCTAssertEqual(ETSurround.layout(of: [script], current: nil) { _ in 8 }, .height714)
+        XCTAssertEqual(ETSurround.layout(of: [script], current: nil) { _ in 64 }, .height714)
+        XCTAssertNil(ETSurround.layout(of: [external("jsfx:a", nil)], current: nil) { _ in 8 })
+        XCTAssertNil(ETSurround.layout(of: [external("au:x", "A")], current: nil) { _ in 8 })
+    }
+
+    /// ヘッドホン補正は、12ch に掛けても既定の長さが資産の枠に収まる。
+    func testHeadphoneCorrectionFitsTwelveChannels() {
+        for latency in [UInt32(0), 128, 256, 512, 1024] {
+            let most = RoomEQDesigner.largestUsableTaps(channelCount: 1, processingChannels: 12, latencyMode: latency)
+            print("12ch latency=\(latency) taps=\(most ?? 0) / 2ch=\(RoomEQDesigner.largestUsableTaps(channelCount: 1, processingChannels: 2, latencyMode: latency) ?? 0)")
+            XCTAssertGreaterThanOrEqual(most ?? 0, 32768, "latency=\(latency)")
+        }
+    }
+
     /// 切っただけでは戻さない。消せば戻る。切ってあるだけのものでは始めない。
     func testTurningOffKeepsTheLayout() throws {
         let off = [try node("VolumePlugin", channel: "56", on: false)]

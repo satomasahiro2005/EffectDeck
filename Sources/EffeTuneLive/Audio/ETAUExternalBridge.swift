@@ -41,8 +41,14 @@ final class ETAUExternalBridge {
     func install(_ unit: AUAudioUnit, instanceID: String, sampleRate: Double,
                  channels: Int, maxFrames: Int) throws -> UInt8 {
         let index = try reserve(instanceID: instanceID)
-        let adapter = try Adapter(unit: unit, sampleRate: sampleRate,
-                                  channels: channels, maxFrames: maxFrames)
+        // 多くの AU は 2 本までしか受けない。All に置いてあると、サラウンドで 12 本になったときに
+        // 断られて素通しになるので、前の 2 本だけに掛ける。
+        let adapter: Adapter
+        do {
+            adapter = try Adapter(unit: unit, sampleRate: sampleRate, channels: channels, maxFrames: maxFrames)
+        } catch where channels > 2 {
+            adapter = try Adapter(unit: unit, sampleRate: sampleRate, channels: 2, maxFrames: maxFrames)
+        }
         if let old = adapters.updateValue(adapter, forKey: instanceID) {
             retired.append(old)
         }
@@ -195,7 +201,7 @@ final class ETAUExternalBridge {
             descriptor.latency = etaLatency
             descriptor.tailTime = etaTailTime
             descriptor.maxFrames = UInt32(maxFrames)
-            descriptor.maxChannels = UInt32(channels)
+            descriptor.maxChannels = UInt32(ETAudioSessionRules.maxChannels)
         }
 
         deinit {
@@ -207,9 +213,11 @@ final class ETAUExternalBridge {
 
         func process(_ planar: UnsafeMutablePointer<Float>, channelCount: Int,
                      frameCount: Int, timeSeconds: Double) -> Int32 {
-            guard channelCount == channels, frameCount > 0, frameCount <= maxFrames else {
+            // 段の幅が AU より広ければ、受け持つのは前の channels 本だけ。残りはそのまま通る。
+            guard channelCount >= channels, frameCount > 0, frameCount <= maxFrames else {
                 return 0
             }
+            let channelCount = channels
 
             input.channels = channelCount
             input.frames = frameCount

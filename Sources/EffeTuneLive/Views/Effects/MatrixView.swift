@@ -37,6 +37,13 @@ struct MatrixView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
+            // Stereo のままだと 3 本目より先の升は効かない。
+            if node.channelSpec != -2 {
+                ETTextActionButton(title: "Use all output channels") {
+                    dsp.setRouting(at: index, channelSpec: -2)
+                }
+                .padding(.bottom, 8)
+            }
             grid
             ChannelCountProbe(tap: node.tapId, channels: $channels)
         }

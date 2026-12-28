@@ -855,6 +855,11 @@ final class ETJSFXHost: ObservableObject {
 
     func stateData(instanceID: String) -> Data? { instances[instanceID]?.state }
 
+    /// スクリプトが音を出すチャンネルの数。まだ読めていなければ 0。
+    func outputCount(instanceID: String) -> Int {
+        instances[instanceID]?.host.map { Int(ETJSFX_OutputCount($0)) } ?? 0
+    }
+
     func hasGFX(instanceID: String) -> Bool {
         instances[instanceID]?.host.map(ETJSFX_HasGFX) ?? false
     }
