@@ -118,10 +118,23 @@ struct LevelMeterView: View {
     /// 等幅の字なので、桁をそろえれば縦に並ぶ。
     private func label(_ channel: Int, of count: Int) -> String {
         if count == 2 { return channel == 0 ? "L" : "R" }
-        guard let places = dsp.surround?.places, places.count == count else { return "\(channel + 1)" }
-        return String(format: count > 9 ? "%2d " : "%d ", channel + 1)
-            + places[channel].padding(toLength: places.map(\.count).max() ?? 0, withPad: " ", startingAt: 0)
+        guard let layout = dsp.surround, layout.channels == count,
+              let names = Self.placeLabels[layout] else { return "\(channel + 1)" }
+        return names[channel]
     }
+
+    /// 描くたび（1 秒に 60 回）に組み立てないよう、先に作っておく。
+    private static let placeLabels: [ETSurroundLayout: [String]] = {
+        var out: [ETSurroundLayout: [String]] = [:]
+        for layout in ETSurroundLayout.allCases {
+            let places = layout.places, width = places.map(\.count).max() ?? 0
+            out[layout] = places.enumerated().map { i, place in
+                String(format: places.count > 9 ? "%2d " : "%d ", i + 1)
+                    + place.padding(toLength: width, withPad: " ", startingAt: 0)
+            }
+        }
+        return out
+    }()
 
     // MARK: 落とす
 

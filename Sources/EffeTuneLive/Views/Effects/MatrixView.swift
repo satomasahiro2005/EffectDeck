@@ -52,7 +52,10 @@ struct MatrixView: View {
     // MARK: 格子
 
     private var grid: some View {
-        let size = gridSize
+        // 経路は文字列から読むので、升ごとに読み直さず 1 回だけ読んで配る。
+        let routes = cells
+        let size = gridSize(routes)
+        let places = dsp.surround?.places ?? []
         return HStack(spacing: 0) {
             // 左の 1 列は固定。横に流れるのは出力側だけ（matrix.js は sticky 指定、
             // matrix.css:66-71 の .matrix-sticky-row）。
@@ -63,7 +66,7 @@ struct MatrixView: View {
                     .frame(width: Self.labelWidth, height: Self.headerHeight)
                     .overlay(alignment: .bottom) { rule }
                 ForEach(Array(0..<size), id: \.self) { input in
-                    channelLabel(input)
+                    channelLabel(input, places)
                         .frame(width: Self.labelWidth, height: ETMetrics.hitTarget)
                         .opacity(dim(input) ? 0.5 : 1)
                 }
@@ -73,20 +76,19 @@ struct MatrixView: View {
                 VStack(spacing: 0) {
                     caption("Output")
                         .frame(width: CGFloat(size) * Self.cellWidth, height: Self.headerHeight)
-                    HStack(spacing: 0) {
-                        // 列の見出しは薄くしない。上流が disabled を付けるのは
-                        // 行（tr）と升（td）だけで、thead には付けていない（matrix.js:487-519）。
+                    // **見えている列だけを作る。**12 本以上だとボタンが 288〜512 個になり、全部を
+                    // 並べると開いている間ずっと操作が重い（2026-12-29 実機）。画面に入るのは 4 列ほど。
+                    LazyHStack(spacing: 0) {
                         ForEach(Array(0..<size), id: \.self) { output in
-                            channelLabel(output)
-                                .frame(width: Self.cellWidth, height: Self.headerHeight)
-                        }
-                    }
-                    .overlay(alignment: .bottom) { rule }
-
-                    ForEach(Array(0..<size), id: \.self) { input in
-                        HStack(spacing: 0) {
-                            ForEach(Array(0..<size), id: \.self) { output in
-                                cell(input: input, output: output)
+                            VStack(spacing: 0) {
+                                // 列の見出しは薄くしない。上流が disabled を付けるのは
+                                // 行（tr）と升（td）だけで、thead には付けていない（matrix.js:487-519）。
+                                channelLabel(output, places)
+                                    .frame(width: Self.cellWidth, height: Self.headerHeight)
+                                    .overlay(alignment: .bottom) { rule }
+                                ForEach(Array(0..<size), id: \.self) { input in
+                                    cell(input: input, output: output, routes: routes)
+                                }
                             }
                         }
                     }
@@ -95,9 +97,9 @@ struct MatrixView: View {
         }
     }
 
-    private func cell(input: Int, output: Int) -> some View {
+    private func cell(input: Int, output: Int, routes: ETMatrixRoutes.Routes) -> some View {
         let key = Self.key(input, output)
-        let phase = cells[key]
+        let phase = routes[key]
         return HStack(spacing: 0) {
             pad("ON", name: "Input \(input + 1) to output \(output + 1)", on: phase != nil) { toggleActive(key) }
             pad("Ø", name: "Invert phase, input \(input + 1) to output \(output + 1)",
@@ -130,10 +132,9 @@ struct MatrixView: View {
         .accessibilityAddTraits(.isToggle)
     }
 
-    private func channelLabel(_ channel: Int) -> some View {
-        // サラウンドで回している間は場所の名前を付ける（番号だけだと、どこが鳴るのか分からない）。
-        let places = dsp.surround?.places ?? []
-        return Text(places.indices.contains(channel) ? "\(channel + 1) \(places[channel])" : "Ch \(channel + 1)")
+    /// サラウンドで回している間は場所の名前を付ける（番号だけだと、どこが鳴るのか分からない）。
+    private func channelLabel(_ channel: Int, _ places: [String]) -> some View {
+        Text(places.indices.contains(channel) ? "\(channel + 1) \(places[channel])" : "Ch \(channel + 1)")
             .etFont(size: 11)
             .foregroundStyle(.secondary)
     }
@@ -153,12 +154,14 @@ struct MatrixView: View {
     private func dim(_ channel: Int) -> Bool { channels > 0 && channel >= channels }
 
     /// matrix.js:237-243。8 本。入っている経路か実際の本数が 8 を超えたら 16 本。
-    private var gridSize: Int {
+    /// 7.1.4 で回していて 12 本に収まるなら 12 本（13 本目から先は鳴らない）。
+    private func gridSize(_ routes: ETMatrixRoutes.Routes) -> Int {
         var required = channels
-        for key in cells.keys {
+        for key in routes.keys {
             required = max(required, Int(key >> 4) + 1, Int(key & 0x0f) + 1)
         }
-        return required > 8 ? 16 : 8
+        if required <= 8 { return 8 }
+        return required <= 12 && dsp.surround == .height714 ? 12 : 16
     }
 
     // MARK: 経路をいじる
