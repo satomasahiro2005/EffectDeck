@@ -15,9 +15,11 @@ import os
 /// 試験の切り替え。Preferences に混ぜない（製品の設定ではない）。
 enum ETSpatialTest {
     enum Margin: Int, CaseIterable, Identifiable {
-        // 負の値は、outputLatency（AirPods で 163ms）より手前まで詰める試し。ヘッドトラッキングの
-        // 間、iOS の中の遅れは 63ms だった（2026-12-28 実機、audiomxd の dynamicLatency）。
-        case minus80 = -80, minus40 = -40, ms10 = 10, ms60 = 60
+        // outputLatency（AirPods で 163ms）に足す量。iOS は始動のたびに、内部の遅れを実際の
+        // 63ms（ヘッドトラッキング）と見るか、控えの 163ms と見るかが変わる。アプリからは
+        // 読めない。60 だと悪いほうで余りが 60ms しか残らず、再生待ちが 40ms まで減って
+        // 途切れた（2026-12-28 実機、曲を変えたあと）。-40 は遅れを詰めたいときだけ。
+        case minus40 = -40, ms60 = 60, ms140 = 140, ms220 = 220
         var id: Int { rawValue }
         var label: String { "\(rawValue) ms" }
     }
@@ -41,7 +43,7 @@ enum ETSpatialTest {
     /// iOS へ 1 回に渡す長さ。iOS は受け取ったものを 8 個ほどしか再生待ちに並べないので、
     /// 5ms だと 40ms 分しか溜まらず、補充が少し遅れるだけで途切れる（2026-12-28 実機）。
     enum Block: Int, CaseIterable, Identifiable {
-        case ms5 = 1, ms20 = 4, ms40 = 8
+        case ms20 = 4, ms40 = 8
         var id: Int { rawValue }
         var label: String { "\(rawValue * 5) ms" }
     }
@@ -62,8 +64,8 @@ enum ETSpatialTest {
         set { d.set(newValue, forKey: "test.spatial.on") }
     }
     static var margin: Margin {
-        get { Margin(rawValue: d.integer(forKey: "test.spatial.margin")) ?? .ms60 }
-        set { d.set(newValue.rawValue, forKey: "test.spatial.margin") }
+        get { Margin(rawValue: d.integer(forKey: "test.spatial.margin2")) ?? .ms140 }
+        set { d.set(newValue.rawValue, forKey: "test.spatial.margin2") }
     }
 
     /// この出口を使う経路か。本体のスピーカーでは鳴らないので、耳に着けるものだけ。
@@ -100,6 +102,8 @@ final class ETSpatialOutput: @unchecked Sendable {
         var longestStallMs: Double = 0
         var silentChunks = 0
         var notReady = 0
+        /// 時計が積んだ所より先へ飛び、作り直さずに飛び越えた回数。
+        var skips = 0
         var failed = false
         var error = ""
     }
@@ -139,6 +143,11 @@ final class ETSpatialOutput: @unchecked Sendable {
     private var smooth = 0.0
     private var offSince = 0.0
     private var startHost = 0.0
+    /// 作り直した直後は、ここまで鳴らし始めない。止めてすぐ始めると、iOS が AirPods の
+    /// 遅れをまだ読めておらず、控えの長い値で組む（すぐ始めた 7 回のうち 4 回）。
+    private var holdUntil = 0.0
+    private static let settle = 1.2
+    private static let lastStop = OSAllocatedUnfairLock(initialState: -10.0)
     private var report = Report()
 
     private struct Report {
@@ -233,6 +242,8 @@ final class ETSpatialOutput: @unchecked Sendable {
             clock.setRate(0, time: .zero)
             renderer.flush()
             clock.removeRenderer(renderer, at: .zero, completionHandler: nil)
+            let now = ProcessInfo.processInfo.systemUptime
+            Self.lastStop.withLock { $0 = now }
             if let flushObserver { NotificationCenter.default.removeObserver(flushObserver) }
             flushObserver = nil
         }
@@ -258,12 +269,15 @@ final class ETSpatialOutput: @unchecked Sendable {
         offSince = 0
         report = Report()
         clockSince = ProcessInfo.processInfo.systemUptime
+        holdUntil = Self.lastStop.withLock { $0 } + Self.settle
     }
 
     private func restart(_ why: String) {
         clock.setRate(0, time: .zero)
         renderer.flush()
         clock.removeRenderer(renderer, at: .zero, completionHandler: nil)
+        let now = ProcessInfo.processInfo.systemUptime
+        Self.lastStop.withLock { $0 = now }
         fresh()
         stats.withLock { $0.restarts += 1; $0.lastRestart = why }
     }
@@ -285,10 +299,12 @@ final class ETSpatialOutput: @unchecked Sendable {
             let raw = CMTimeGetSeconds(clock.currentTime())
             if raw != clockSeen { clockSeen = raw; clockSince = now }
             if clock.rate == 0 { restart("paused by iOS") }
-            else if Double(queued) / sampleRate < raw { restart("fell behind") }
+            else if Double(queued) / sampleRate < raw { skip(to: raw) }
             else if now - clockSince > 1 { restart("clock stopped") }
             else { follow(raw, now: now, elapsed: stall / 1000) }
         }
+
+        if !started, now < holdUntil { return }
 
         let target = max(0.02, latency.withLock { $0 } + Double(ETSpatialTest.margin.rawValue) / 1000)
         if started { report.leadMin = min(report.leadMin, Double(queued) / sampleRate - clockSeen) }
@@ -319,6 +335,16 @@ final class ETSpatialOutput: @unchecked Sendable {
         let lead = (Double(queued) / sampleRate - smooth) * 1000
         stats.withLock { $0.leadMs = lead; $0.targetMs = target * 1000 }
         writeReport(now)
+    }
+
+    /// 時計が積んだ所を追い越した（iOS が経路を組み直したとき）。**作り直さない。**
+    /// 作り直すと遅れの見込みが変わり、余りが減ることがある。先へ飛んで積み直す。
+    private func skip(to raw: Double) {
+        queued = Int64(((raw + 0.02) * sampleRate).rounded(.up))
+        smooth = raw
+        offSince = 0
+        stats.withLock { $0.skips += 1 }
+        log.notice("feed skipped ahead to \(raw, privacy: .public)")
     }
 
     /// 生の時計へ、約 1.5 秒かけて寄せる。大きなずれが続いたとき（モードの切り替え）だけ飛び移る。

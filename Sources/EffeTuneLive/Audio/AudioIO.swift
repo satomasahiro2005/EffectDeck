@@ -271,6 +271,7 @@ final class AudioIO: ObservableObject {
             ("Output latency", String(format: "%.0f ms", session.outputLatency * 1000)),
             ("Queued ahead", st.map { String(format: "%.0f / %.0f ms", $0.leadMs, $0.targetMs) } ?? "-"),
             ("Restarts", st.map { "\($0.restarts) (\($0.lastRestart))" } ?? "-"),
+            ("Skipped ahead", st.map { "\($0.skips)" } ?? "-"),
             ("Longest pause in feed", st.map { String(format: "%.0f ms", $0.longestStallMs) } ?? "-"),
             ("Silence inserted", st.map { "\($0.silentChunks)" } ?? "-"),
             ("iOS wasn't ready", st.map { "\($0.notReady)" } ?? "-"),
