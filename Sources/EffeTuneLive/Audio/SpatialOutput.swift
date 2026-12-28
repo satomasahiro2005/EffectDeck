@@ -211,6 +211,7 @@ final class ETSpatialOutput: @unchecked Sendable {
         offSince = 0
         report = Report(channels: channels)
         clockSince = ProcessInfo.processInfo.systemUptime
+        report.at = clockSince
         holdUntil = Self.lastStop.withLock { $0 } + Self.settle
     }
 
