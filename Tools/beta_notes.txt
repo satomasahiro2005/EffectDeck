@@ -1,44 +1,56 @@
 日本語版は英語版の下にあります。
 The Japanese version follows below.
 
-This beta has the same contents as the App Store version under review.
+This beta adds surround sound for headphones. Everything else is the same as the App Store version.
 
 New
 
-- Updated to EffeTune 2.23.0.
-- Speaker Virtualizer: a pair of virtual speakers in front of you on headphones. Choose a Head and a Speaker Angle; raise Room for reflections and reverb, and Room Decay for its length. Please check that the sound sits in front of you and that changing the settings does not cause clicks.
-- Headphone EQ: correct your headphones from a measurement toward a target. Search AutoEq by model, paste a measurement link, or import measurement and target files.
-- Distortion Correction: reduces speaker distortion using a measurement exported from EffeTune's Acoustic Measurement.
-- Mode Swap switches music between major and minor. With Input Mode set to Auto, the Key row shows the key it has found.
-- Just Intonation tunes notes toward just intonation. Its Mode now has Auto, which also shows the key it has found.
-- Swing moves offbeats earlier or later. Try its five presets.
-- SoundFont Note Player (formerly SFZ Note Player) also plays SF2 and SF3 SoundFonts, with preset selection, Instrument Details and key switches. Instruments too large for memory stream from storage.
+- EffectDeck can spread stereo music to 5.1 or 7.1.4 channels and play it through iOS Spatial Audio. Vocals stay in front of you, while the ambience moves to your sides, behind you and above you. On AirPods with head tracking, the sound stays in place when you turn your head.
 
-Changes
+How to try it
 
-- Multi Channel Panel: Ø inverts the polarity of one channel.
-- FIR Crossover: 512 to 4096 taps can be chosen.
+1. Connect your headphones and turn on Spatial Audio for them.
+2. In Settings, find Spatial test and turn on Send surround to headphones. Choose 5.1 or 7.1.4.
+3. Open the preset list and add the preset with the same name from Headphone Surround. Presets named Wide spread the sound further.
+
+To switch between Fixed and Head Tracked, open Control Center while EffectDeck is on the screen. The switch is not available when you open Control Center over another app.
+
+What to check
+
+- Does the sound break up while you use other apps or change songs?
+- Which headphones do you use, and does the sound surround you? So far this has been tested only on an iPhone 16 with AirPods Pro.
+
+Known issues
+
+- The sound is about 0.4 seconds late while this is on, so it does not match the picture in videos.
+- Opening or closing a music or video app can interrupt the sound for a moment. This has also been reported in the App Store version, and I am working on it.
 
 If anything looks or sounds wrong, please use Settings → About → Report a problem.
 
 日本語
 
-本ベータ版は、審査中のApp Store版と同じ内容です。
+本ベータ版では、ヘッドホンでサラウンドを試せます。ほかの内容はApp Store版と同じです。
 
 【新機能】
 
-・EffeTune 2.23.0に追従しました。
-・Speaker Virtualizer：ヘッドホンで、前に置いた2本のスピーカーから鳴っているように聞かせます。HeadとSpeaker Angleを選び、Roomで反射と残響を足し、Room Decayで長さを決めます。音が前に出るか、設定を変えたときにプチッと鳴らないかをご確認ください。
-・Headphone EQ：測定をもとに、ヘッドホンをターゲットの特性へ補正します。AutoEqを機種名で検索するか、測定のリンクを貼るか、測定とターゲットのファイルを読み込みます。
-・Distortion Correction：EffeTuneのAcoustic Measurementで測ったデータを使い、スピーカーの歪みを減らします。
-・Mode Swap：曲の長調と短調を入れ替えます。Input ModeをAutoにすると、見つけた調をKeyの行に出します。
-・Just Intonation：ノートの音程を純正律へ寄せます。ModeにAutoが増え、見つけた調を表示します。
-・Swing：裏拍を前後にずらします。5つのプリセットをお試しください。
-・SoundFont Note Player（旧SFZ Note Player）でSF2とSF3のSoundFontも鳴らせるようにしました。プリセットの選択、Instrument Details、キースイッチに対応し、メモリに収まらない音源はストレージから読みながら鳴らします。
+・ステレオの音楽を5.1chや7.1.4chに広げ、iOSの空間オーディオで再生します。歌は正面に残り、響きが横、後ろ、上に広がります。ヘッドトラッキングに対応したAirPodsでは、頭を動かしても音の位置が変わりません。
 
-【変更】
+【試し方】
 
-・Multi Channel Panel：Øでチャンネルごとに極性を反転できます。
-・FIR Crossover：512〜4096タップも選べます。
+1. ヘッドホンを接続し、空間オーディオをオンにします。
+2. SettingsのSpatial testで、Send surround to headphonesをオンにします。続けて5.1か7.1.4を選びます。
+3. プリセットの一覧を開き、Headphone Surroundから同じ名前のプリセットを追加します。Wideと付くものは、音がより広がります。
+
+固定とヘッドトラッキングを切り替えるときは、EffectDeckを画面に表示した状態でコントロールセンターを開いてください。ほかのアプリの上で開くと切り替えられません。
+
+【ご確認いただきたいこと】
+
+・ほかのアプリを操作したときや曲を変えたときに、音が途切れないか。
+・お使いのヘッドホンの機種と、音が周りに広がって聞こえるか。動作を確認できているのは、iPhone 16とAirPods Proの組み合わせだけです。
+
+【既知の問題】
+
+・オンにしている間は音が0.4秒ほど遅れるため、動画では映像とずれます。
+・音楽や動画のアプリを開いたり閉じたりすると、音が一瞬途切れることがあります。App Store版でも報告されている問題で、修正を進めています。
 
 表示や音に問題がある場合は、Settings → About → Report a problemからご報告ください。

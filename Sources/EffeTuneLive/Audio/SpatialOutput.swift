@@ -60,7 +60,8 @@ enum ETSpatialTest {
     }
 
     static var enabled: Bool {
-        get { d.object(forKey: "test.spatial.on") as? Bool ?? true }
+        // 入れると遅れが 0.4 秒ほど増えるので、はじめは切っておく。
+        get { d.object(forKey: "test.spatial.on") as? Bool ?? false }
         set { d.set(newValue, forKey: "test.spatial.on") }
     }
     static var margin: Margin {
