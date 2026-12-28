@@ -15,6 +15,9 @@ EffeTune 2.11.0.
   are prepared with the same output width. Formats wider than two channels are made with a
   channel layout: `AVAudioFormat(standardFormatWithSampleRate:channels:)` returns nil above
   two, and before 2026-12-28 that crashed the app when such an interface was connected.
+- Above two channels the mixer is connected to the output with the same format. Left to the
+  engine, the mixer output stays at two channels and the rest is lost. Checked on macOS by
+  passing eight different signals through (2026-12-29); not yet on a real interface.
 - A stable sample-rate or channel-count change rebuilds the audio path. This covers
   connecting and disconnecting a USB audio interface while the app is running.
 - Settings diagnostics show the width currently used by the DSP/output path.
