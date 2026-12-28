@@ -17,12 +17,70 @@
 #import <pthread.h>
 #import <time.h>
 #import <mach/mach.h>
+#import <mach/mach_time.h>
+#import <mach/thread_policy.h>
+#import <poll.h>
 
 static os_log_t ETLinkLog(void) {
     static os_log_t l;
     static dispatch_once_t once;
     dispatch_once(&once, ^{ l = os_log_create("ai.nemut.effetune", "link"); });
     return l;
+}
+
+// ---- 優先度 ----
+//
+// **音を運ぶ 2 本のスレッド（送り手の起こし役と、受け手の読み手）は、音の IO と同じ種類の
+// 優先度（time constraint）で動かす。**
+//
+// 前はどちらも QoS を付けない dispatch queue の上で send / recv していた。音楽や動画の
+// アプリを開け閉めした瞬間、iOS は画面の切り替えと出力先の見直し（こちらの探索を止めて
+// また始める）で混み合い、後回しにされて受け手の輪が枯れた。2026-12-28 の実機では、
+// 切り替えをした 1 分だけ WriteMix 2723 回に対して起床が 2611 回に減り（ほかの 1 分は
+// 2812 対 2812）、枯れは切り替えの前後 0.1 秒に集まった。音そのものは欠けずに
+// 届いていて、遅れただけだった。
+// 本体は背景にいることが多く、userInteractive の queue でも最長 1.15 秒止まった
+// （RealtimeLoop.swift）。QoS を上げるだけでは足りない。
+//
+// 1 回の仕事は 1024 フレーム（8KB）の send か recv なので、計算の見込みは小さく置く。
+static BOOL ETLinkMakeRealtime(void) {
+    mach_timebase_info_data_t tb;
+    mach_timebase_info(&tb);
+    double ticksPerMs = 1e6 * (double)tb.denom / (double)tb.numer;
+    thread_time_constraint_policy_data_t policy = {
+        .period      = 0,       // 周期は決めない（音が来たときだけ起きる）
+        .computation = (uint32_t)(0.5 * ticksPerMs),
+        .constraint  = (uint32_t)(3.0 * ticksPerMs),
+        .preemptible = TRUE,
+    };
+    kern_return_t kr = thread_policy_set(pthread_mach_thread_np(pthread_self()),
+                                         THREAD_TIME_CONSTRAINT_POLICY,
+                                         (thread_policy_t)&policy,
+                                         THREAD_TIME_CONSTRAINT_POLICY_COUNT);
+    if (kr != KERN_SUCCESS) {
+        // 通らなくても QoS（userInteractive）のまま動く。前の形より悪くはならない。
+        os_log_error(ETLinkLog(), "ET 音の優先度にできない kr=%d", kr);
+    }
+    return kr == KERN_SUCCESS;
+}
+
+/// 送り手と受け手の queue。ソケットの状態を 1 か所に束ねるためのもので、音を運ぶ仕事は
+/// 上の 2 本のスレッドが dispatch_sync で入ってきて、自分の優先度のまま回す。
+static dispatch_queue_t ETLinkMakeQueue(const char *label) {
+    return dispatch_queue_create(label, dispatch_queue_attr_make_with_qos_class(
+        DISPATCH_QUEUE_SERIAL, QOS_CLASS_USER_INTERACTIVE, 0));
+}
+
+/// 寝かせて置くスレッドを 1 本作る。失敗したら NO。
+static BOOL ETLinkStartThread(void *(*body)(void *), void *arg) {
+    pthread_attr_t attr;
+    pthread_attr_init(&attr);
+    pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_DETACHED);
+    pthread_attr_set_qos_class_np(&attr, QOS_CLASS_USER_INTERACTIVE, 0);
+    pthread_t th;
+    int rc = pthread_create(&th, &attr, body, arg);
+    pthread_attr_destroy(&attr);
+    return rc == 0;
 }
 
 // ---- 線の形式 ----
@@ -51,11 +109,13 @@ static os_log_t ETLinkLog(void) {
 //
 // 起こし方:
 //   音のスレッド → semaphore_signal → 起こし役のスレッド（ETLinkKickThread）
-//   → dispatch_source_merge_data（DATA_OR）→ _q の pump。
+//   → dispatch_sync(_q) で pump。空いている queue への sync は呼んだスレッドの上で
+//   そのまま走るので、起こし役の優先度（上の「優先度」）で send まで行く。
+//   前は dispatch_source_merge_data で _q の worker に渡していて、そこで後回しにされた。
 // 音のスレッドが撃つのは mach の semaphore_signal 1 回だけ。init で作った
 // セマフォと、init で立てて semaphore_wait で寝かせてあるスレッドを起こすだけで、
 // スレッドの生成も確保も vm_map も無い。ソケットの状態は今までどおり _q だけが持つ
-// （起こし役は merge するだけ）。音のスレッドからは「寝ていれば 1 回だけ」
+// （起こし役も _q に入ってから触る）。音のスレッドからは「寝ていれば 1 回だけ」
 // （_kickPending）なので、1 回の書き出しの間に何度積んでも signal は 1 回。
 //
 // 捨てた案:
@@ -107,7 +167,7 @@ typedef enum {
     // いまタイマーに入れてある周期。同じ値の set_timer を毎回撃たないための札。
     ETLinkTimerMode _timerMode;
 
-    // 起こし役のスレッドから _q を起こす口。**cancel も release もしない。**
+    // 起こし役が抜けるときに _q を起こす口（ふだんは使わない）。**cancel も release もしない。**
     // stop のあとも起こし役が merge しにくるかもしれないので、
     // gHandlerPtr（EffeTuneDriver.m）と同じく、解放して消える経路そのものを無くす。
     dispatch_source_t _kick;
@@ -142,7 +202,7 @@ static __unsafe_unretained ETLinkSender *gLinkSender;
 - (instancetype)init {
     if ((self = [super init])) {
         _fd = -1;
-        _q = dispatch_queue_create("ai.nemut.effetune.link.send", DISPATCH_QUEUE_SERIAL);
+        _q = ETLinkMakeQueue("ai.nemut.effetune.link.send");
         _ring = calloc(ET_LINK_SEND_RING_SAMPLES, sizeof(float));
         // malloc 由来なので先頭は 16 バイト境界。ヘッダ 12 の直後の float 配列も 4 で揃う。
         _txBuf = calloc(1, ET_LINK_CHUNK_BYTES);
@@ -157,18 +217,21 @@ static __unsafe_unretained ETLinkSender *gLinkSender;
     return self;
 }
 
-/// 起こし役のスレッド。音のスレッドの signal を待って _q を起こすだけ。
+/// 起こし役のスレッド。音のスレッドの signal を待ち、_q に入って送り出す。
 /// 送り手はプロセスに 1 つで解放されないので、arg は ARC の外で受ける。
 static void *ETLinkKickThread(void *arg) {
     pthread_setname_np("ai.nemut.effetune.link.kick");
+    ETLinkMakeRealtime();
     __unsafe_unretained ETLinkSender *s = (__bridge ETLinkSender *)arg;
     semaphore_t sem = s->_kickSem;
     // _kick は解放しない（init の決まり）ので、ARC の外で持って足りる。
     __unsafe_unretained dispatch_source_t kick = s->_kick;
+    dispatch_queue_t q = s->_q;
     for (;;) {
         kern_return_t kr = semaphore_wait(sem);
         if (kr == KERN_SUCCESS) {
-            dispatch_source_merge_data(kick, 1);
+            // 繋がっている間の _q はふだん空なので、このスレッドの上でそのまま走る。
+            @autoreleasepool { dispatch_sync(q, ^{ [s pump]; }); }
         } else if (kr != KERN_ABORTED) {
             // 起きないはず（セマフォは destroy しない）。ここで回り続けると、
             // 止まっているあいだも空回りする。起こし役をやめて、作れなかったときと
@@ -187,20 +250,13 @@ static void *ETLinkKickThread(void *arg) {
         _kickSem = MACH_PORT_NULL;
         return NO;
     }
-    pthread_attr_t attr;
-    pthread_attr_init(&attr);
-    pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_DETACHED);
-    // 音を積んだ瞬間に起きて merge するだけなので、待たされないよう上の段で回す。
-    pthread_attr_set_qos_class_np(&attr, QOS_CLASS_USER_INTERACTIVE, 0);
     // 立てる前に true にする。起こし役が抜けるときの false を後から潰さないため。
     atomic_store_explicit(&_kickReady, true, memory_order_relaxed);
-    pthread_t th;
-    int rc = pthread_create(&th, &attr, ETLinkKickThread, (__bridge void *)self);
-    pthread_attr_destroy(&attr);
+    BOOL ok = ETLinkStartThread(ETLinkKickThread, (__bridge void *)self);
     // 作れなかったときのセマフォは捨てない（誰も signal しないので害が無く、
     // destroy しない決まりを崩さない）。
-    if (rc != 0) atomic_store_explicit(&_kickReady, false, memory_order_relaxed);
-    return rc == 0;
+    if (!ok) atomic_store_explicit(&_kickReady, false, memory_order_relaxed);
+    return ok;
 }
 
 - (BOOL)connected { return _fd >= 0; }
@@ -446,7 +502,9 @@ void ETLinkSenderPushInterleaved(const float *samples, uint32_t frames, uint32_t
 // 20ms（accept 1 回だけ。backlog はカーネルが受けるので、こちらが遅れても相手の
 // connect は即座に成功する）、居るあいだは 1ms・leeway 1ms（e6eee22）。
 // それでも相手が居るあいだは recv が空振りでも 1000 回/秒起きていた。
-// いまは待ち受けの fd と相手の fd にそれぞれ READ の通知を置き、届いたときだけ動く。
+// いまは届いたときだけ動く。待ち受けの fd には READ の通知を置く。相手の fd は読み手の
+// スレッド（ETLinkReadThread）が poll で待ち、_q に入って読む。相手の fd も通知で
+// 待っていたときは、_q の worker が後回しにされて輪が枯れた（上の「優先度」）。
 //
 // **溜まりは深くならない。**周期で読んでいたときは、届いてから読むまでに
 // 最大 1〜2ms 待っていた。届いた瞬間に読めば、その待ちが消えるだけで、
@@ -471,6 +529,8 @@ void ETLinkSenderPushInterleaved(const float *samples, uint32_t frames, uint32_t
 // 戻った直後に 1 回撃つ。
 #define RX_PROBE_NS         (5ull * NSEC_PER_SEC)
 #define RX_PROBE_LEEWAY_NS  (1ull * NSEC_PER_SEC)
+// 読み手のスレッドが、何も来なくても相手が替わっていないかを見に戻る間隔。
+#define RX_POLL_MS          1000
 // 作ってからこの時間のうちに捨てた待ち受けは、作り直しの間を倍にしていく（30 秒まで）。
 #define RX_RELISTEN_QUICK_NS (10ull * NSEC_PER_SEC)
 
@@ -495,7 +555,16 @@ void ETLinkSenderPushInterleaved(const float *samples, uint32_t frames, uint32_t
     uint64_t _listenBuiltNs;
     // 作り直しの前に置く秒数。すぐ捨てられる待ち受けが続くと倍にしていく。_q の持ち物。
     uint32_t _relistenDelay;
+    // 相手の fd の READ 通知。読み手のスレッドが居る間は**起こさずに持つだけ**で、
+    // fd を閉じるのはこれまでどおりこの cancel handler。スレッドを作れなかったときは
+    // 起こして、前の形（通知で読む）で動く。どちらかを _peerArmed に残す。
     dispatch_source_t _peerSrc;
+    BOOL _peerArmed;
+    // 読み手のスレッドが待つ fd（居なければ -1）と、相手が来たことを知らせるセマフォ。
+    // どちらも init で作り、セマフォは **destroy しない**（送り手の _kickSem と同じ）。
+    _Atomic int _readFd;
+    semaphore_t _readSem;
+    _Atomic bool _readReady;
     float *_ring;
     _Atomic uint64_t _w;
     uint64_t _r;
@@ -519,11 +588,72 @@ void ETLinkSenderPushInterleaved(const float *samples, uint32_t frames, uint32_t
     if ((self = [super init])) {
         _listenFd = -1;
         _peerFd = -1;
-        _q = dispatch_queue_create("ai.nemut.effetune.link.recv", DISPATCH_QUEUE_SERIAL);
+        _q = ETLinkMakeQueue("ai.nemut.effetune.link.recv");
         _ring = calloc(ET_LINK_RECV_RING_SAMPLES, sizeof(float));
         _rxBuf = calloc(1, ET_LINK_RX_BUF_BYTES);
+        atomic_store_explicit(&_readFd, -1, memory_order_relaxed);
+        if (![self startReadThread]) {
+            os_log_error(ETLinkLog(), "ET 読み手を作れない 通知で読む");
+        }
     }
     return self;
+}
+
+/// 相手の fd を待って読むスレッド。受け手もプロセスに 1 つで解放されない。
+/// ソケットの状態に触るのは _q に入ってから。poll だけを外でする。
+static void *ETLinkReadThread(void *arg) {
+    pthread_setname_np("ai.nemut.effetune.link.read");
+    ETLinkMakeRealtime();
+    __unsafe_unretained ETLinkReceiver *s = (__bridge ETLinkReceiver *)arg;
+    dispatch_queue_t q = s->_q;
+    for (;;) {
+        kern_return_t kr = semaphore_wait(s->_readSem);
+        if (kr == KERN_ABORTED) continue;
+        if (kr != KERN_SUCCESS) {
+            // 起きないはず。空回りさせず、作れなかったときと同じ形へ落とす。
+            os_log_error(ETLinkLog(), "ET 読み手 semaphore_wait 失敗 kr=%d 通知へ戻す", kr);
+            dispatch_sync(q, ^{ [s readThreadGaveUp]; });
+            return NULL;
+        }
+        for (;;) {
+            int fd = atomic_load_explicit(&s->_readFd, memory_order_acquire);
+            if (fd < 0) break;
+            struct pollfd p = { .fd = fd, .events = POLLIN };
+            int n = poll(&p, 1, RX_POLL_MS);
+            if (n == 0 || (n < 0 && errno == EINTR)) continue;
+            // 閉じた fd の番号が使い回されていても、_q の上で今の相手かを確かめてから読む。
+            // 切れたときも readPeer の recv が 0 か失敗を返し、dropPeer まで行く。
+            __block BOOL stale = NO;
+            @autoreleasepool {
+                dispatch_sync(q, ^{
+                    if (s->_peerFd == fd) [s readPeer]; else stale = YES;
+                });
+            }
+            // 相手が替わる途中。次の _readFd を見に行く前に、回り続けないよう一息置く。
+            if (stale) usleep(1000);
+        }
+    }
+}
+
+/// 読み手のセマフォとスレッドを作る。init からだけ呼ぶ。
+- (BOOL)startReadThread {
+    if (semaphore_create(mach_task_self(), &_readSem, SYNC_POLICY_FIFO, 0) != KERN_SUCCESS) {
+        _readSem = MACH_PORT_NULL;
+        return NO;
+    }
+    atomic_store_explicit(&_readReady, true, memory_order_relaxed);
+    BOOL ok = ETLinkStartThread(ETLinkReadThread, (__bridge void *)self);
+    if (!ok) atomic_store_explicit(&_readReady, false, memory_order_relaxed);
+    return ok;
+}
+
+/// 読み手のスレッドが抜ける。_q の上で呼ぶ。相手が居れば通知で読む形へ移す。
+- (void)readThreadGaveUp {
+    atomic_store_explicit(&_readReady, false, memory_order_release);
+    if (_peerSrc && !_peerArmed) {
+        dispatch_resume(_peerSrc);
+        _peerArmed = YES;
+    }
 }
 
 - (BOOL)listening { return _listenFd >= 0; }
@@ -732,7 +862,15 @@ static void ETLinkReceiverTakeChunk(void *ctx, const uint8_t *payload, uint32_t 
     __weak typeof(self) weak = self;
     dispatch_source_set_event_handler(_peerSrc, ^{ [weak readPeer]; });
     dispatch_source_set_cancel_handler(_peerSrc, ^{ close(c); });
-    dispatch_resume(_peerSrc);
+    if (atomic_load_explicit(&_readReady, memory_order_acquire)) {
+        // 読むのは読み手のスレッド。届いていたぶんは poll がすぐ返すので取りこぼさない。
+        _peerArmed = NO;
+        atomic_store_explicit(&_readFd, c, memory_order_release);
+        semaphore_signal(_readSem);
+    } else {
+        _peerArmed = YES;
+        dispatch_resume(_peerSrc);
+    }
 
     dispatch_suspend(_acceptSrc);
     _acceptPaused = YES;
@@ -868,7 +1006,15 @@ static void ETLinkReceiverTakeChunk(void *ctx, const uint8_t *payload, uint32_t 
 /// 登録を外したあとに 1 度だけ呼ばれる。hasPeer は先に false になる
 /// （音のスレッドは _peerFd の int を読むだけ）。
 - (void)dropPeer {
-    if (_peerSrc) { dispatch_source_cancel(_peerSrc); _peerSrc = nil; }
+    atomic_store_explicit(&_readFd, -1, memory_order_release);
+    if (_peerSrc) {
+        dispatch_source_cancel(_peerSrc);
+        // 起こしていない source は cancel handler が呼ばれない。起こして fd を閉じさせる
+        // （cancel した後なので、event handler は走らない）。
+        if (!_peerArmed) dispatch_resume(_peerSrc);
+        _peerSrc = nil;
+        _peerArmed = NO;
+    }
     _peerFd = -1;
     _rxLen = 0;
     // suspend 中の source は cancel handler が呼ばれない。待ち受けの再開は
