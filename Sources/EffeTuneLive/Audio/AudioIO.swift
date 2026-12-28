@@ -460,16 +460,20 @@ final class AudioIO: ObservableObject {
             // 真犯人は AVRoutePickerView を画面に置いていたことで、
             // このアプリが共有の出力コンテキストへ参加してしまっていた。
             // ピッカーを外して解決したので、BT も override も戻す。
-            if ETSpatialTest.enabled, ETSpatialTest.session == .playback {
-                try session.setCategory(.playback, mode: .default, options: [.mixWithOthers])
-            } else {
-                try session.setCategory(.playAndRecord, mode: .default,
-                                        options: [.defaultToSpeaker, .mixWithOthers,
-                                                  .allowBluetoothA2DP])
-            }
+            //
+            // **5.1 の出口を使う経路だけ .playback にする。**.playAndRecord のままだと
+            // iOS が空間化しない（2026-12-28 実機、AirPods）。.playback では
+            // overrideOutputAudioPort が効かず仮想デバイスから抜けられないので、
+            // ほかの経路は .playAndRecord のまま。
+            let spatialRoute = ETSpatialTest.wants(session.currentRoute)
+            try setCategory(session, spatial: spatialRoute)
             try session.setPreferredSampleRate(48000)
             try session.setPreferredIOBufferDuration(prefs.latency.bufferDuration)
             try session.setActive(true)
+            // 開く前に読んだ経路と違っていたら、種類だけ合わせ直す。
+            if ETSpatialTest.wants(session.currentRoute) != spatialRoute {
+                try setCategory(session, spatial: !spatialRoute)
+            }
             configureMultichannelOutput(session)
             if session.category == .playAndRecord { pinInputToBuiltInMic(session) }
             // 出力先はシステムに任せる。
@@ -517,7 +521,7 @@ final class AudioIO: ObservableObject {
         }
 
         // 5.1 の出口はレートの変換も iOS が受け持つので、リンクの 48kHz のまま渡す。
-        let useSpatial = ETSpatialTest.wants(session.currentRoute)
+        let useSpatial = session.category == .playback && ETSpatialTest.wants(session.currentRoute)
         let sr = useSpatial ? ETAudioSessionRules.linkSampleRate
                             : ETAudioSessionRules.effectiveSampleRate(session.sampleRate)
         // リンクは 48kHz 固定（LocalLink.h、EffeTuneDriver.m の kSampleRate）。
@@ -599,6 +603,15 @@ final class AudioIO: ObservableObject {
         refreshRoute()
         updateNowPlaying()
         log.notice("start sr=\(sr) x\(factor) ch=\(channels) route=\(self.route, privacy: .public)")
+    }
+
+    private func setCategory(_ session: AVAudioSession, spatial: Bool) throws {
+        if spatial {
+            try session.setCategory(.playback, mode: .default, options: [.mixWithOthers])
+        } else {
+            try session.setCategory(.playAndRecord, mode: .default,
+                                    options: [.defaultToSpeaker, .mixWithOthers, .allowBluetoothA2DP])
+        }
     }
 
     /// 音のスレッドの 1 回ぶん。AVAudioSourceNode と ETSpatialOutput の両方がこれを呼ぶ。
@@ -1186,7 +1199,15 @@ final class AudioIO: ObservableObject {
         // この下とで別々に currentRoute を引いていた（tick は 3.3Hz なので
         // 秒 6.7 回）。同じ 1 回から作れば、読む値も食い違わない。
         let cur = sess.currentRoute
-        if running { escapeVirtualDevice(sess, route: cur) }
+        // 5.1 の出口のまま仮想デバイスへ移ったら、待たずに .playAndRecord へ戻して引き剥がす
+        // （start() が経路を読み直し、下の escapeVirtualDevice が働く形になる）。
+        if running, spatial != nil,
+           cur.outputs.contains(where: { ETAudioSessionRules.isOwnDevice(portName: $0.portName) }) {
+            log.notice("spatial output is on our own device, rebuilding")
+            rebuild()
+            return
+        }
+        if running, sess.category == .playAndRecord { escapeVirtualDevice(sess, route: cur) }
         // **経路が変わるたびに入力を固定し直す。**start() のときだけでは、
         // あとから Bluetooth を繋いだ回に入力がそちらへ移り、HFP に落ちる。
         // 実経路が既に内蔵マイクなら撃たない（平常時は setPreferredInput ゼロ）。

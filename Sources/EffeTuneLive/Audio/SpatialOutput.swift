@@ -14,11 +14,6 @@ import os
 
 /// 試験の切り替え。Preferences に混ぜない（製品の設定ではない）。
 enum ETSpatialTest {
-    enum SessionKind: String, CaseIterable, Identifiable {
-        case record, playback
-        var id: String { rawValue }
-        var label: String { self == .record ? "Play & record" : "Playback" }
-    }
     enum Margin: Int, CaseIterable, Identifiable {
         case ms10 = 10, ms30 = 30, ms60 = 60, ms120 = 120
         var id: Int { rawValue }
@@ -30,10 +25,6 @@ enum ETSpatialTest {
     static var enabled: Bool {
         get { d.object(forKey: "test.spatial.on") as? Bool ?? true }
         set { d.set(newValue, forKey: "test.spatial.on") }
-    }
-    static var session: SessionKind {
-        get { SessionKind(rawValue: d.string(forKey: "test.spatial.session") ?? "") ?? .record }
-        set { d.set(newValue.rawValue, forKey: "test.spatial.session") }
     }
     static var margin: Margin {
         get { Margin(rawValue: d.integer(forKey: "test.spatial.margin")) ?? .ms30 }
