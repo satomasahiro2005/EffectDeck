@@ -530,7 +530,11 @@ void ETLinkSenderPushInterleaved(const float *samples, uint32_t frames, uint32_t
 #define RX_PROBE_NS         (5ull * NSEC_PER_SEC)
 #define RX_PROBE_LEEWAY_NS  (1ull * NSEC_PER_SEC)
 // 読み手のスレッドが、何も来なくても相手が替わっていないかを見に戻る間隔。
-#define RX_POLL_MS          1000
+// 相手を手放すときは shutdown で起こすので、ふだんはこれを待たない。
+#define RX_POLL_MS          5000
+// 読めると言われたのに 1 バイトも進まない回が続いたら、相手を手放す。優先度の高い
+// スレッドなので、ここで空回りさせると CPU を 1 本使い切る。
+#define RX_IDLE_WAKES       64
 // 作ってからこの時間のうちに捨てた待ち受けは、作り直しの間を倍にしていく（30 秒まで）。
 #define RX_RELISTEN_QUICK_NS (10ull * NSEC_PER_SEC)
 
@@ -571,6 +575,8 @@ void ETLinkSenderPushInterleaved(const float *samples, uint32_t frames, uint32_t
     // 受信したバイトをそのまま溜める。float に切り出すのは境界が揃ってから。
     uint8_t *_rxBuf;
     size_t _rxLen;
+    // 受け取ったバイトの累計。読み手のスレッドが、読んで進んだかを見る。
+    uint64_t _rxBytes;
     uint64_t _badSamples;
     // 今の相手を受けた時点の _receivedFrames。枯れの判定はこの相手から
     // 受け取った分で見る（累計で見ると 2 本目以降の立ち上がりを枯れと数える）。
@@ -615,6 +621,7 @@ static void *ETLinkReadThread(void *arg) {
             dispatch_sync(q, ^{ [s readThreadGaveUp]; });
             return NULL;
         }
+        int idle = 0;
         for (;;) {
             int fd = atomic_load_explicit(&s->_readFd, memory_order_acquire);
             if (fd < 0) break;
@@ -623,14 +630,25 @@ static void *ETLinkReadThread(void *arg) {
             if (n == 0 || (n < 0 && errno == EINTR)) continue;
             // 閉じた fd の番号が使い回されていても、_q の上で今の相手かを確かめてから読む。
             // 切れたときも readPeer の recv が 0 か失敗を返し、dropPeer まで行く。
-            __block BOOL stale = NO;
+            __block BOOL moved = NO;
+            BOOL giveUp = idle >= RX_IDLE_WAKES;
             @autoreleasepool {
                 dispatch_sync(q, ^{
-                    if (s->_peerFd == fd) [s readPeer]; else stale = YES;
+                    if (s->_peerFd != fd) return;
+                    if (giveUp) {
+                        os_log_error(ETLinkLog(), "ET 読めないまま起こされ続ける revents=0x%x 切断する",
+                                     p.revents);
+                        [s dropPeer];
+                        return;
+                    }
+                    uint64_t before = s->_rxBytes;
+                    [s readPeer];
+                    moved = s->_rxBytes != before;
                 });
             }
-            // 相手が替わる途中。次の _readFd を見に行く前に、回り続けないよう一息置く。
-            if (stale) usleep(1000);
+            // 進まなかった（相手が替わる途中、または読めると言われて空だった）ときは、
+            // 回り続けないよう一息置く。
+            if (moved) { idle = 0; } else { idle = giveUp ? 0 : idle + 1; usleep(1000); }
         }
     }
 }
@@ -995,6 +1013,7 @@ static void ETLinkReceiverTakeChunk(void *ctx, const uint8_t *payload, uint32_t 
         }
         // n は 4 の倍数とは限らない。端数は _rxBuf に残したまま次の recv と繋ぐ。
         _rxLen += (size_t)n;
+        _rxBytes += (uint64_t)n;
         [self consume];
     }
 }
@@ -1006,6 +1025,8 @@ static void ETLinkReceiverTakeChunk(void *ctx, const uint8_t *payload, uint32_t 
 /// （音のスレッドは _peerFd の int を読むだけ）。
 - (void)dropPeer {
     atomic_store_explicit(&_readFd, -1, memory_order_release);
+    // 読み手が poll で待っていれば、ここで起こす（閉じるだけでは起きないことがある）。
+    if (_peerFd >= 0) shutdown(_peerFd, SHUT_RDWR);
     if (_peerSrc) {
         dispatch_source_cancel(_peerSrc);
         // 起こしていない source は cancel handler が呼ばれない。起こして fd を閉じさせる
