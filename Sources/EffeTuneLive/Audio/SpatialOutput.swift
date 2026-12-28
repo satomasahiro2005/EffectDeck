@@ -26,7 +26,7 @@ final class ETSpatialOutput: @unchecked Sendable {
     typealias Render = @Sendable (UInt32, UnsafeMutablePointer<AudioBufferList>) -> Void
 
     struct Stats {
-        /// 作ってから耳に届くまで（出力の遅れを含む）。
+        /// iOS へ渡し終えた所と再生時計の差。記録に出す。
         var leadMs: Double = 0
         var restarts = 0
         var lastRestart = "none"
@@ -153,11 +153,9 @@ final class ETSpatialOutput: @unchecked Sendable {
 
     var isRunning: Bool { !stats.withLock { $0.failed } }
 
-    /// 作ってから耳に届くまでの秒数。まだ鳴り始めていなければ、これから積む量。
-    var leadSeconds: Double {
-        let lead = stats.withLock { $0.leadMs } / 1000
-        return lead > 0 ? lead : latency.withLock { $0 } + Self.addedMs / 1000
-    }
+    /// 作ってから耳に届くまでの秒数。作る所はいつも時計のこれだけ先に置いている（pump の goal）。
+    /// **leadMs は使わない。**20ms ずつ渡すぶんだけ行き来するので、伝えるたびに値が揺れる。
+    var leadSeconds: Double { latency.withLock { $0 } + Self.addedMs / 1000 }
 
     func start() {
         let first = AVAudioSession.sharedInstance().outputLatency

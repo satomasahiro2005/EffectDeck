@@ -58,12 +58,14 @@ enum ETSurround {
     ///   戻さない。**戻すと出口を作り直すので、入切して聴き比べるたびに音が切れる。
     ///   段を消せば戻る。
     static func layout(of nodes: [ETChainNode], current: ETSurroundLayout?) -> ETSurroundLayout? {
-        let live = nodes.contains { $0.enabled && $0.sectionGate != 0 && !channels(of: $0).isEmpty }
-        guard live || current != nil else { return nil }
-        // 並びは切ってある段も含めて決める。入切で 4.0 と 7.1.4 の間を行き来させない。
-        let used = nodes.reduce(into: Set<Int>()) { $0.formUnion(channels(of: $1)) }
-        guard let top = used.max() else { return nil }
-        return used == [2, 3] && top == 3 ? .quad : .height714
+        func used(_ nodes: [ETChainNode]) -> Set<Int> {
+            nodes.reduce(into: []) { $0.formUnion(channels(of: $1)) }
+        }
+        // 並びは入れてある段だけで決める。切ってある 7.1.4 のプリセットが残っていても、
+        // 4ch のプリセットは 4.0 で鳴らす。
+        let live = used(nodes.filter { $0.enabled && $0.sectionGate != 0 })
+        if !live.isEmpty { return live == [2, 3] ? .quad : .height714 }
+        return used(nodes).isEmpty ? nil : current
     }
 
     /// その段が音を送る、3 本目より先のチャンネル（0 始まり）。入切は見ない。

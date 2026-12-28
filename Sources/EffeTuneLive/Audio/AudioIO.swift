@@ -321,7 +321,10 @@ final class AudioIO: ObservableObject {
             + " dry=\(ETLinkReceiver.starveCount) trim=\(ETLinkReceiver.trimCount)"
     }
 
-    /// 音が拡張から届いてから、耳に届くまでの秒数。動画のアプリへ伝える（ETLinkReceiver.setDelay）。
+    /// 前の tick の heardDelay。
+    private var toldDelay = 0.0
+
+    /// 音が拡張から届いてから、耳に届くまでの秒数。動画のアプリへ伝える（ETLinkReceiver.setDelayFrames）。
     private var heardDelay: Double {
         let session = AVAudioSession.sharedInstance()
         let rate = max(sampleRate, 1)
@@ -1075,7 +1078,12 @@ final class AudioIO: ObservableObject {
 
         // 動画のアプリが絵を合わせられるよう、耳に届くまでの遅れを拡張へ伝える（変わったときだけ送る）。
         // 経路と鎖が落ち着いていれば動かないので、背景では経路の見直しと同じ間隔でよい。
-        if running { ETLinkReceiver.setDelayFrames(UInt32(min(2, max(0, heardDelay)) * 48000)) }
+        // 効果の入切で動くことがあるので、2 回続けて同じ（5ms 以内）になってから伝える。
+        if running {
+            let delay = min(2, max(0, heardDelay))
+            if abs(delay - toldDelay) < 0.005 { ETLinkReceiver.setDelayFrames(UInt32(delay * 48000)) }
+            toldDelay = delay
+        }
 
         // イヤホンを挿すとハードウェアのレートごと変わる。組んだときのレートと
         // 食い違ったまま流すと出力の速さがずれるので、組み直す。

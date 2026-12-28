@@ -109,9 +109,9 @@ final class SurroundTests: XCTestCase {
         var gated = try node("VolumePlugin", channel: "56")
         gated.sectionGate = 0
         XCTAssertNil(ETSurround.layout(of: [gated], current: nil))
-        // 7.1.4 の段を切っても 4.0 へは動かない。
+        // 切ってある 7.1.4 の段が残っていても、4ch の段だけが入っていれば 4.0 で鳴らす。
         let mixed = [try node("VolumePlugin", channel: "34"), try node("VolumePlugin", channel: "56", on: false)]
-        XCTAssertEqual(ETSurround.layout(of: mixed, current: .height714), .height714)
+        XCTAssertEqual(ETSurround.layout(of: mixed, current: .height714), .quad)
     }
 
     func testBundledPresetsPickTheirLayout() throws {
