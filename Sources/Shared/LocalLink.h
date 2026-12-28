@@ -93,6 +93,11 @@ void ETLinkSenderPushInterleaved(const float *samples, uint32_t frames, uint32_t
 - (void)stop;
 /// 受信済みのサンプルを取り出す。足りない分は無音で埋める。
 - (uint32_t)readInterleaved:(float *)out frames:(uint32_t)frames;
+/// 溜まっているものが全部 0 なら捨てて YES。0 でない音が混じっていれば触らずに NO。
+/// 読み位置を動かすので、**readInterleaved と同じスレッドから**（同時に呼ばない）。
+- (BOOL)discardSilence;
+/// 次に 0 でない音が届いたら 1 回だけ呼ぶ。受信の queue の上で呼ばれる。nil で外す。
+- (void)wakeOnSound:(void (^_Nullable)(void))handler;
 @end
 
 NS_ASSUME_NONNULL_END

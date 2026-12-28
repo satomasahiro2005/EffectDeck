@@ -51,6 +51,8 @@ private final class RenderState {
     var load: Double = 0
     var gate = PowerGate()
     var resting = false
+    /// 直前の 1 回を、作らずに 0 で済ませたか（休んでいて、入力も厳密に無音）。
+    var quiet = false
 
     // 素通しのあいだ、往復の代わりに同じだけ遅らせる輪（render の手順 6）。
     // 確保は init（メインスレッド）で済ませる。音のスレッドは触るだけ。
@@ -321,7 +323,7 @@ final class AudioIO: ObservableObject {
             + String(format: " outlat=%.0f lead=%.0f delay=%.0f", session.outputLatency * 1000,
                      st?.leadMs ?? 0, heardDelay * 1000)
             + " restarts=\(st?.restarts ?? 0)(\(st?.lastRestart ?? "-")) skips=\(st?.skips ?? 0)"
-            + " flushes=\(st?.flushes ?? 0) rt=\(st?.realtime ?? false) err=\(st?.error ?? "")"
+            + " flushes=\(st?.flushes ?? 0) rt=\(st?.realtime ?? false) rest=\(st?.resting ?? false) err=\(st?.error ?? "")"
             + " dry=\(ETLinkReceiver.starveCount) trim=\(ETLinkReceiver.trimCount)"
     }
 
@@ -630,6 +632,7 @@ final class AudioIO: ObservableObject {
         if useSpatial, let layout = plan.layout {
             guard let out = ETSpatialOutput(sampleRate: sr, layout: layout, render: { frames, list in
                 _ = Self.renderBlock(state, frameCount: frames, ablPtr: list)
+                return state.quiet
             }) else {
                 status = "Audio engine failed: surround output"
                 return
@@ -752,7 +755,8 @@ final class AudioIO: ObservableObject {
         //    いるので、ピークで抜けるとその弱音が丸ごと消える。
         //    相手が居ないときは readInterleaved が全域を 0 で埋めるので
         //    （LocalLink.m の readInterleaved）、待機中はここに必ず入る。
-        if PowerGate.canSkipBlock(awake: awake, inputPeak: inPeak) {
+        state.quiet = PowerGate.canSkipBlock(awake: awake, inputPeak: inPeak)
+        if state.quiet {
             for buffer in abl {
                 if let data = buffer.mData { memset(data, 0, Int(buffer.mDataByteSize)) }
             }

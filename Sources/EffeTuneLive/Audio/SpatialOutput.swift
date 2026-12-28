@@ -23,7 +23,8 @@ extension ETSurroundLayout {
 
 final class ETSpatialOutput: @unchecked Sendable {
 
-    typealias Render = @Sendable (UInt32, UnsafeMutablePointer<AudioBufferList>) -> Void
+    /// 1 回ぶん作る。返すのは、入力が無音で鎖も休んでいて、何も鳴らしていないか。
+    typealias Render = @Sendable (UInt32, UnsafeMutablePointer<AudioBufferList>) -> Bool
 
     struct Stats {
         /// iOS へ渡し終えた所と再生時計の差。記録に出す。
@@ -35,6 +36,8 @@ final class ETSpatialOutput: @unchecked Sendable {
         /// iOS が捨てるよう言ってきた・捨てた回数。
         var flushes = 0
         var realtime = false
+        /// 無音が続いて、立体化を止めているか。
+        var resting = false
         var failed = false
         var error = ""
     }
@@ -89,6 +92,21 @@ final class ETSpatialOutput: @unchecked Sendable {
     /// 遅れをまだ読めておらず、控えの長い値で組む（すぐ始めた 7 回のうち 4 回）。
     private var holdUntil = 0.0
     private static let settle = 1.2
+
+    /// 無音がこれだけ続いたら立体化を止める（秒）。曲の間の無音では止めない長さ。
+    ///
+    /// 止めないと、曲を止めて放っておいても iOS が 12ch の立体化と頭の追従を続け、iPhone と
+    /// AirPods の電池を使う。**出口ごと無くしてはいけない。**何も鳴らしていないアプリは背景で
+    /// 止められ、拡張から音が届かなくなる（docs/battery-log.md「直さなかったもの」）。そこで、
+    /// 休んでいる間は立体化しない無音（SilentOutput）だけを鳴らし、音が届いたら受信の側に起こしてもらう。
+    private static let restAfter = 10.0
+    private let sound = DispatchSemaphore(value: 0)
+    private var keeper: SilentOutput?
+    /// 起きた直後、立体化した音が鳴り始めるまで残しておく無音。
+    private var leaving: SilentOutput?
+    private var quiet = false
+    private var quietSince = 0.0
+
     private static let lastStop = OSAllocatedUnfairLock(initialState: -10.0)
     private var report: Report
 
@@ -180,17 +198,24 @@ final class ETSpatialOutput: @unchecked Sendable {
     func stop() {
         latencyTimer?.cancel()
         latencyTimer = nil
+        ETLinkReceiver.shared.wake(onSound: nil)
+        sound.signal()      // 休んでいれば、待っている所から起こす
         loop?.stop()
         loop = nil
         halt()
+        keeper?.stop()
+        leaving?.stop()
+        keeper = nil
+        leaving = nil
     }
 
     // MARK: - 積むスレッド
 
     private func halt() {
+        guard let receiver else { return }
         clock.setRate(0, time: .zero)
-        receiver?.flush()
-        receiver = nil
+        receiver.flush()
+        self.receiver = nil
         clock.removeRenderer(renderer, at: .zero, completionHandler: nil)
         let now = ProcessInfo.processInfo.systemUptime
         Self.lastStop.withLock { $0 = now }
@@ -222,6 +247,46 @@ final class ETSpatialOutput: @unchecked Sendable {
         log.notice("feed restarted: \(why, privacy: .public)")
     }
 
+    // MARK: - 無音の間
+
+    private func beginRest() {
+        guard let silence = SilentOutput(sampleRate: sampleRate) else {
+            quietSince = 0
+            return
+        }
+        ETLinkReceiver.shared.wake(onSound: { [sound] in sound.signal() })
+        // 無音を鳴らし始めてから止める。間が空くと、背景で止められうる。
+        silence.start()
+        halt()
+        keeper = silence
+        stats.withLock { $0.resting = true }
+        log.notice("feed resting")
+    }
+
+    /// 休んでいる間の 1 回。0.1 秒ごとに、溜まった無音を捨てて無音を継ぎ足す。
+    /// 音が届くと、待っている途中で起こされる。
+    private func rest(_ silence: SilentOutput, now: Double) -> Bool {
+        if !ETLinkReceiver.shared.discardSilence() || ETPreviewTone_Active(sampleRate) != 0 {
+            fresh()
+            keeper = nil
+            leaving = silence
+            quiet = false
+            quietSince = 0
+            lastPump = 0
+            stats.withLock { $0.resting = false }
+            log.notice("feed waking")
+            return true
+        }
+        // 休んでいる間に足した効果も、ここで反映しておく。
+        ETPipeline_ApplyPending()
+        guard silence.feed() else {
+            fail(nil)
+            return false
+        }
+        _ = sound.wait(timeout: .now() + 0.1)
+        return true
+    }
+
     /// 作り終えた所。渡し終えた所より、作りかけのぶんだけ先にある。
     private var frontier: Double {
         Double(queued + Int64(filled * Self.chunk)) / sampleRate
@@ -230,6 +295,7 @@ final class ETSpatialOutput: @unchecked Sendable {
     /// 5ms に 1 回。false を返したら回すのをやめる。
     private func pump() -> Bool {
         let now = ProcessInfo.processInfo.systemUptime
+        if let keeper { return rest(keeper, now: now) }
         let elapsed = lastPump > 0 ? now - lastPump : 0
         lastPump = now
         report.gapMax = max(report.gapMax, elapsed)
@@ -272,6 +338,8 @@ final class ETSpatialOutput: @unchecked Sendable {
             clock.setRate(1, time: .zero)
             started = true
             clockSince = now
+            leaving?.stop()
+            leaving = nil
         }
 
         let work = ProcessInfo.processInfo.systemUptime - now
@@ -279,6 +347,14 @@ final class ETSpatialOutput: @unchecked Sendable {
         let lead = (Double(queued) / sampleRate - smooth) * 1000
         stats.withLock { $0.leadMs = lead }
         writeReport(now)
+
+        if !quiet {
+            quietSince = 0
+        } else if quietSince == 0 {
+            quietSince = now
+        } else if started, now - quietSince > Self.restAfter {
+            beginRest()
+        }
         return true
     }
 
@@ -338,7 +414,7 @@ final class ETSpatialOutput: @unchecked Sendable {
         } else {
             list[0].mData = UnsafeMutableRawPointer(at)
             list[0].mDataByteSize = UInt32(Self.chunk * channels * MemoryLayout<Float>.size)
-            render(UInt32(Self.chunk), list.unsafeMutablePointer)
+            quiet = render(UInt32(Self.chunk), list.unsafeMutablePointer)
             for ch in 0..<channels {
                 var sum: Float = 0
                 for i in 0..<Self.chunk { let v = at[i * channels + ch]; sum += v * v }
@@ -386,5 +462,79 @@ final class ETSpatialOutput: @unchecked Sendable {
         }
         queued += Int64(frames)
         return true
+    }
+}
+
+/// 立体化しない 2ch の無音。休んでいる間、アプリを「鳴らしている」状態に保つためだけに居る。
+/// 0.5 秒ずつまとめて渡すので、ほとんど起きない。使うのは積むスレッドだけ。
+private final class SilentOutput {
+    private static let frames = 24_000
+    private let sampleRate: Double
+    private let renderer = AVSampleBufferAudioRenderer()
+    private let clock = AVSampleBufferRenderSynchronizer()
+    private let receiver: AVSampleBufferAudioRenderer.Receiver
+    private let format: CMAudioFormatDescription
+    private let zeros: CMBlockBuffer
+    private var queued: Int64 = 0
+
+    init?(sampleRate: Double) {
+        self.sampleRate = sampleRate
+        var asbd = AudioStreamBasicDescription(
+            mSampleRate: sampleRate, mFormatID: kAudioFormatLinearPCM,
+            mFormatFlags: kAudioFormatFlagIsFloat | kAudioFormatFlagIsPacked,
+            mBytesPerPacket: 8, mFramesPerPacket: 1, mBytesPerFrame: 8,
+            mChannelsPerFrame: 2, mBitsPerChannel: 32, mReserved: 0)
+        var made: CMAudioFormatDescription?
+        guard CMAudioFormatDescriptionCreate(
+            allocator: kCFAllocatorDefault, asbd: &asbd, layoutSize: 0, layout: nil,
+            magicCookieSize: 0, magicCookie: nil, extensions: nil,
+            formatDescriptionOut: &made) == noErr, let made else { return nil }
+        format = made
+        let bytes = Self.frames * 8
+        var block: CMBlockBuffer?
+        guard CMBlockBufferCreateWithMemoryBlock(
+            allocator: kCFAllocatorDefault, memoryBlock: nil, blockLength: bytes,
+            blockAllocator: kCFAllocatorDefault, customBlockSource: nil, offsetToData: 0,
+            dataLength: bytes, flags: kCMBlockBufferAssureMemoryNowFlag,
+            blockBufferOut: &block) == noErr, let block,
+            CMBlockBufferFillDataBytes(with: 0, blockBuffer: block,
+                                       offsetIntoDestination: 0, dataLength: bytes) == noErr
+        else { return nil }
+        zeros = block
+        renderer.allowedAudioSpatializationFormats = []
+        clock.delaysRateChangeUntilHasSufficientMediaData = false
+        receiver = clock.sampleBufferReceiver(adding: renderer)
+    }
+
+    func start() {
+        _ = feed()
+        clock.setRate(1, time: .zero)
+    }
+
+    /// 1.5 秒先まで継ぎ足す。鳴らせなくなっていたら false。
+    func feed() -> Bool {
+        guard renderer.status != .failed else { return false }
+        let now = CMTimeGetSeconds(clock.currentTime())
+        if Double(queued) / sampleRate < now { queued = Int64(now * sampleRate) }
+        while Double(queued) / sampleRate - now < 1.5 {
+            var sample: CMSampleBuffer?
+            guard CMAudioSampleBufferCreateReadyWithPacketDescriptions(
+                allocator: kCFAllocatorDefault, dataBuffer: zeros, formatDescription: format,
+                sampleCount: Self.frames,
+                presentationTimeStamp: CMTime(value: queued, timescale: CMTimeScale(sampleRate)),
+                packetDescriptions: nil, sampleBufferOut: &sample) == noErr, let sample
+            else { return false }
+            if case .cancelledDueToError = receiver.enqueueImmediately(CMReadySampleBuffer(unsafeBuffer: sample)) {
+                return false
+            }
+            queued += Int64(Self.frames)
+        }
+        return true
+    }
+
+    func stop() {
+        clock.setRate(0, time: .zero)
+        receiver.flush()
+        clock.removeRenderer(renderer, at: .zero, completionHandler: nil)
     }
 }

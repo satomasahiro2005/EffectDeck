@@ -617,6 +617,8 @@ void ETLinkSenderPushInterleaved(const float *samples, uint32_t frames, uint32_t
     // 拡張へ伝える遅れと、いまの相手へ最後に送った値（まだなら UINT32_MAX）。_q の持ち物。
     uint32_t _delay;
     uint32_t _delaySent;
+    // 出口が休んでいる間、音が届いたことを知らせる先。_q の持ち物で、呼んだら外す。
+    void (^_onSound)(void);
     uint64_t _badSamples;
     // 今の相手を受けた時点の _receivedFrames。枯れの判定はこの相手から
     // 受け取った分で見る（累計で見ると 2 本目以降の立ち上がりを枯れと数える）。
@@ -863,6 +865,17 @@ static ETLinkJitter gJitter = ET_LINK_JITTER_INIT;
             os_log_error(ETLinkLog(), "ET 非有限値 %llu 個を 0 にした 累計=%llu",
                          (unsigned long long)(_badSamples - badBefore),
                          (unsigned long long)_badSamples);
+        }
+    }
+    if (_onSound) {
+        // 知らせるのは 0 でない標本が 1 つでもあったとき。書いた分だけを輪の上で見る。
+        uint64_t end = atomic_load_explicit(&_w, memory_order_relaxed);
+        for (uint64_t at = end - count; at < end; at++) {
+            if (_ring[at % ET_LINK_RECV_RING_SAMPLES] == 0.0f) continue;
+            void (^handler)(void) = _onSound;
+            _onSound = nil;
+            handler();
+            break;
         }
     }
 }
@@ -1118,6 +1131,22 @@ static void ETLinkReceiverTakeChunk(void *ctx, const uint8_t *payload, uint32_t 
         dispatch_source_set_timer(_probeSrc, dispatch_time(DISPATCH_TIME_NOW, (int64_t)RX_PROBE_NS),
                                   RX_PROBE_NS, RX_PROBE_LEEWAY_NS);
     }
+}
+
+- (void)wakeOnSound:(void (^)(void))handler {
+    void (^copy)(void) = [handler copy];
+    dispatch_async(_q, ^{ self->_onSound = copy; });
+}
+
+- (BOOL)discardSilence {
+    uint64_t w = atomic_load_explicit(&_w, memory_order_acquire);
+    uint64_t r = _r;
+    if (w > r + ET_LINK_RECV_RING_SAMPLES) r = w - ET_LINK_RECV_RING_SAMPLES;
+    for (; r < w; r++) {
+        if (_ring[r % ET_LINK_RECV_RING_SAMPLES] != 0.0f) return NO;
+    }
+    _r = w;
+    return YES;
 }
 
 - (uint32_t)readInterleaved:(float *)out frames:(uint32_t)frames {
