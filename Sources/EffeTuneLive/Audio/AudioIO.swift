@@ -273,6 +273,8 @@ final class AudioIO: ObservableObject {
             ("Restarts", st.map { "\($0.restarts) (\($0.lastRestart))" } ?? "-"),
             ("Longest pause in feed", st.map { String(format: "%.0f ms", $0.longestStallMs) } ?? "-"),
             ("Silence inserted", st.map { "\($0.silentChunks)" } ?? "-"),
+            ("Input ran dry / trimmed", "\(ETLinkReceiver.starveCount) / \(ETLinkReceiver.trimCount)"),
+            ("Input buffer", "\(ETLinkReceiver.shared.bufferedFrames) / \(ETLinkReceiver.targetFrames)"),
             ("Flushed by iOS", st.map { "\($0.flushes)" } ?? "-"),
             ("Renderer error", st.map { $0.failed ? $0.error : "none" } ?? "-"),
             ("Looping back", loopback ? "Yes" : "No")
