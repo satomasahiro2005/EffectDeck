@@ -15,7 +15,9 @@ import os
 /// 試験の切り替え。Preferences に混ぜない（製品の設定ではない）。
 enum ETSpatialTest {
     enum Margin: Int, CaseIterable, Identifiable {
-        case ms10 = 10, ms30 = 30, ms60 = 60, ms120 = 120
+        // 負の値は、outputLatency（AirPods で 163ms）より手前まで詰める試し。ヘッドトラッキングの
+        // 間、iOS の中の遅れは 63ms だった（2026-12-28 実機、audiomxd の dynamicLatency）。
+        case minus80 = -80, minus40 = -40, ms10 = 10, ms60 = 60
         var id: Int { rawValue }
         var label: String { "\(rawValue) ms" }
     }
@@ -27,7 +29,7 @@ enum ETSpatialTest {
         set { d.set(newValue, forKey: "test.spatial.on") }
     }
     static var margin: Margin {
-        get { Margin(rawValue: d.integer(forKey: "test.spatial.margin")) ?? .ms30 }
+        get { Margin(rawValue: d.integer(forKey: "test.spatial.margin")) ?? .ms60 }
         set { d.set(newValue.rawValue, forKey: "test.spatial.margin") }
     }
 
@@ -208,7 +210,7 @@ final class ETSpatialOutput: @unchecked Sendable {
             else if now - clockSince > 1 { restart("clock stopped"); heard = 0 }
         }
 
-        let target = latency + Double(ETSpatialTest.margin.rawValue) / 1000
+        let target = max(0.02, latency + Double(ETSpatialTest.margin.rawValue) / 1000)
         // 1 回に回す数を切る。目覚めが遅れても、ここで音のスレッドを占有し続けない。
         var budget = 100
         while budget > 0, Double(queued) / sampleRate - heard < target,
