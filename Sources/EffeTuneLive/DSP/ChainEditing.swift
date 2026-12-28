@@ -42,6 +42,55 @@ enum ETChainEditing {
         !(isDefaultChain(types: types) && !hasSaved)
     }
 
+    // MARK: - 並べ替える
+
+    /// 行を動かしたあとの並び。要素は元の添字で、nil は新しく挿す終端（rootReset）。
+    ///
+    /// **閉じた組には何も出入りしない。**鎖は平らな並びで、Section は次の Section か終端まで
+    /// 続く。だから閉じた組の後ろへ段を動かすと、その組の一員と数えられて行ごと消える。前は
+    /// 消えないように組を開いていたので、閉じたプリセットを越えて並べ替えるたびに開いて、中へ
+    /// 入っていた。いまは組の終わりに終端を挿して外に置く。中へ入れたいときは先に開く。
+    ///
+    /// - Parameters:
+    ///   - closed: その Section が閉じているか（Section 以外の値は見ない）。
+    ///   - moving: 動かす段。閉じた組を動かすときは、隠れている配下も入れて渡す。
+    ///   - destination: 動かす前の並びでの差し込み位置（Array.move(fromOffsets:toOffset:) と同じ）。
+    static func reordered(roles: [ETItemRole], closed: [Bool], moving: IndexSet,
+                          to destination: Int) -> [Int?] {
+        precondition(roles.count == closed.count)
+        // もともと閉じた組の中に居た段。これだけは中に居続けてよい。
+        var inside = Set<Int>()
+        var shut = false
+        for i in roles.indices {
+            switch roles[i] {
+            case .section:   shut = closed[i]
+            case .rootReset: shut = false
+            case .effect:    if shut { inside.insert(i) }
+            }
+        }
+
+        let moved = moving.filter { roles.indices.contains($0) }
+        let before = roles.indices.filter { $0 < destination && !moving.contains($0) }
+        let after = roles.indices.filter { $0 >= destination && !moving.contains($0) }
+
+        var order: [Int?] = []
+        shut = false
+        for i in before + moved + after {
+            switch roles[i] {
+            case .section:   shut = closed[i]
+            case .rootReset: shut = false
+            case .effect:
+                if shut && !inside.contains(i) {
+                    order.append(nil)
+                    shut = false
+                }
+            }
+            order.append(i)
+        }
+        let keep = ETRootResetRule.keep(roles: order.map { $0.map { roles[$0] } ?? .rootReset })
+        return order.indices.filter { keep[$0] }.map { order[$0] }
+    }
+
     // MARK: - プリセットを足す
 
     /// プリセットを足すときに、どこへ何を差し込むか。

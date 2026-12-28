@@ -711,3 +711,145 @@ final class AddPlacementTests: XCTestCase {
         }
     }
 }
+
+// MARK: - 15. 閉じた組を越える並べ替え
+
+/// 閉じた組には何も出入りしない（ETChainEditing.reordered）。前は越えるたびに組が開き、
+/// 動かした段がその中へ入っていた。
+final class ReorderTests: XCTestCase {
+
+    private struct Seeded: RandomNumberGenerator {
+        var state: UInt64
+        mutating func next() -> UInt64 {
+            state ^= state << 13
+            state ^= state >> 7
+            state ^= state << 17
+            return state
+        }
+    }
+
+    /// "X P+ a b R Y" のように書く（AddPlacementTests と同じ記法）。
+    private func chain(_ text: String) -> [Item] {
+        text.split(separator: " ").map { token in
+            let t = String(token)
+            if t == "R" { return reset() }
+            if t.hasSuffix("+") || t.hasSuffix("-") {
+                let name = String(t.dropLast())
+                return section(name, name, on: t.hasSuffix("+"))
+            }
+            return effect(t)
+        }
+    }
+
+    private func shut(_ item: Item, _ closed: Set<String>) -> Bool {
+        item.role == .section && closed.contains(item.label)
+    }
+
+    /// 画面に出る行の、鎖の中の位置。閉じた組の配下と終端は出ない（PipelineView.rows）。
+    private func rows(_ items: [Item], _ closed: Set<String>) -> [Int] {
+        var hiding = false
+        return items.indices.filter { i in
+            switch items[i].role {
+            case .section:   hiding = shut(items[i], closed); return true
+            case .rootReset: hiding = false; return false
+            case .effect:    return !hiding
+            }
+        }
+    }
+
+    /// 画面の行 row を、行 to の前へ動かす（PipelineView.move と同じ数え方）。
+    private func move(_ items: [Item], _ row: Int, to: Int, closed: Set<String>) -> [Item] {
+        let visible = rows(items, closed)
+        let grabbed = items[visible[row]]
+        var moving = IndexSet(integer: visible[row])
+        if shut(grabbed, closed) {
+            for id in items.analysis.members(of: grabbed.id) {
+                if let at = items.firstIndex(where: { $0.id == id }) { moving.insert(at) }
+            }
+        }
+        let target = visible.indices.contains(to) ? visible[to] : items.count
+        return ETChainEditing.reordered(roles: items.roles, closed: items.map { shut($0, closed) },
+                                        moving: moving, to: target)
+            .map { $0.map { items[$0] } ?? reset() }
+    }
+
+    private func check(_ before: String, _ row: Int, to: Int, closed: Set<String> = ["P"],
+                       _ after: String, line: UInt = #line) {
+        XCTAssertEqual(move(chain(before), row, to: to, closed: closed).shape, chain(after).shape, line: line)
+    }
+
+    /// 段が、閉じたプリセットを上下に越える。中には入らない。
+    func testEffectPassesAClosedPreset() {
+        check("X P+ a b", 0, to: 2, "P+ a b R X")
+        check("P+ a b R X", 1, to: 0, "X P+ a b")
+        check("X P+ a b R Y", 0, to: 2, "P+ a b R X Y")
+        check("X P+ a Q+ q", 0, to: 2, "P+ a R X Q+ q")
+        check("X P- a b", 0, to: 2, "P- a b R X")
+    }
+
+    /// 閉じたプリセットが、段を上下に越える。越えられた段を中へ取り込まない。
+    func testClosedPresetPassesAnEffect() {
+        check("P+ a b R Y Z", 0, to: 2, "Y P+ a b R Z")
+        check("Y P+ a b R Z", 1, to: 0, "P+ a b R Y Z")
+        check("P+ a b R Y", 0, to: 2, "Y P+ a b")
+    }
+
+    /// 閉じたプリセットが 2 つ並んでいても、間に置ける。
+    func testBetweenTwoClosedPresets() {
+        let both: Set<String> = ["P", "Q"]
+        check("X P+ a Q+ q", 0, to: 2, closed: both, "P+ a R X Q+ q")
+        check("P+ a R X Q+ q", 1, to: 3, closed: both, "P+ a Q+ q R X")
+        check("P+ a Q+ q R X", 2, to: 1, closed: both, "P+ a R X Q+ q")
+        check("P+ a Q+ q", 0, to: 2, closed: both, "Q+ q P+ a")
+    }
+
+    /// 開いている組には、これまでどおり入れる。
+    func testOpenGroupStillAccepts() {
+        check("X P+ a b", 0, to: 2, closed: [], "P+ X a b")
+        check("X P+ a b", 0, to: 4, closed: [], "P+ a b X")
+    }
+
+    /// 閉じた組が、開いた組を丸ごと越える（PipelineView.neighbor が 1 つと数える）。
+    func testClosedPresetPassesAnOpenGroup() {
+        check("P+ a Q+ q r", 0, to: 4, "Q+ q r P+ a")
+        check("Q+ q r P+ a", 3, to: 0, "P+ a Q+ q r")
+        check("P+ a Q+ q r R Z", 0, to: 4, "Q+ q r P+ a R Z")
+    }
+
+    /// 出たらめに動かし続けても、画面の行は増えも減りもせず、閉じた組の中身も変わらない。
+    func testRandomMovesNeverOpenOrFillAClosedGroup() {
+        func bodies(_ items: [Item], _ closed: Set<String>) -> [UUID: [UUID]] {
+            items.filter { shut($0, closed) }
+                .reduce(into: [:]) { $0[$1.id] = items.analysis.members(of: $1.id) }
+        }
+        for seed in 1...300 {
+            var rng = Seeded(state: UInt64(seed) &* 0x9E3779B97F4A7C15 | 1)
+            var items: [Item] = []
+            var closed: Set<String> = []
+            for i in 0..<Int.random(in: 2...12, using: &rng) {
+                switch Int.random(in: 0..<5, using: &rng) {
+                case 0:
+                    items.append(section("S\(i)", "S\(i)", on: Bool.random(using: &rng)))
+                    if Bool.random(using: &rng) { closed.insert("S\(i)") }
+                case 1:
+                    items.append(reset())
+                default:
+                    items.append(effect("e\(i)"))
+                }
+            }
+            items = items.normalized
+            for step in 0..<12 {
+                let visible = rows(items, closed)
+                guard visible.count > 1 else { break }
+                let after = move(items, Int.random(in: visible.indices, using: &rng),
+                                 to: Int.random(in: 0...visible.count, using: &rng), closed: closed)
+                let what = "seed=\(seed) step=\(step) \(items.shape) → \(after.shape)"
+                XCTAssertEqual(Set(rows(after, closed).map { after[$0].id }), Set(visible.map { items[$0].id }),
+                               "画面の行が変わった \(what)")
+                XCTAssertEqual(bodies(after, closed), bodies(items, closed), "閉じた組の中身が変わった \(what)")
+                assertCanonical(after, what)
+                items = after
+            }
+        }
+    }
+}

@@ -1107,8 +1107,8 @@ struct PipelineView: View {
                         toggleExpanded: split ? { toggleGraphOnly(row.node) } : { cycle(row.node) },
                         // 隣は鎖の隣ではなく**画面の隣**。畳んだ Section の配下と
                         // 入れ替わって行が消えないように、ドラッグと同じ道を通す。
-                        moveUp: { moveRow(row.visible, to: row.visible - 1) },
-                        moveDown: { moveRow(row.visible, to: row.visible + 2) },
+                        moveUp: { step(row.visible, down: false) },
+                        moveDown: { step(row.visible, down: true) },
                         canMoveUp: row.visible > 0,
                         canMoveDown: row.visible < visible.count - 1,
                         block: row.block,
@@ -1614,18 +1614,19 @@ struct PipelineView: View {
         // 判定は縦だけ見る。鎖は 1 列なので横は絵の都合でしかない。
         let moving = anchorRect.offsetBy(dx: 0, dy: dragShift.height)
 
-        if at > 0, let above = geometry[visible[at - 1].node.id], moving.minY < above.midY {
-            swap(at, to: at - 1)
+        if let above = neighbor(of: at, down: false, in: visible),
+           let middle = midY(of: above, in: visible), moving.minY < middle {
+            swap(at, to: above.lowerBound)
             return
         }
-        if at < visible.count - 1, let below = geometry[visible[at + 1].node.id] {
-            if moving.maxY > below.midY {
+        if let below = neighbor(of: at, down: true, in: visible) {
+            if let middle = midY(of: below, in: visible), moving.maxY > middle {
                 // **組の最後から下へ出ようとしたら、組を閉じる。**
                 // そのまま入れ替えると、次の組の見出しを飛び越えて
                 // 今度はそちらの中に入るだけで、外に出ることができない。
                 if visible[at].block == .bottom { leaveGroup(at); return }
-                // 下へは 2 つ先。move(_:to:) は List の onMove と同じ数え方。
-                swap(at, to: at + 2)
+                // 下へは相手の 1 つ先。move(_:to:) は List の onMove と同じ数え方。
+                swap(at, to: below.upperBound)
             }
         } else if visible[at].block == .bottom, let mine = geometry[id],
                   moving.midY > mine.maxY {
@@ -1634,6 +1635,27 @@ struct PipelineView: View {
             // （maxY > mine.maxY + height/2）と同じ量。
             leaveGroup(at)
         }
+    }
+
+    /// その行を上（下）へ動かすときに越える相手。画面の行の範囲。
+    ///
+    /// ふつうは隣の 1 行。**閉じた組を動かすときは、開いている組を丸ごと 1 つと数える。**
+    /// 組は入れ子にできないので、行の間へ落とすと相手の組がそこで 2 つに割れる。
+    private func neighbor(of at: Int, down: Bool, in visible: [Row]) -> Range<Int>? {
+        let next = down ? at + 1 : at - 1
+        guard visible.indices.contains(at), visible.indices.contains(next) else { return nil }
+        guard visible[at].isCollapsed, visible[next].block != .alone else { return next..<(next + 1) }
+        var first = next, last = next
+        while first > 0, visible[first].block != .top { first -= 1 }
+        while last < visible.count - 1, visible[last].block != .bottom { last += 1 }
+        return first..<(last + 1)
+    }
+
+    /// 相手の矩形の中心。測れていない行があれば nil。
+    private func midY(of range: Range<Int>, in visible: [Row]) -> CGFloat? {
+        guard let top = geometry[visible[range.lowerBound].node.id],
+              let bottom = geometry[visible[range.upperBound - 1].node.id] else { return nil }
+        return (top.minY + bottom.maxY) / 2
     }
 
     /// 組から出す。**掴んでいる段の直前に、名前の無い Section を挿す。**
@@ -1974,12 +1996,13 @@ struct PipelineView: View {
     ///
     /// 例外が 2 つ。
     ///   - Level Meter は「図だけ」で止める。畳むと名前の行に細い棒が出る形で、
-    ///     音が来ているかを見るために置く道具だから
+    ///     音が来ているかを見るために置く道具だから。**2ch のときだけ。**多チャンネルでは
+    ///     棒が 12 本になって場所を取るので、ほかと同じく畳める
     ///   - 図を持たないもの（SFZ Note Player）は「図だけ」の段が無いので 開く ↔ 畳む
     private func cycle(_ node: EffeTuneDSP.Node) {
         let id = node.id
         let hasGraph = ETEffectViews.hasGraph(node.spec.type)
-        let keepsGraph = node.spec.type == "LevelMeterPlugin"
+        let keepsGraph = node.spec.type == "LevelMeterPlugin" && EffeTuneDSP.routedChannels(of: node) <= 2
 
         // **動かさない。**
         //
@@ -2039,39 +2062,28 @@ struct PipelineView: View {
 
         let target = visible.indices.contains(destination) ? visible[destination].index
                                                            : dsp.chain.count
-        // 落ちた先が畳んだ Section の中なら、EffeTuneDSP.move が開く
-        // （revealHidden）。連れて行った配下は開く理由に数えない。
-        let wasVisible = Set(visible.map(\.node.id))
+        let isClosed: (UUID) -> Bool = { !isOpen($0) }
         if dragging == nil {
             ETChainUndo.run(.move, dsp: dsp, undoManager: undoManager) {
-                dsp.move(from: moving, to: target)
+                dsp.move(from: moving, to: target, isClosed: isClosed)
             }
         } else {
             // 掴んでいる間は入れ替えのたびに積まない。離したときに 1 回だけ登録する（endDrag）。
-            dsp.move(from: moving, to: target)
+            dsp.move(from: moving, to: target, isClosed: isClosed)
         }
-
-        // **見えていたのに消えた段を開く。**
-        //
-        // EffeTuneDSP.move が開くのは掴んだ行のぶんだけ。畳んだ Section を動かすと、
-        // 掴んでいない段が新しくその Section の配下に入ることがある。行は rows から
-        // 落ち、同時に sectionGate もその Section の入切へ移る（applySectionGates）。
-        // Section が切ってあれば、**画面から消えた段が黙って素通しになる**。
-        //   鎖 [SecA(畳), EQ, SecB(開), Comp, Delay] → 画面 [SecA, SecB, Comp, Delay]
-        //   SecA を SecB の下へ落とすと [SecB, SecA, EQ, Comp, Delay] になり、
-        //   SecA の範囲が Comp と Delay まで伸びる。
-        // 掴んだかどうかではなく「見えていたものが消えたか」で開く。
-        let nowVisible = Set(rows.map(\.node.id))
-        dsp.revealHidden(wasVisible.subtracting(nowVisible))
     }
 
     /// ⋯ の Move Up / Move Down。画面の 1 行を、画面の隣へ動かす。
     ///
     /// 数え方は List の onMove と同じで、上へは 1 つ前、下へは 2 つ先
     /// （自分が抜けるぶん 1 つずれる）。ドラッグと同じ move(_:to:) を通すので、
-    /// 畳んだ Section を動かせば配下も付いてくるし、畳んだ Section の中へ
-    /// 入ったら開く。鎖の添字で動かしていた頃は、隣が画面に無い行だと
-    /// そこへ入り込んで動かした行が消えていた。
+    /// 畳んだ Section を動かせば配下も付いてくるし、畳んだ Section の中へは
+    /// 入らずに越える。
+    private func step(_ at: Int, down: Bool) {
+        guard let next = neighbor(of: at, down: down, in: rows) else { return }
+        moveRow(at, to: down ? next.upperBound : next.lowerBound)
+    }
+
     private func moveRow(_ from: Int, to destination: Int) {
         // 端の行では項目を押せないようにしてあるが、-1 を渡すと
         // move(_:to:) が「画面の外＝末尾へ」と解いてしまうので、ここでも止める。

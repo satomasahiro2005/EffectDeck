@@ -111,15 +111,23 @@ struct MeterView: View {
 
     private var height: CGFloat {
         // 段の高さ＋隙間＋下の目盛り。
-        CGFloat(max(channels.count, 1)) * (rowHeight + 6) + 18
+        CGFloat(max(channels.count, 1)) * (rowHeight + gap) + 18
     }
+
+    /// 段の隙間。段が多いときは詰める（12 段だと図だけで画面の 1/3 を超える）。
+    private var gap: CGFloat { channels.count > 8 ? 3 : 6 }
+
+    /// 値を段ごとに棒の右へ出すか。**上の行に並ぶのは 4 段まで。**それより多いと
+    /// 幅が足りず、「1 …  2 …」と名前だけになって値が読めない。
+    private var readsPerRow: Bool { showsReadout && channels.count > 4 }
 
     var body: some View {
         GraphCanvas(
             x: ETAxis.decibels(range, step: 0).with(ticks: tickMarks),
             y: .blank(),
             height: height,
-            insets: ETGraphInsets(leading: 16, trailing: 8, top: 4, bottom: 14),
+            insets: readsPerRow ? ETGraphInsets(leading: 24, trailing: 36, top: 4, bottom: 14)
+                                : ETGraphInsets(leading: 16, trailing: 8, top: 4, bottom: 14),
             readout: showsReadout ? readout : [],
             caption: caption,
             badge: badge,
@@ -127,9 +135,11 @@ struct MeterView: View {
             draw: { context, plot in
                 let rows = channels.count
                 guard rows > 0 else { return }
-                let gap: CGFloat = 6
-                let total = CGFloat(rows) * rowHeight + CGFloat(max(rows - 1, 0)) * gap
-                var top = plot.rect.midY - total / 2
+                let natural = CGFloat(rows) * self.rowHeight + CGFloat(max(rows - 1, 0)) * self.gap
+                // 畳んだカードは高さに上限がある（collapsedGraphHeight）。段が多くて収まらなければ縮める。
+                let fit = min(1, plot.rect.height / natural)
+                let rowHeight = self.rowHeight * fit, gap = self.gap * fit
+                var top = plot.rect.midY - natural * fit / 2
 
                 for channel in channels {
                     let row = CGRect(x: plot.rect.minX, y: top,
@@ -175,6 +185,13 @@ struct MeterView: View {
                                     .font(.system(size: 9, weight: .semibold, design: .monospaced))
                                     .foregroundStyle(.secondary),
                                  at: CGPoint(x: row.minX - 4, y: row.midY), anchor: .trailing)
+
+                    if readsPerRow {
+                        context.draw(Text(String(format: "%.1f", peak))
+                                        .font(.system(size: 9, weight: .medium, design: .monospaced))
+                                        .foregroundStyle(.secondary),
+                                     at: CGPoint(x: row.maxX + 34, y: row.midY), anchor: .trailing)
+                    }
                 }
             })
         .onChange(of: channels) { _, new in
@@ -242,11 +259,13 @@ struct MeterView: View {
     /// 下端（`-96.0 dB`）がいちばん長いので、そこに合わせれば時間で変わらない。
     private var readout: [ETReadoutItem] {
         let width = ETFormat.db(range.lowerBound, decimals: 1).count
-        return channels.map { channel in
-            let text = ETFormat.db(peakValue(channel), decimals: 1)
-            return ETReadoutItem(channel.label,
-                                 String(repeating: " ", count: max(0, width - text.count)) + text)
+        func item(_ label: String, _ db: Double) -> ETReadoutItem {
+            let text = ETFormat.db(db, decimals: 1)
+            return ETReadoutItem(label, String(repeating: " ", count: max(0, width - text.count)) + text)
         }
+        // 段ごとの値は棒の右にあるので、上の行にはいちばん大きい値だけを出す。
+        if readsPerRow { return [item("PEAK", channels.map(peakValue).max() ?? range.lowerBound)] }
+        return channels.map { item($0.label, peakValue($0)) }
     }
 }
 

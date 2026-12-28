@@ -97,6 +97,7 @@ struct LevelMeterView: View {
 
     /// 棒の高さ。畳んだら少し細くするが、読める太さは保つ。
     private func rowHeight(count: Int) -> CGFloat {
+        if count > 8 { return 9 }
         if graphOnly { return count > 2 ? 9 : 13 }
         return count > 2 ? 12 : 18
     }
@@ -106,15 +107,18 @@ struct LevelMeterView: View {
         return (0..<count).map { ch in
             let db = ETdB.fromAmplitude(r.peaks[ch], floor: Self.floorDB)
             return ETMeterChannel(id: ch,
-                                  label: Self.label(ch, of: count),
+                                  label: label(ch, of: count),
                                   levelDB: bars[ch] ?? db,
                                   peakDB: db,
                                   clipped: r.clipped[ch])
         }
     }
 
-    static func label(_ channel: Int, of count: Int) -> String {
-        count == 2 ? (channel == 0 ? "L" : "R") : "\(channel + 1)"
+    /// サラウンドで回しているときは場所の名前（L・C・Ls など）。機器の本数に合わせているときは番号。
+    private func label(_ channel: Int, of count: Int) -> String {
+        if count == 2 { return channel == 0 ? "L" : "R" }
+        if let places = dsp.surround?.places, places.count == count { return places[channel] }
+        return "\(channel + 1)"
     }
 
     // MARK: 落とす

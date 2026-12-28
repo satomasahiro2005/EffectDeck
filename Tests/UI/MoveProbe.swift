@@ -217,11 +217,10 @@ final class MoveProbe: XCTestCase {
 
     // MARK: - 2. 動かした段が黙って素通しになる
 
-    /// 切ってある Section の下へ落とすと、その段が止まる。
-    /// **これは上流と同じ振る舞い**（dsp-pipeline-descriptor.js:190-212 の sectionGate）で、
-    /// 直す対象ではない。ここで確かめるのは「落とした所へ行くこと」と
+    /// 畳んで切ってある Section の下へ落としても、その中には入らない（ETChainEditing.reordered が
+    /// 終端を挿す）ので止まらない。ここで確かめるのは「落とした所へ行くこと」と
     /// 「行が画面から消えないこと」の 2 つ。
-    /// 止まったこと自体は applog の `publish ... active= gated=` に出る。
+    /// 止まっていないことは applog の `publish ... active= gated=` に出る。
     func testDropIntoDisabledSection() {
         let app = XCUIApplication()
         app.launchArguments = ["-ETSeed",
@@ -251,10 +250,9 @@ final class MoveProbe: XCTestCase {
     /// 畳んだ Section を動かしたときに、**掴んでいない段**が画面から消えないか。
     ///
     /// 鎖 [SecA(畳), TC, SecB(開), Comp, RSRev] → 画面 [SecA, SecB, Comp, RSRev]。
-    /// SecA を SecB の 1 つ下へ落とすと鎖は [SecB, SecA, TC, Comp, RSRev] になり、
-    /// 畳んだままの SecA の範囲が Comp と RSRev まで伸びる。掴んでいないので
-    /// EffeTuneDSP.move の revealHidden には入らず、行だけが消えていた。
-    /// 同時に 2 本の sectionGate が SecB の入切から SecA の入切へ移る。
+    /// 前は SecA を SecB の 1 つ下へ落とすと鎖が [SecB, SecA, TC, Comp, RSRev] になり、
+    /// 畳んだままの SecA の範囲が Comp と RSRev まで伸びて、行だけが消えていた。
+    /// いまは開いている組を丸ごと越える（PipelineView.neighbor）。
     func testMovingCollapsedSectionKeepsRowsVisible() {
         let app = XCUIApplication()
         // 先頭の Section だけ畳んだ状態で始めたいが、-ETCollapsed は全部畳む。

@@ -461,27 +461,15 @@ final class EffeTuneDSP: ObservableObject {
 
     /// 鎖の並びを変える。位置は**鎖の添字**（画面の行番号ではない）。
     ///
-    /// 動かした先が畳んだ Section の配下なら、その Section を開く（revealHidden）。
-    /// 開かないと動かした行が画面から消え、どこへ行ったのか分からなくなる。
-    /// 畳んだ Section と一緒に運ばれた配下は開く理由に数えない。Section ごと
-    /// 動かしただけで、畳んでおいた中身が勝手に開いてしまうため。
-    func move(from source: IndexSet, to destination: Int) {
-        // 連れて行かれるだけの配下。掴んだ行ではないので開く対象から外す。
-        let a = analysis
-        let moved = Set(source.compactMap { chain.indices.contains($0) ? chain[$0].id : nil })
-        var carried: Set<UUID> = []
-        for i in source where chain.indices.contains(i) {
-            guard chain[i].isSection, !expanded.contains(chain[i].id) else { continue }
-            for member in a.members(of: chain[i].id) where moved.contains(member) {
-                carried.insert(member)
-            }
-        }
-        let grabbed = moved.subtracting(carried)
-
-        chain.move(fromOffsets: source, toOffset: destination)
+    /// 閉じた組には何も出入りしない（ETChainEditing.reordered）。開いて見せることもしない。
+    /// - Parameter isClosed: その Section を画面で閉じているか。開閉の覚えは iPhone と 2 列で
+    ///   別々に持っているので、画面が渡す。
+    func move(from source: IndexSet, to destination: Int, isClosed: (UUID) -> Bool) {
+        let order = ETChainEditing.reordered(
+            roles: chain.map(\.role), closed: chain.map { $0.isSection && isClosed($0.id) },
+            moving: source, to: destination)
+        chain = order.map { $0.map { chain[$0] } ?? Self.rootResetMarker() }
         publish()
-        revealHidden(grabbed)
-        normalizeRootResets()
     }
 
     /// **rootReset を正規形にする。**鎖を動かした後段から通す。
@@ -541,8 +529,7 @@ final class EffeTuneDSP: ObservableObject {
     /// 起きない（js/ui/pipeline/pipeline-item-builder.js:795-836 は
     /// パラメータの表示を畳むだけ）。
     ///
-    /// 画面ではなくここに置いてあるのは、鎖を動かす口（move / add）がこちらで、
-    /// ドラッグからも ⋯ からも同じ扱いになるようにするため。
+    /// 使うのは足したときだけ。並べ替えは閉じた組の中へ入れない（move）。
     func revealHidden(_ ids: Set<UUID>) {
         guard !ids.isEmpty else { return }
         // **持ち主を引くだけ。**鎖を走って範囲を数え直さない。
