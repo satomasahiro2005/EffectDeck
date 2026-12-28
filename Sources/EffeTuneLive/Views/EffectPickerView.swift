@@ -877,13 +877,22 @@ struct EffectPickerView: View {
     }
 
     /// AirPods の面。上に出力の切り替え、下に部品。行はプリセットと同じ（押せば入り、つまめば落とせる）。
+    ///
+    /// **切り替えは一覧の行にしない。**足すものと同じ並びだと、設定なのか部品なのかが見分けられない
+    /// （本人）。鎖のカードと同じ板にして、一覧の上に固定する。
     private var airPodsList: some View {
+        VStack(spacing: 0) {
+            AirPodsOutputCard()
+                .padding(.horizontal, 14)
+                .padding(.top, 2)
+                .padding(.bottom, 12)
+            Divider()
+            airPodsParts
+        }
+    }
+
+    private var airPodsParts: some View {
         List {
-            Section {
-                AirPodsOutputRows()
-            } header: {
-                presetHeader(group: nil, title: "Output")
-            }
             ForEach(ETSpatialPresets.groups, id: \.title) { group in
                 Section {
                     ForEach(group.presets) { preset in
@@ -1378,20 +1387,31 @@ struct EffectPickerView: View {
 }
 
 /// AirPods へ多チャンネルのまま出すかのトグルと、いま何本で出ているか。
-private struct AirPodsOutputRows: View {
+private struct AirPodsOutputCard: View {
     @ObservedObject private var io = AudioIO.shared
     @ObservedObject private var prefs = Preferences.shared
 
     var body: some View {
-        Toggle("Spatial Audio", isOn: Binding(get: { io.spatialAudioWanted },
-                                              set: { prefs.spatialAudio = $0 }))
-        LabeledContent("Channels") {
-            Text(value).monospacedDigit()
+        Card {
+            Toggle(isOn: Binding(get: { io.spatialAudioWanted }, set: { prefs.spatialAudio = $0 })) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Spatial Audio")
+                        .etFont(size: 17, weight: .semibold)
+                    Text(state)
+                        .etFont(size: 13)
+                        .monospacedDigit()
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 12)
         }
     }
 
-    private var value: String {
+    private var state: String {
         if io.spatialAudioWanted, !io.plan.spatial { return "Waiting for AirPods" }
-        return ETChannelReading(io: io)?.value ?? "—"
+        guard io.running else { return "—" }
+        guard io.plan.spatial, let layout = io.plan.layout else { return "\(io.plan.outputs) channels" }
+        return "\(layout.name) · \(layout.channels) channels"
     }
 }
