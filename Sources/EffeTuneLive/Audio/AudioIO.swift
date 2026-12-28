@@ -1017,9 +1017,6 @@ final class AudioIO: ObservableObject {
             hasPeer = nowPeer
         }
 
-        // 動画のアプリが絵を合わせられるよう、耳に届くまでの遅れを拡張へ伝える（変わったときだけ送る）。
-        if running { ETLinkReceiver.setDelayFrames(UInt32(min(2, max(0, heardDelay)) * 48000)) }
-
         // 背景でも毎回通す。ロック画面の中身と、プロトコル移行の帯を消す判定が使う。
         let nowReceived = ETLinkReceiver.shared.receivedFrames
         updateNowPlaying()
@@ -1070,6 +1067,10 @@ final class AudioIO: ObservableObject {
         }
 
         guard plan.rebuild else { return }
+
+        // 動画のアプリが絵を合わせられるよう、耳に届くまでの遅れを拡張へ伝える（変わったときだけ送る）。
+        // 経路と鎖が落ち着いていれば動かないので、背景では経路の見直しと同じ間隔でよい。
+        if running { ETLinkReceiver.setDelayFrames(UInt32(min(2, max(0, heardDelay)) * 48000)) }
 
         // イヤホンを挿すとハードウェアのレートごと変わる。組んだときのレートと
         // 食い違ったまま流すと出力の速さがずれるので、組み直す。
