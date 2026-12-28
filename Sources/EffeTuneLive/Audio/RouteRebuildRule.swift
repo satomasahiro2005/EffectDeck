@@ -26,7 +26,7 @@ struct ETRouteRebuildRule {
 
     /// 目盛り 1 つぶん見る。
     /// - Parameters:
-    ///   - mismatch: いま食い違っているか（下の rateMismatch / channelMismatch）。
+    ///   - mismatch: いま食い違っているか（下の rateMismatch か、組んだ形と欲しい形の違い）。
     ///   - now: `ProcessInfo.processInfo.systemUptime`。
     ///   - lastStart: 最後に start() を試みた時刻（同じ時計）。
     /// - Returns: いま組み直すなら true。true を返したら数え直す。
@@ -46,13 +46,6 @@ struct ETRouteRebuildRule {
     static func rateMismatch(running: Bool, built: Double?, hardware: Double) -> Bool {
         guard running, let built, hardware > 0 else { return false }
         return abs(hardware - built) >= 1
-    }
-
-    /// 本数の食い違い。`actual` は processingChannels を通した後の本数で比べる
-    /// （モノラル経路でも 2 本で組むので、1ch の出力を食い違いと見ない）。
-    static func channelMismatch(running: Bool, built: Int?, actual: Int) -> Bool {
-        guard running, let built else { return false }
-        return actual != built
     }
 }
 

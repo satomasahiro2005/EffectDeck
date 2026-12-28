@@ -158,10 +158,19 @@ struct RoutingRow: View {
 /// バスとチャンネルの見せ方。カードの頭でも使う。
 enum ETRouting {
     /// 画面に出す選択肢。処理幅は出力IFに合わせて 2〜16ch になるが
-    /// （AudioIO.processingChannels）、3ch 目以降の単独と対は出さない。
-    /// ただし取り込んだプリセットがそれらを持っていても値は保つ。
-    static var channelOptions: [(Int8, String)] {
-        [(-1, "Stereo"), (-2, "All"), (0, "Left"), (1, "Right")]
+    /// （AudioIO.processingChannels）、3ch 目以降の単独と対は、サラウンドで回している間
+    /// （ETSurroundLayout）だけ出す。取り込んだプリセットがそれらを持っていれば値は保つ。
+    @MainActor static var channelOptions: [(Int8, String)] {
+        let base: [(Int8, String)] = [(-1, "Stereo"), (-2, "All"), (0, "Left"), (1, "Right")]
+        switch EffeTuneDSP.shared.surround {
+        case nil:
+            return base
+        case .quad?:
+            return base + [(17, "3+4 Rear")]
+        case .height714?:
+            return base + [(2, "3 Center"), (3, "4 LFE"), (18, "5+6 Side"), (19, "7+8 Rear"),
+                           (20, "9+10 Top Front"), (21, "11+12 Top Rear")]
+        }
     }
 
     static func channelName(_ spec: Int8) -> String {

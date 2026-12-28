@@ -43,6 +43,9 @@ struct ETAudioSnapshot: Equatable {
     var bufferedFrames: UInt32 = 0
     var received: UInt64 = 0
     var applied: Int = 0
+    /// 鎖を回す本数・出す本数と、多チャンネルの出口が足す遅れ（ms）。
+    var plan = ETOutputPlan.make(layout: nil, hardware: 2, canSpatialize: false)
+    var surroundMs: Double = 0
 
     // ETLinkReceiver（拡張と本体のあいだ）
     /// 再同期で置き直す狙いの値（設定の Extension link）。その瞬間の溜まりではない。
@@ -276,6 +279,42 @@ struct ETLoadReading {
     var accessibility: String { "CPU, \(percent) percent of each block" }
 }
 
+// MARK: - 本数
+
+/// いま鎖を何本で回し、何本で出しているか。帯と Settings が同じものを使う。
+struct ETChannelReading: Equatable {
+    /// 鎖の本数と、出口の本数。
+    let channels: Int
+    let outputs: Int
+    /// "7.1.4" など。2ch のときと、出力の本数に合わせているときは nil。
+    let layout: String?
+    let spatial: Bool
+
+    /// 鳴らしていない間は作らない。
+    init?(_ s: ETAudioSnapshot) {
+        guard s.running else { return nil }
+        channels = s.plan.channels
+        outputs = s.plan.outputs
+        layout = s.plan.layout?.name
+        spatial = s.plan.spatial
+    }
+
+    /// "2"、"8"、"12 (7.1.4)"、畳んでいるときは "12 (7.1.4) → 2"。
+    var value: String {
+        guard let layout else { return "\(channels)" }
+        return "\(channels) (\(layout))" + (spatial ? "" : " → \(outputs)")
+    }
+
+    /// 帯の下の段。空間オーディオへ渡しているなら並びの名前、そうでなければ出している本数。
+    var outText: String { spatial ? (layout ?? "\(outputs)") : "\(outputs)" }
+
+    var voice: String {
+        let run = "Effects run on \(channels) channels"
+        if spatial, let layout { return run + ", playing \(layout) in Spatial Audio" }
+        return outputs == channels ? run : run + ", mixed down to \(outputs)"
+    }
+}
+
 // MARK: - 出るまでの遅れ
 
 /// 帯の 2 つ（I/O と Fx）と Settings の Total delay を、**1 回の丸めで**作る。
@@ -317,6 +356,8 @@ struct ETDelayReading {
     /// 積んでいるエフェクトが足す遅れ。**処理レートで数える。**
     let fxMs: Double
     let blockFrames: Int
+    /// 空間オーディオの出口か。blockMs は、そのとき先に積む量。
+    let surround: Bool
     /// 帯に出す 2 つ。足すと totalMs。
     let split: ETDelaySplit
 
@@ -326,8 +367,10 @@ struct ETDelayReading {
     static func ioMs(_ s: ETAudioSnapshot) -> Double {
         // 拡張と本体のあいだ。再同期でここへ置き直すので、その瞬間の
         // 溜まりではなく狙いの値（設定の Extension link）。
-        let frames = Double(s.linkTargetFrames) + Double(s.blockFrames) + Double(s.resamplerLatency)
-        return frames / s.deviceRate * 1000
+        // 空間オーディオの出口は、1 ブロックではなく先に積む量（surroundMs）が遅れになる。
+        let block = s.plan.spatial ? 0 : Double(s.blockFrames)
+        let frames = Double(s.linkTargetFrames) + block + Double(s.resamplerLatency)
+        return frames / s.deviceRate * 1000 + s.surroundMs
     }
 
     /// **エフェクト自身の遅延。**足さないと I/O と同じ値になり、Fx のぶんだけ
@@ -348,7 +391,8 @@ struct ETDelayReading {
         split = Self.split(s)
         totalMs = split.totalMs
         linkMs = Double(s.linkTargetFrames) / rate * 1000
-        blockMs = Double(s.blockFrames) / rate * 1000
+        surround = s.plan.spatial
+        blockMs = surround ? s.surroundMs : Double(s.blockFrames) / rate * 1000
         filterMs = Double(s.resamplerLatency) / rate * 1000
         blockFrames = s.blockFrames
     }
@@ -362,7 +406,7 @@ struct ETDelayReading {
     /// 0 のものは出さない（オーバーサンプルを切っていれば filter は無い）。
     var summary: String {
         var parts = [String(format: "input %.1f", linkMs),
-                     String(format: "buffer %.1f", blockMs)]
+                     String(format: surround ? "surround %.1f" : "buffer %.1f", blockMs)]
         if filterMs > 0.05 { parts.append(String(format: "filter %.1f", filterMs)) }
         if fxMs > 0.05     { parts.append(String(format: "Fx %.1f", fxMs)) }
         return "Total delay \(totalMs) ms · " + parts.joined(separator: " · ")
@@ -392,8 +436,10 @@ struct ETStripReading: Equatable {
     /// 効果を回しているレート（入口 × オーバーサンプリング倍率）。
     let rate: String
     let rateIsOff: Bool
+    let channels: ETChannelReading?
 
     init(_ s: ETAudioSnapshot) {
+        channels = ETChannelReading(s)
         let d = ETDelayReading.split(s)
         ioMs = d.ioMs
         fxMs = d.fxMs
@@ -430,7 +476,7 @@ enum ETRateText {
 
 /// Status 節の 2 行目以降。当てはまるものを**全部**、固定の順で出す。
 ///
-/// 順は深刻さ。音が出ない → 音程がずれる → 途切れる → 効いていない。
+/// 順は深刻さ。音が出ない → 音程がずれる → 途切れる → 広がらない → 効いていない。
 /// 条件をビューの if に散らすと、どれがいつ出るのか誰にも分からなくなる。
 struct ETIssue: Identifiable {
     let id: String
@@ -489,7 +535,18 @@ struct ETIssue: Identifiable {
                       + "raise the latency, or remove an effect."))
         }
 
-        // 4. 鎖が切ってある。警告ではなく事実の確認なので色を付けない。
+        // 4. サラウンドの鎖を 2ch へ畳んでいる。広がりは聞こえない。
+        if s.running, s.plan.folds {
+            out.append(ETIssue(
+                id: "surround",
+                tone: .normal,
+                systemImage: "airpodspro",
+                title: "Surround is mixed down to stereo",
+                detail: "Connect AirPods and turn on Spatial Audio in Control Center while "
+                      + "EffectDeck is open."))
+        }
+
+        // 5. 鎖が切ってある。警告ではなく事実の確認なので色を付けない。
         //    「エフェクトが効いていない」の原因のうち、これだけは断定できる。
         //    applied == 0 は撮影や起動直後にも起きるので数えない。
         if s.bypass, s.hasPeer {

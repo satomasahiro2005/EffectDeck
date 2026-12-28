@@ -376,6 +376,7 @@ final class EffeTuneLiveExtension: MediaDeviceExtension, RealtimeSampleHandling 
         // 外へ繋ぐのは許されているので、そちら 1 本にした。
         senderStopWork?.cancel()
         senderStopWork = nil
+        ETLinkSender.shared.onDelay = { EffeTuneDriver.shared.setLatencyFrames($0) }
         ETLinkSender.shared.start()
         // 音のスレッドで走るので、何も捕まえず、C 関数を直に呼ぶ
         // （ObjC のメソッドだと objc_msgSend と、シングルトンの retain/release が毎回入る）。

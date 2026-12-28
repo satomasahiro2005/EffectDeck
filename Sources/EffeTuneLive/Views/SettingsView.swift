@@ -55,7 +55,6 @@ struct SettingsView: View {
             List {
                 switch pane {
                 case .audio:
-                    SpatialTestSection(io: io)
                     StatusSection(io: io, dsp: dsp)
                     // **音 → 電池 → 見た目 → 数字の順に並べる。**
                     // 以前は Processing と Power のあいだに見た目の設定
@@ -195,6 +194,7 @@ struct SettingsView: View {
             // **バッファのすぐ下。**この 2 つは表裏で、詰めるほど 1 枠あたりの
             // 猶予が減り、同じ鎖でも間に合わなくなる。離すと結び付かない。
             ProcessingTimeRow(io: io)
+            ChannelsRow(io: io)
             DelayRow(io: io)
         } header: {
             Text("Processing")
@@ -330,54 +330,6 @@ struct SettingsView: View {
                 Text(ETReporterThanks.line)
             }
         }
-    }
-}
-
-/// 5.1 を AirPods へ渡す試験（SpatialOutput.swift）。この枝だけのもの。
-private struct SpatialTestSection: View {
-    let io: AudioIO
-    @State private var on = ETSpatialTest.enabled
-    @State private var margin = ETSpatialTest.margin
-    @State private var layout = ETSpatialTest.layout
-    @State private var block = ETSpatialTest.block
-    @State private var tone = false
-
-    var body: some View {
-        Section {
-            Toggle("Send surround to headphones", isOn: $on)
-                .onChange(of: on) { _, v in ETSpatialTest.enabled = v; rebuild() }
-            Toggle("Channel test tone", isOn: $tone)
-                .onChange(of: tone) { _, v in io.spatial?.testTone = v }
-                .disabled(!on)
-            ETSegmentedChoice(title: "Channels", values: ETSpatialTest.Layout.allCases,
-                              label: \.label, selection: $layout)
-                .onChange(of: layout) { _, v in ETSpatialTest.layout = v; rebuild() }
-            ETSegmentedChoice(title: "Extra buffer", values: ETSpatialTest.Margin.allCases,
-                              label: \.label, selection: $margin)
-                .onChange(of: margin) { _, v in ETSpatialTest.margin = v; io.spatial?.reloadSettings() }
-            ETSegmentedChoice(title: "Block size", values: ETSpatialTest.Block.allCases,
-                              label: \.label, selection: $block)
-                .onChange(of: block) { _, v in ETSpatialTest.block = v; io.spatial?.reloadSettings() }
-            TimelineView(.periodic(from: .now, by: 0.5)) { _ in
-                VStack(spacing: 4) {
-                    ForEach(io.spatialReport, id: \.0) { row in
-                        HStack(alignment: .firstTextBaseline) {
-                            Text(row.0).foregroundStyle(.secondary)
-                            Spacer(minLength: 8)
-                            Text(row.1).monospacedDigit().multilineTextAlignment(.trailing)
-                        }
-                    }
-                }
-                .font(.footnote)
-            }
-        } header: {
-            Text("Spatial test")
-        }
-    }
-
-    private func rebuild() {
-        io.rebuildForSpatialTest()
-        io.spatial?.testTone = tone
     }
 }
 
@@ -525,6 +477,20 @@ private struct StatusSection: View {
         } header: {
             Text("Status")
         }
+    }
+}
+
+/// いま鎖を何本で回し、何本で出しているか。言い回しは ETChannelReading が持っている。
+private struct ChannelsRow: View {
+    @ObservedObject var io: AudioIO
+
+    var body: some View {
+        LabeledContent("Channels") {
+            Text(ETChannelReading(io: io)?.value ?? "—")
+                .monospacedDigit()
+                .foregroundStyle(.secondary)
+        }
+        .font(.body)
     }
 }
 

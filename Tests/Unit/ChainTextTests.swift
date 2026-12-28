@@ -403,8 +403,7 @@ final class ChainTextTests: XCTestCase {
     // MARK: - 本物のデータ
 
     /// 同梱の鎖は全部そのまま通る。**値は1つも変わらない。**
-    /// 控えに残ってよいのはMatrixの経路（mx）だけ。あれはparamsに無く、実際に読まれずに
-    /// 落ちている（gen_catalog.pyのCHAIN_UNSUPPORTEDの注記）。黙らせずに言うのが正しい。
+    /// 控えにも何も残らない。
     func testSystemPresetsPassUnchanged() throws {
         XCTAssertFalse(ETSystemPresets.isEmpty)
         var ignored: [String] = []
@@ -418,7 +417,7 @@ final class ChainTextTests: XCTestCase {
             XCTAssertEqual(result.report.limited, [], preset.id)
             ignored += result.report.ignored.map { "\(preset.id): \($0)" }
         }
-        XCTAssertEqual(ignored, ["4 Channel/Matrix: Matrix.mx", "4 Channel/Rear Reverb: Matrix.mx"])
+        XCTAssertEqual(ignored, [])
     }
 
     /// 出荷時プリセット（エフェクト1個ぶん）も、段に包んで通すと何も変わらず、控えも空。

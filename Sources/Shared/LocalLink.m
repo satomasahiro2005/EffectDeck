@@ -151,7 +151,25 @@ typedef enum {
     ETLinkTimerLive,   // 繋がっているが起こし役が居ない: 前の 2ms
 } ETLinkTimerMode;
 
+// 本体 → 拡張。音とは逆向きに、耳に届くまでの遅れだけを送る。
+//
+// 動画のアプリは、出力が名乗る遅れのぶんだけ絵を遅らせて口の動きを合わせる。仮想デバイスは
+// ずっと 0 を名乗っていたので、AirPods で聴くと EffectDeck と Bluetooth の遅れがそのままずれに
+// なっていた。本体が測った値を同じソケットの戻り道で渡し、ドライバが名乗り直す。
+//
+// 形は 8 バイト（目印と、48kHz のフレーム数。どちらも u32）。古い拡張は戻り道を読まないので、
+// 送っても何も起きない（変わったときにしか送らず、溜まるのは数十バイト）。
+#define ET_LINK_DELAY_MAGIC  0x594c4445u   // "EDLY"
+#define ET_LINK_DELAY_BYTES  8
+#define ET_LINK_DELAY_STEP   240           // 5ms
+// 送り手が戻り道を見に行く間隔（pump の回数）。起こされたついでに見るだけなので、
+// このために起きることは無い。8 回で約 0.17 秒。
+#define ET_LINK_DELAY_EVERY  8
+
 @implementation ETLinkSender {
+    // 戻り道の読みかけと、最後に受けた値。_q の持ち物。
+    uint8_t _backBuf[ET_LINK_DELAY_BYTES];
+    size_t _backLen;
     int _fd;
     dispatch_queue_t _q;
     dispatch_source_t _timer;
@@ -399,6 +417,7 @@ void ETLinkSenderPushInterleaved(const float *samples, uint32_t frames, uint32_t
     dispatch_source_set_event_handler(_writable, ^{ [weak writableFired]; });
     dispatch_source_set_cancel_handler(_writable, ^{ close(fd); });
     _writableArmed = NO;
+    _backLen = 0;
     _r = atomic_load(&_w);   // 繋がった時点から送る
     // 前の接続で送り残したチャンクの途中から流すと、新しいストリームの先頭が
     // ヘッダにならない。持ち越しはここで捨てる。
@@ -452,6 +471,23 @@ void ETLinkSenderPushInterleaved(const float *samples, uint32_t frames, uint32_t
     return YES;
 }
 
+/// 本体が伝えてきた遅れを読む。来ていなければすぐ戻る。_q の上で呼ぶ。
+/// 0（相手が閉じた）と失敗は見ない。切れたことは send の失敗で分かる。
+- (void)readDelay {
+    for (int i = 0; i < 4; i++) {
+        ssize_t n = recv(_fd, _backBuf + _backLen, ET_LINK_DELAY_BYTES - _backLen, MSG_DONTWAIT);
+        if (n <= 0) return;
+        _backLen += (size_t)n;
+        if (_backLen < ET_LINK_DELAY_BYTES) continue;
+        _backLen = 0;
+        uint32_t message[2];
+        memcpy(message, _backBuf, sizeof(message));
+        if (message[0] != ET_LINK_DELAY_MAGIC) return;
+        void (^handler)(uint32_t) = self.onDelay;
+        if (handler) handler(message[1]);
+    }
+}
+
 - (void)pump {
     _pumpCount++;
     // **_w を読む前に下ろす。**音のスレッドは積んでから交換するので、
@@ -468,6 +504,7 @@ void ETLinkSenderPushInterleaved(const float *samples, uint32_t frames, uint32_t
     // 繋がったらタイマーを止める。繋がっているあいだに起こし役が抜けたときは
     // ここで 2ms へ移る。変わらなければ比べて戻るだけ。
     [self retimePump];
+    if (_pumpCount % ET_LINK_DELAY_EVERY == 0) [self readDelay];
 
     if (![self flushPending]) return;   // 前回の残りが先
 
@@ -577,6 +614,9 @@ void ETLinkSenderPushInterleaved(const float *samples, uint32_t frames, uint32_t
     size_t _rxLen;
     // 受け取ったバイトの累計。読み手のスレッドが、読んで進んだかを見る。
     uint64_t _rxBytes;
+    // 拡張へ伝える遅れと、いまの相手へ最後に送った値（まだなら UINT32_MAX）。_q の持ち物。
+    uint32_t _delay;
+    uint32_t _delaySent;
     uint64_t _badSamples;
     // 今の相手を受けた時点の _receivedFrames。枯れの判定はこの相手から
     // 受け取った分で見る（累計で見ると 2 本目以降の立ち上がりを枯れと数える）。
@@ -688,6 +728,28 @@ static ETLinkJitter gJitter = ET_LINK_JITTER_INIT;
 + (uint64_t)starveFrames { return atomic_load_explicit(&gJitter.starveFrames, memory_order_relaxed); }
 + (uint32_t)trimCount    { return atomic_load_explicit(&gJitter.trimCount, memory_order_relaxed); }
 + (uint64_t)trimFrames   { return atomic_load_explicit(&gJitter.trimFrames, memory_order_relaxed); }
+
++ (void)setDelayFrames:(uint32_t)frames {
+    ETLinkReceiver *s = [ETLinkReceiver shared];
+    dispatch_async(s->_q, ^{
+        s->_delay = frames;
+        [s sendDelay];
+    });
+}
+
+/// 耳に届くまでの遅れを拡張へ送る。ほとんど動いていなければ送らない。_q の上で呼ぶ。
+- (void)sendDelay {
+    if (_peerFd < 0 || _delay == 0) return;
+    if (_delaySent != UINT32_MAX) {
+        uint32_t moved = _delay > _delaySent ? _delay - _delaySent : _delaySent - _delay;
+        if (moved < ET_LINK_DELAY_STEP) return;
+    }
+    uint32_t message[2] = { ET_LINK_DELAY_MAGIC, _delay };
+    // 8 バイトなので途中で切れない。書けなければ捨てて、次に動いたときに送る。
+    if (send(_peerFd, message, sizeof(message), MSG_DONTWAIT) != (ssize_t)sizeof(message)) return;
+    _delaySent = _delay;
+    os_log(ETLinkLog(), "ET 遅れを伝えた frames=%u", _delay);
+}
 
 /// 繋ぎ直したときに、浅い側から始め直す。
 + (void)resetLinkState {
@@ -866,7 +928,11 @@ static void ETLinkReceiverTakeChunk(void *ctx, const uint8_t *payload, uint32_t 
     if (_probeSrc) dispatch_source_set_timer(_probeSrc, DISPATCH_TIME_FOREVER, RX_PROBE_NS, 0);
     int fl = fcntl(c, F_GETFL, 0);
     fcntl(c, F_SETFL, fl | O_NONBLOCK);
+    // 遅れを送り返す（sendDelay）ので、相手が消えた直後の send で SIGPIPE に落ちないようにする。
+    int one = 1;
+    setsockopt(c, SOL_SOCKET, SO_NOSIGPIPE, &one, sizeof(one));
     _peerFd = c;
+    _delaySent = UINT32_MAX;
     _rxLen = 0;     // 前の相手の書きかけを新しいストリームに混ぜない
     _receivedAtAccept = _receivedFrames;
     // **浅い側から始め直す。**前の相手で枯れて深くしたぶんを
@@ -892,6 +958,7 @@ static void ETLinkReceiverTakeChunk(void *ctx, const uint8_t *payload, uint32_t 
 
     dispatch_suspend(_acceptSrc);
     _acceptPaused = YES;
+    [self sendDelay];
 }
 
 /// fd が尽きたときに、待ち受けの通知を 1 秒止める。_q の上で呼ぶ。

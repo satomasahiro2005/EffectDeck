@@ -38,6 +38,9 @@ NS_ASSUME_NONNULL_BEGIN
 /// ObjC のメソッドから呼ぶ版。中身は下の ETLinkSenderPushInterleaved。
 /// リアルタイムスレッドからは C 関数のほうを呼ぶこと（こちらは objc_msgSend を通る）。
 - (void)pushInterleaved:(const float *)samples frames:(uint32_t)frames channels:(uint32_t)channels;
+/// 本体が伝えてきた「受け取ってから耳に届くまで」（48kHz のフレーム数）。変わったときに
+/// 送り手の queue の上で呼ぶ。start より前に入れておく。
+@property (nonatomic, copy, nullable) void (^onDelay)(uint32_t frames);
 @end
 
 /// 音のスレッドから呼ぶ。内部のリングに積み、送り手が寝ていれば 1 回だけ起こす。
@@ -69,6 +72,9 @@ void ETLinkSenderPushInterleaved(const float *samples, uint32_t frames, uint32_t
 
 /// 狙いの下限（フレーム）。0 で外す。5.1 / 7.1.4 の出口の間だけ深くする（AudioIO の start）。
 + (void)setTargetFloor:(uint32_t)frames;
+/// 受け取ってから耳に届くまでの遅れ（48kHz のフレーム数）を拡張へ伝える。
+/// 前に伝えた値から 5ms 以上動いたときだけ送る。繋ぎ直したときは自分で送り直す。
++ (void)setDelayFrames:(uint32_t)frames;
 
 /// 溜まりが尽きて無音を書いた回数と、そのフレーム数。
 /// **耳では数えられない。**数百ミリ秒に 1 度の枯れは聞き取れない。

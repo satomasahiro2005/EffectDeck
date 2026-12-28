@@ -436,6 +436,8 @@ targets:
       # 設定の型を引くので、下のDesigners/*Design.swiftも要る。PipelineForm・ETChainText・
       # EffectPresetStoreCoreが引く。
       - path: Sources/EffeTuneLive/DSP/DesignParams.swift
+      # Matrix の経路（mx）の読み書き。DesignParamsが引く。Foundationだけ（SurroundTests）。
+      - path: Sources/EffeTuneLive/DSP/MatrixRoutes.swift
       - path: Sources/EffeTuneLive/DSP/HeadphoneEQ.swift
       - path: Sources/EffeTuneLive/DSP/SpeakerCorrection.swift
       # CHAIN.mdの見本と、積んでいる版の語彙（chain/v<版>/effects.json）を実行時に読む。
@@ -499,6 +501,9 @@ targets:
       - path: Sources/EffeTuneLive/Audio/OutputDevice.swift
       # 出力補正（Output Correction）の値だけの判断：slot の数え方・端末ごとのプリセットの紐付け・切り替えの段取り・共有の平らげ。Foundationだけ（OutputCorrectionTests）。
       - path: Sources/EffeTuneLive/DSP/OutputCorrectionCore.swift
+      # 鎖が 3 本目より先を使うときの本数と出し方、同梱のサラウンド。Foundationだけ（SurroundTests）。
+      - path: Sources/EffeTuneLive/DSP/Surround.swift
+      - path: Sources/EffeTuneLive/DSP/SpatialPresets.swift
       # プロトコル名を替えた版へ上げた人にだけ再起動の案内を出し、音が続いたら消す（#12）。
       # Foundationだけ（ProtocolMigrationTests）。入れ物はETKeyValueStorage（上で入れてある）。
       - path: Sources/EffeTuneLive/Audio/ProtocolMigration.swift

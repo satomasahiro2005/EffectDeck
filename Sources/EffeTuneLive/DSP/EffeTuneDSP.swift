@@ -90,6 +90,9 @@ final class EffeTuneDSP: ObservableObject {
     /// ここに入っているものは載らない。
     @Published private(set) var correction: [Node] = []
 
+    /// 鎖を多チャンネルで回しているときの並び。書くのは AudioIO.start() だけで、prepare の前。
+    var surround: ETSurroundLayout?
+
     /// エンジンへ渡す並び。main の後ろに補正。**slot はこの並びの位置。**
     /// main の slot は chain の添字と同じなので、段ごとの口（setValue など）の呼び手はそのまま通る。
     var nodes: [Node] { chain + correction }
@@ -405,7 +408,9 @@ final class EffeTuneDSP: ObservableObject {
             // （上流は defaultParameters から channel を外す。plugin-manager.js:47）。
             node.channelSpec = -2
         default:
-            break
+            if surround != nil {
+                node.channelSpec = ETSurround.widened(type: node.spec.type, channelSpec: node.channelSpec)
+            }
         }
         applyConstructorValues(&node)
     }
@@ -1317,6 +1322,11 @@ final class EffeTuneDSP: ObservableObject {
             ETAssetReattach.paramsChanged(self[slot: index])
             if index < chain.count { RemoteMirror.shared.paramsChanged(at: index) }
         }
+        // Matrix の経路は設計ではなく値そのもの。すぐカーネルへ渡す。
+        if self[slot: index].spec.type == ETMatrixRoutes.type {
+            pushParams(self[slot: index])
+            if index < chain.count { RemoteMirror.shared.paramsChanged(at: index) }
+        }
     }
 
     /// IR Reverb の下ごしらえのつまみ（dc / co / dt / tr）を 1 つ変える。
@@ -1505,11 +1515,8 @@ final class EffeTuneDSP: ObservableObject {
         if self[slot: index].spec.type == ETChainText.sfzType {
             SFZLoader.shared.forget(nodeID: self[slot: index].id)
         }
-        // 経路と測定は鎖の外の置き場にある。上流はどちらも既定に入っているので戻す。
+        // 測定は鎖の外の置き場にある。上流は既定に入っているので戻す。
         switch self[slot: index].spec.type {
-        case "MatrixPlugin":
-            // mx は足した時の対角（matrix.js:105-111）。
-            MatrixRouting.shared.reset(self[slot: index], engine: engine)
         case "CrosstalkCancellationPlugin":
             // ll / lr / rl / rr は空、設計の指示は初期値（crosstalk_cancellation.js:46-55）。
             CrosstalkStore.shared.reset(node: self[slot: index])
@@ -2301,7 +2308,18 @@ final class EffeTuneDSP: ObservableObject {
     }
 
     private func pushParams(_ node: Node, onlyIfChanged: Bool = false) {
-        guard engine != 0, node.instance != 0, node.spec.floatCount > 0 else { return }
+        guard engine != 0, node.instance != 0 else { return }
+        // Matrix は float を持たない。経路はバイトの並びで渡す（MatrixRoutes.swift）。
+        if node.spec.type == ETMatrixRoutes.type {
+            let bytes = ETMatrixRoutes.packed(ETMatrixRoutes.routes(node.design))
+            let st = bytes.withUnsafeBufferPointer {
+                et_instance_set_param_bytes(engine, node.instance, $0.baseAddress,
+                                            UInt32(bytes.count), node.spec.paramsHash, 0)
+            }
+            if Int(st) != ET_OK { log.error("Matrix の経路が通らない status=\(st)") }
+            return
+        }
+        guard node.spec.floatCount > 0 else { return }
         // 音量に追従する PEQ は、帯を組にせず2台で鳴らす（ETPEQBlend）。渡し方は drivePEQ。
         if node.automation != nil, let layout = ETPEQBlend.Layout(node.spec) {
             drivePEQ(node, layout: layout)

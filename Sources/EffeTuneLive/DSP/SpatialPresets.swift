@@ -1,5 +1,5 @@
 //  SpatialPresets.swift
-//  2ch を AirPods の空間オーディオ向けに広げる鎖。**試験用。**
+//  2ch を 7.1.4 へ広げ、AirPods の空間オーディオで聴くための鎖。
 //
 //  Spatial Mapper が帯域ごとに「はっきりした音」「響き」「残り」へ分ける。
 //  - はっきりした音と残りは前の 3 本へ。真ん中の音は C が主役になり、左右の音は左右に残る。
@@ -12,20 +12,18 @@
 //  混ざった普通の曲では横から何も鳴らない（合成音で確かめた。75 で 0%、0 で狙いどおり）。
 //  **Energy Preservation は切る。**入れると成分ごとの合計が元に揃い、広げる量を係数で決められない。
 //
-//  並びは L R C LFE Ls Rs Rls Rrs と、高い所の前左右・後ろ左右（SpatialOutput の Layout）。
+//  並びは L R C LFE Ls Rs Rls Rrs と、高い所の前左右・後ろ左右（ETSurroundLayout.height714）。
 //  LFE は使わない（どの場所も低い所まで鳴るので、足すと低音だけ増える）。
 
 import Foundation
 
 enum ETSpatialPresets {
 
-    static let category = "Headphone Surround"
+    static let category = "AirPods Surround"
 
     static let all: [ETSystemPreset] = [
-        make("5.1", wide: false, height: false),
-        make("5.1 Wide", wide: true, height: false),
-        make("7.1.4", wide: false, height: true),
-        make("7.1.4 Wide", wide: true, height: true),
+        make("7.1.4", wide: false),
+        make("7.1.4 Wide", wide: true),
         stage("Club Stage", stay: 0.35, cross: 0.2, send: [0.5, 0.45, 0.5, 0.4], halls: [
             Hall(time: 1.7, wait: 14, base: 13, spread: 6, damp: 4.5, lowCut: 150, wet: 48),
             Hall(time: 1.9, wait: 34, base: 17, spread: 7, damp: 5, lowCut: 160, wet: 48),
@@ -120,7 +118,7 @@ enum ETSpatialPresets {
                               json: data.flatMap { String(data: $0, encoding: .utf8) } ?? "{}")
     }
 
-    private static func make(_ name: String, wide: Bool, height: Bool) -> ETSystemPreset {
+    private static func make(_ name: String, wide: Bool) -> ETSystemPreset {
         // 出力の番号（0 始まり）→ (L から, R から)
         let front: [Int: (Double, Double)] = [0: (0.85, -0.15), 1: (-0.15, 0.85), 2: (0.5, 0.5)]
         var direct = front
@@ -129,8 +127,8 @@ enum ETSpatialPresets {
             direct[4] = (0.35, -0.35)
             direct[5] = (-0.35, 0.35)
         }
-        // 横・後ろ・上の前・上の後ろの順。5.1 は横だけ。
-        let places = height ? [4, 6, 8, 10] : [4]
+        // 横・後ろ・上の前・上の後ろの順。
+        let places = [4, 6, 8, 10]
         let ambience: [Double] = wide ? [1, 0.9, 0.8, 0.7] : [0.9, 0.7, 0.5, 0.4]
         let sides: [Double] = wide ? [0.7, 0.5, 0.4, 0.35] : [0.45, 0.3, 0.2, 0.15]
         let stay = wide ? 0.3 : 0.5
@@ -144,8 +142,7 @@ enum ETSpatialPresets {
         }
 
         var chain = [mapper(directness: 90, direct: direct, diffuse: diffuse, residual: residual)]
-        let delays: [(String, Double)] = height
-            ? [("56", 9), ("78", 17), ("910", 6), ("1112", 23)] : [("56", 12)]
+        let delays: [(String, Double)] = [("56", 9), ("78", 17), ("910", 6), ("1112", 23)]
         for (channel, ms) in delays {
             chain.append(["name": "Time Alignment", "enabled": true, "channel": channel,
                           "parameters": ["dl": ms]])
@@ -164,8 +161,5 @@ enum ETSpatialPresets {
     }
 }
 
-/// 画面に並べる同梱プリセット。上流のもの（Generated）の前に、この枝のものを置く。
-/// **5.1 / 7.1.4 の出口が切れている間は出さない。**2ch のまま使うとセンターへ回した歌が消える。
-var ETBundledPresets: [ETSystemPreset] {
-    (ETSpatialTest.enabled ? ETSpatialPresets.all : []) + ETSystemPresets
-}
+/// 画面に並べる同梱プリセット。上流のもの（Generated）の前に、このアプリのものを置く。
+let ETBundledPresets: [ETSystemPreset] = ETSpatialPresets.all + ETSystemPresets

@@ -69,6 +69,10 @@ typedef void (^EffeTuneSampleHandler)(const float *_Nonnull *_Nonnull data,
 - (void)stopCapture;
 
 /// 直近に届いたサンプルの情報（デバッグ用）。
+/// 書き出した音が耳に届くまで（48kHz のフレーム数）。デバイスの遅れとして名乗り、
+/// 動画のアプリはそのぶん絵を遅らせる。変わったときだけホストへ知らせる。
+- (void)setLatencyFrames:(uint32_t)frames;
+
 @property (nonatomic, readonly) double sampleRate;
 @property (nonatomic, readonly) uint32_t channelCount;
 @property (nonatomic, readonly) uint64_t framesDelivered;

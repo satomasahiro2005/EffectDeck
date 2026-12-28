@@ -33,7 +33,10 @@ private final class RenderState {
     let capacity: Int          // 入力レートでのフレーム数の上限
     let factor: Int
     let sampleRate: Double     // 出力（＝入力）レート
-    let channels: Int          // DSP と出力の本数。入力リンクだけは常に stereo
+    let channels: Int          // 鎖を回す本数。入力リンクだけは常に stereo
+    let outputs: Int           // 出口へ書く本数。畳むときだけ channels より少ない
+    /// 2 本へ畳むときの係数（ETSurroundLayout.fold）。畳まないなら nil。
+    let fold: UnsafeMutablePointer<Float>?
 
     let interleaved: UnsafeMutablePointer<Float>   // capacity * 2
     let planar: UnsafeMutablePointer<Float>        // capacity * channels
@@ -70,11 +73,20 @@ private final class RenderState {
 
     private var timebase = mach_timebase_info_data_t()
 
-    init(capacity: Int, sampleRate: Double, factor: Int, channels: Int) {
+    init(capacity: Int, sampleRate: Double, factor: Int, plan: ETOutputPlan) {
+        let channels = plan.channels
         self.capacity = capacity
         self.sampleRate = sampleRate
         self.factor = factor
         self.channels = channels
+        outputs = plan.outputs
+        if plan.folds, let gains = plan.layout?.fold {
+            let copy = UnsafeMutablePointer<Float>.allocate(capacity: gains.count)
+            copy.initialize(from: gains, count: gains.count)
+            fold = copy
+        } else {
+            fold = nil
+        }
 
         interleaved = .allocate(capacity: capacity * 2)
         planar      = .allocate(capacity: capacity * channels)
@@ -98,6 +110,7 @@ private final class RenderState {
     }
 
     deinit {
+        fold?.deallocate()
         interleaved.deallocate()
         planar.deallocate()
         hi.deallocate()
@@ -132,7 +145,7 @@ final class AudioIO: ObservableObject {
     /// 作り直せるように let ではなく var。
     private var engine = AVAudioEngine()
     private var node: AVAudioSourceNode?
-    /// 5.1 を iOS へ渡す出口（試験用）。立っている間は engine を回さない。
+    /// 多チャンネルを畳まずに iOS へ渡す出口。立っている間は engine を回さない。
     private(set) var spatial: ETSpatialOutput?
     private var render: RenderState?
 
@@ -141,9 +154,11 @@ final class AudioIO: ObservableObject {
     @Published var running = false
     @Published var sampleRate: Double = 48000
     @Published var processingRate: Double = 48000
-    /// DSP から AVAudioEngine へ渡している本数。ステレオ入力を Spatial Mapper 等で
-    /// 広げるため、接続中の出力が 4ch 以上なら同じ本数で処理する。
-    @Published var outputChannels: Int = 2
+    /// いま組んである形（鎖を回す本数・出す本数・空間オーディオへ渡しているか）。
+    /// 鎖が 3 本目より先を使うか、出力そのものが 3ch 以上あれば 2 本より増える。
+    @Published private(set) var plan = ETOutputPlan.make(layout: nil, hardware: 2, canSpatialize: false)
+    /// 多チャンネルの出口が足している遅れ（ms）。使っていなければ 0。
+    @Published private(set) var surroundMs: Double = 0
     @Published var status = "Stopped"
     @Published var route = "—"
     @Published var listening = false
@@ -248,40 +263,53 @@ final class AudioIO: ObservableObject {
     /// 音の経路に関わる設定が変わったら組み直す。一瞬切れる。
     private func rebuild() {
         guard running else { return }
-        stop(keepListening: true)
-        start()
+        start()     // 頭で止めてから組む
     }
 
-    /// 試験の切り替え（ETSpatialTest）を変えたあとに呼ぶ。
-    func rebuildForSpatialTest() { rebuild() }
+    /// その経路で、iOS が多チャンネルを空間オーディオとして描けるか。
+    ///
+    /// `isSpatialAudioEnabled` は「出力が対応していて、入になっている」ときだけ true。耳に着ける
+    /// ものに限る（本体のスピーカーも true を返すが、この出口からは鳴らない）。
+    private static func canSpatialize(_ route: AVAudioSessionRouteDescription) -> Bool {
+        guard route.outputs.count == 1, let out = route.outputs.first, out.isSpatialAudioEnabled,
+              !ETAudioSessionRules.isOwnDevice(portName: out.portName) else { return false }
+        return [.bluetoothA2DP, .bluetoothLE, .headphones, .usbAudio].contains(out.portType)
+    }
 
-    /// 試験の読み。iOS が答えた値と、こちらが渡している値を並べる。
-    var spatialReport: [(String, String)] {
+    /// 鎖が使う並び。**PC の鎖を編集している間は、いまのまま動かさない**（鳴っているのは PC）。
+    private var wantedLayout: ETSurroundLayout? {
+        guard !RemoteMirror.shared.isRemote else { return plan.layout }
+        return ETSurround.layout(of: EffeTuneDSP.shared.chain, current: running ? plan.layout : nil)
+    }
+
+    private func wantedPlan(_ session: AVAudioSession) -> ETOutputPlan {
+        ETOutputPlan.make(layout: wantedLayout, hardware: session.outputNumberOfChannels,
+                          canSpatialize: Self.canSpatialize(session.currentRoute))
+    }
+
+    /// いまの出口の様子。記録に出す。
+    private var surroundLine: String {
         let session = AVAudioSession.sharedInstance()
         let out = session.currentRoute.outputs.first
         let st = spatial?.snapshot
-        return [
-            ("Output", out?.portName ?? "none"),
-            ("Output type", out?.portType.rawValue ?? "none"),
-            ("Spatial Audio on this output", out?.isSpatialAudioEnabled == true ? "On" : "Off"),
-            ("iOS renders it as", ETSpatialTest.name(session.renderingMode)),
-            ("Channels sent", "\(outputChannels)"),
-            ("Channels iOS reports", "\(session.outputNumberOfChannels)"),
-            ("Session", session.category == .playback ? "Playback" : "Play & record"),
-            ("Output latency", String(format: "%.0f ms", session.outputLatency * 1000)),
-            ("Queued ahead", st.map { String(format: "%.0f / %.0f ms", $0.leadMs, $0.targetMs) } ?? "-"),
-            ("Restarts", st.map { "\($0.restarts) (\($0.lastRestart))" } ?? "-"),
-            ("Skipped ahead", st.map { "\($0.skips)" } ?? "-"),
-            ("Longest pause in feed", st.map { String(format: "%.0f ms", $0.longestStallMs) } ?? "-"),
-            ("Silence inserted", st.map { "\($0.silentChunks)" } ?? "-"),
-            ("Longest work", st.map { String(format: "%.1f ms", $0.longestWorkMs) } ?? "-"),
-            ("Realtime thread", st.map { $0.realtime ? "Yes" : "No" } ?? "-"),
-            ("Input ran dry / trimmed", "\(ETLinkReceiver.starveCount) / \(ETLinkReceiver.trimCount)"),
-            ("Input buffer", "\(ETLinkReceiver.shared.bufferedFrames) / \(ETLinkReceiver.targetFrames)"),
-            ("Flushed by iOS", st.map { "\($0.flushes)" } ?? "-"),
-            ("Renderer error", st.map { $0.failed ? $0.error : "none" } ?? "-"),
-            ("Looping back", loopback ? "Yes" : "No")
-        ]
+        return "surround ch=\(plan.channels) out=\(plan.outputs) spatial=\(plan.spatial)"
+            + " layout=\(plan.layout?.name ?? "-") port=\(out?.portType.rawValue ?? "-")"
+            + " enabled=\(out?.isSpatialAudioEnabled == true) hw=\(session.outputNumberOfChannels)"
+            + " category=\(session.category == .playback ? "playback" : "playAndRecord")"
+            + String(format: " outlat=%.0f lead=%.0f delay=%.0f", session.outputLatency * 1000,
+                     st?.leadMs ?? 0, heardDelay * 1000)
+            + " restarts=\(st?.restarts ?? 0)(\(st?.lastRestart ?? "-")) skips=\(st?.skips ?? 0)"
+            + " flushes=\(st?.flushes ?? 0) rt=\(st?.realtime ?? false) err=\(st?.error ?? "")"
+            + " dry=\(ETLinkReceiver.starveCount) trim=\(ETLinkReceiver.trimCount)"
+    }
+
+    /// 音が拡張から届いてから、耳に届くまでの秒数。動画のアプリへ伝える（ETLinkReceiver.setDelay）。
+    private var heardDelay: Double {
+        let session = AVAudioSession.sharedInstance()
+        let rate = max(sampleRate, 1)
+        let before = (Double(ETLinkReceiver.targetFrames) + Double(resamplerLatency)) / rate
+            + Double(pipelineLatency) / max(processingRate, 1)
+        return before + (spatial?.leadSeconds ?? session.outputLatency + session.ioBufferDuration)
     }
 
     /// External processorの処理フォーマットが変わったときに組み直す。
@@ -443,6 +471,8 @@ final class AudioIO: ObservableObject {
     }
 
     func start() {
+        // 下の stop() が running を下ろすので、鎖の並びはその前に決める（段を切っただけでは戻さない）。
+        let wanted = wantedLayout
         // 失敗しても次まで 1 秒空けるため、入口で押しておく（followPeer が見る）。
         lifecycle.startAttempted(at: ProcessInfo.processInfo.systemUptime)
         // 組んだ直後はレートが落ち着くまで、背景でも見張る。
@@ -468,17 +498,17 @@ final class AudioIO: ObservableObject {
             // このアプリが共有の出力コンテキストへ参加してしまっていた。
             // ピッカーを外して解決したので、BT も override も戻す。
             //
-            // **5.1 の出口を使う経路だけ .playback にする。**.playAndRecord のままだと
+            // **空間オーディオへ渡すときだけ .playback にする。**.playAndRecord のままだと
             // iOS が空間化しない（2026-12-28 実機、AirPods）。.playback では
             // overrideOutputAudioPort が効かず仮想デバイスから抜けられないので、
-            // ほかの経路は .playAndRecord のまま。
-            let spatialRoute = ETSpatialTest.wants(session.currentRoute)
+            // ほかは .playAndRecord のまま。
+            let spatialRoute = wanted != nil && Self.canSpatialize(session.currentRoute)
             try setCategory(session, spatial: spatialRoute)
             try session.setPreferredSampleRate(48000)
             try session.setPreferredIOBufferDuration(prefs.latency.bufferDuration)
             try session.setActive(true)
             // 開く前に読んだ経路と違っていたら、種類だけ合わせ直す。
-            if ETSpatialTest.wants(session.currentRoute) != spatialRoute {
+            if (wanted != nil && Self.canSpatialize(session.currentRoute)) != spatialRoute {
                 try setCategory(session, spatial: !spatialRoute)
             }
             configureMultichannelOutput(session)
@@ -527,8 +557,11 @@ final class AudioIO: ObservableObject {
             return
         }
 
-        // 5.1 の出口はレートの変換も iOS が受け持つので、リンクの 48kHz のまま渡す。
-        let useSpatial = session.category == .playback && ETSpatialTest.wants(session.currentRoute)
+        let plan = ETOutputPlan.make(layout: wanted, hardware: session.outputNumberOfChannels,
+                                     canSpatialize: session.category == .playback
+                                         && Self.canSpatialize(session.currentRoute))
+        // 空間オーディオの出口はレートの変換も iOS が受け持つので、リンクの 48kHz のまま渡す。
+        let useSpatial = plan.spatial
         let sr = useSpatial ? ETAudioSessionRules.linkSampleRate
                             : ETAudioSessionRules.effectiveSampleRate(session.sampleRate)
         // リンクは 48kHz 固定（LocalLink.h、EffeTuneDriver.m の kSampleRate）。
@@ -543,14 +576,15 @@ final class AudioIO: ObservableObject {
             log.notice("device rate \(sr) != 48000, link is fixed at 48k")
         }
         let factor = Int(prefs.processingRate.factor)
-        let channels = useSpatial ? ETSpatialTest.layout.channels : ETAudioSessionRules.processingChannels(
-            forOutputChannels: session.outputNumberOfChannels)
-        let state = RenderState(capacity: Self.capacity, sampleRate: sr, factor: factor,
-                                channels: channels)
+        let channels = plan.channels
+        let state = RenderState(capacity: Self.capacity, sampleRate: sr, factor: factor, plan: plan)
         state.gate.idleSeconds = prefs.powerMode.idleSeconds
         state.gate.thresholdLinear = PowerGate.linearThreshold(decibels: prefs.silenceThresholdDb)
         render = state
+        self.plan = plan
 
+        // 多チャンネルで回す間は、出力補正も新しく足す段も全部のチャンネルに掛ける。
+        EffeTuneDSP.shared.surround = plan.layout
         EffeTuneDSP.shared.prepare(sampleRate: sr * Double(factor), maxChannels: UInt32(channels),
                                    maxFrames: UInt32(Self.capacity * factor))
         // External processors run at the same processing rate as the native
@@ -566,22 +600,19 @@ final class AudioIO: ObservableObject {
         // 外部処理の尾（リバーブの残響など）が長ければ、休むのをそれまで待つ。
         refreshGateIdle()
 
-        // 5.1 / 7.1.4 の出口は時計で引くので、AVAudioEngine のように受信の刻みと揃わない。
-        // 平均の溜まりが 1300〜1600 だと 7〜17 秒ごとに枯れ、3000 前後なら 40 秒以上続いた
-        // （2026-12-28 実機）。
         ETLinkReceiver.setTargetFloor(useSpatial ? ETSpatialOutput.inputTarget : 0)
-        if useSpatial {
-            guard let out = ETSpatialOutput(sampleRate: sr, layout: ETSpatialTest.layout, render: { frames, list in
+        if useSpatial, let layout = plan.layout {
+            guard let out = ETSpatialOutput(sampleRate: sr, layout: layout, render: { frames, list in
                 _ = Self.renderBlock(state, frameCount: frames, ablPtr: list)
             }) else {
-                status = "Spatial output failed"
+                status = "Audio engine failed: surround output"
                 return
             }
             out.start()
             spatial = out
         } else {
             let fmt = AVAudioFormat(standardFormatWithSampleRate: sr,
-                                    channels: AVAudioChannelCount(channels))!
+                                    channels: AVAudioChannelCount(plan.outputs))!
             let src = AVAudioSourceNode { _, _, frameCount, ablPtr -> OSStatus in
                 Self.renderBlock(state, frameCount: frameCount, ablPtr: ablPtr)
             }
@@ -608,12 +639,12 @@ final class AudioIO: ObservableObject {
         lifecycle.started()
         sampleRate = sr
         processingRate = sr * Double(factor)
-        outputChannels = channels
+        surroundMs = useSpatial ? ETSpatialOutput.addedMs : 0
         resamplerLatency = Int(ETResampler_LatencySamples(state.resampler))
         status = ETAudioSessionRules.runningStatus(sampleRate: sr)
         refreshRoute()
         updateNowPlaying()
-        log.notice("start sr=\(sr) x\(factor) ch=\(channels) route=\(self.route, privacy: .public)")
+        log.notice("start sr=\(sr) x\(factor) ch=\(channels) out=\(plan.outputs) spatial=\(plan.spatial) route=\(self.route, privacy: .public)")
     }
 
     private func setCategory(_ session: AVAudioSession, spatial: Bool) throws {
@@ -790,13 +821,16 @@ final class AudioIO: ObservableObject {
         }
         state.elapsed += Double(n) / state.sampleRate
 
+        // 2ch の出力へは畳んで出す。
+        if let gains = state.fold { ETAudioBufferOps.fold(p, frames: n, channels: channels, gains: gains) }
+
         // Mini Meters（PiP）の鎖の出口。
         ETMeterTap_Write(Int32(ET_METER_TAP_OUTPUT), p, UInt32(channels), UInt32(n))
 
         // 7. 出力へ書く。インターリーブの口・本数の過不足・容量を超えたフレームは
         //    ETAudioBufferOps.writeOutput が受け持つ（AudioBufferOpsTests）。
         state.meter = ETAudioBufferOps.writeOutput(
-            planar: p, frames: n, channels: channels,
+            planar: p, frames: n, channels: state.outputs,
             frameCount: Int(frameCount), bufferCount: abl.count) { k in
                 (abl[k].mData?.assumingMemoryBound(to: Float.self), Int(abl[k].mNumberChannels))
             }
@@ -823,6 +857,7 @@ final class AudioIO: ObservableObject {
         if !keepListening { ETLinkReceiver.shared.stop() }
         EffeTuneDSP.shared.reset()
         render = nil
+        surroundMs = 0
         level = 0
         // start() は毎回ここを通るので、同じ値を書かない（publish が増えるだけ）。
         if running { running = false }
@@ -873,7 +908,8 @@ final class AudioIO: ObservableObject {
         let session = AVAudioSession.sharedInstance()
         let delay = ETAudioSessionRules.displayDelay(
             sync: Preferences.shared.syncVisualsToAudio,
-            outputLatency: session.outputLatency, ioBufferDuration: session.ioBufferDuration,
+            outputLatency: spatial?.leadSeconds ?? session.outputLatency,
+            ioBufferDuration: spatial == nil ? session.ioBufferDuration : 0,
             resamplerLatency: resamplerLatency, sampleRate: session.sampleRate)
         Telemetry.shared.poll(engine: EffeTuneDSP.shared.engine, displayDelay: delay)
     }
@@ -936,10 +972,10 @@ final class AudioIO: ObservableObject {
             // devicectl device process launch --console で無線でも読める。
             ETLogTap.record(line)
             if ETConsoleLog.on { print(line) }
-            let spatialLine = "spatial " + spatialReport.map { "\($0.0)=\($0.1)" }.joined(separator: " | ")
-            log.notice("\(spatialLine, privacy: .public)")
-            ETLogTap.record(spatialLine)
-            if ETConsoleLog.on { print(spatialLine) }
+            let surround = surroundLine
+            log.notice("\(surround, privacy: .public)")
+            ETLogTap.record(surround)
+            if ETConsoleLog.on { print(surround) }
         }
 
         // 撮影のときは繋がっている扱いにする。そうしないと
@@ -960,6 +996,9 @@ final class AudioIO: ObservableObject {
             if ETConsoleLog.on { print(line) }
             hasPeer = nowPeer
         }
+
+        // 動画のアプリが絵を合わせられるよう、耳に届くまでの遅れを拡張へ伝える（変わったときだけ送る）。
+        if running { ETLinkReceiver.setDelayFrames(UInt32(min(2, max(0, heardDelay)) * 48000)) }
 
         // 背景でも毎回通す。ロック画面の中身と、プロトコル移行の帯を消す判定が使う。
         let nowReceived = ETLinkReceiver.shared.receivedFrames
@@ -1003,8 +1042,10 @@ final class AudioIO: ObservableObject {
             if bufferedFrames != nowBuffered { bufferedFrames = nowBuffered }
 
             let session = AVAudioSession.sharedInstance()
-            let nowBlock = ETAudioSessionRules.blockFrames(ioBufferDuration: session.ioBufferDuration,
-                                                           sampleRate: session.sampleRate)
+            // 空間オーディオの出口は、iOS の刻みではなく自分の刻みで鎖を回す。
+            let nowBlock = spatial != nil ? ETSpatialOutput.chunk
+                : ETAudioSessionRules.blockFrames(ioBufferDuration: session.ioBufferDuration,
+                                                  sampleRate: session.sampleRate)
             if blockFrames != nowBlock { blockFrames = nowBlock }
         }
 
@@ -1031,15 +1072,18 @@ final class AudioIO: ObservableObject {
             return
         }
 
-        let wantsSpatial = ETSpatialTest.wants(session.currentRoute)
-        let actualChannels = wantsSpatial ? ETSpatialTest.layout.channels : ETAudioSessionRules.processingChannels(
-            forOutputChannels: session.outputNumberOfChannels)
-        let channelsOff = ETRouteRebuildRule.channelMismatch(running: running, built: render?.channels,
-                                                             actual: actualChannels)
-            || (running && wantsSpatial != (spatial != nil))
-        if channelRebuild.observe(mismatch: channelsOff, now: uptime,
+        let want = wantedPlan(session)
+        // 鎖が 3 本目より先を使い始めた（使わなくなった）ときは待たない。足した効果が
+        // すぐ聞こえないと、効いていないように見える。
+        if running, want.layout != plan.layout, uptime - lifecycle.lastStartAttempt >= 1 {
+            log.notice("chain layout \(want.layout?.name ?? "stereo", privacy: .public), rebuilding")
+            rebuild()
+            return
+        }
+        // 出力の本数と、空間オーディオの入切。落ち着いてから組み直す。
+        if channelRebuild.observe(mismatch: running && want != plan, now: uptime,
                                   lastStart: lifecycle.lastStartAttempt) {
-            log.notice("hardware channels \(actualChannels) != built \(self.render?.channels ?? 0), rebuilding")
+            log.notice("output plan ch=\(want.channels) out=\(want.outputs) spatial=\(want.spatial), rebuilding")
             rebuild()
         }
     }
@@ -1210,7 +1254,7 @@ final class AudioIO: ObservableObject {
         // この下とで別々に currentRoute を引いていた（tick は 3.3Hz なので
         // 秒 6.7 回）。同じ 1 回から作れば、読む値も食い違わない。
         let cur = sess.currentRoute
-        // 5.1 の出口のまま仮想デバイスへ移ったら、待たずに .playAndRecord へ戻して引き剥がす
+        // 空間オーディオの出口のまま仮想デバイスへ移ったら、待たずに .playAndRecord へ戻して引き剥がす
         // （start() が経路を読み直し、下の escapeVirtualDevice が働く形になる）。
         if running, spatial != nil,
            cur.outputs.contains(where: { ETAudioSessionRules.isOwnDevice(portName: $0.portName) }) {

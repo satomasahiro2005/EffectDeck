@@ -166,7 +166,8 @@ final class OutputCorrection: ObservableObject {
         guard let d = device, let name = preset(for: d.key),
               let form = presets.form(named: name) else { return nil }
         return ETOutputCorrectionTarget(device: d.key, preset: name,
-                                        stamp: ETOutputCorrectionTarget.stamp(form))
+                                        stamp: ETOutputCorrectionTarget.stamp(form),
+                                        wide: EffeTuneDSP.shared.surround != nil)
     }
 
     /// そのプリセットの中身を読んで入れる。読めない段（知らないエフェクト）しか無ければ空の補正になる。
@@ -177,6 +178,9 @@ final class OutputCorrection: ObservableObject {
         let fresh = items.map { item -> PipelineStore.Loaded in
             var item = item
             if !item.externalID.isEmpty { item.externalInstanceID = UUID().uuidString }
+            if t.wide {
+                item.channelSpec = ETSurround.widened(type: item.spec.type, channelSpec: item.channelSpec)
+            }
             return item
         }
         EffeTuneDSP.shared.loadCorrection(fresh)

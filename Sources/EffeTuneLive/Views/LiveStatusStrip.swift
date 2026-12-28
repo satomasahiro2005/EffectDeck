@@ -68,15 +68,23 @@ struct LiveStatusStrip: View {
     ///
     /// 幅は増やせない（ToolbarItem(placement: .principal) は中心から
     /// 右のボタン群の内側までの 2 倍しか使えず、iPhone 16 で 97pt 前後）。
-    /// 4 つ全部を並べると入らないので、2 つずつ 2 面に分けて切り替える。
+    /// 全部を並べると入らないので、2 つずつ 3 面に分けて切り替える。
     /// 選んだ面は覚える。毎回同じものを見たい人のほうが多い。
     private enum Face: String {
         /// 遅れの内訳。鎖が足すぶんと、それ以外（リンク・ブロック・変換）。
         case delay
         /// 負荷と、いま回っているレート。
         case load
+        /// 鎖を回している本数と、出している形。
+        case channels
 
-        var next: Face { self == .delay ? .load : .delay }
+        var next: Face {
+            switch self {
+            case .delay:    return .load
+            case .load:     return .channels
+            case .channels: return .delay
+            }
+        }
     }
     @AppStorage("strip.face") private var faceRaw = Face.delay.rawValue
     private var face: Face { Face(rawValue: faceRaw) ?? .delay }
@@ -166,6 +174,9 @@ struct LiveStatusStrip: View {
                 row("Rate", r.rate,
                     tint: r.rateIsOff ? AnyShapeStyle(.orange) : AnyShapeStyle(.secondary),
                     warns: r.rateIsOff)
+            case .channels:
+                row("Ch", r.channels.map { "\($0.channels)" } ?? "—", tint: AnyShapeStyle(.secondary))
+                row("Out", r.channels?.outText ?? "—", tint: AnyShapeStyle(.secondary))
             }
         }
         // **押せる。** 帯そのものが切り替えの口。
@@ -186,11 +197,28 @@ struct LiveStatusStrip: View {
         .minimumScaleFactor(0.8)
         .accessibilityElement(children: .combine)
         // 読み上げでは略さない。"%" や "ms" をそのまま読ませると意味が通らない。
-        .accessibilityLabel(face == .delay ? r.delayVoice : r.loadVoice)
-        .accessibilityHint("Shows " + (face == .delay ? "CPU and sample rate" : "the delay"))
+        .accessibilityLabel(voice(r))
+        .accessibilityHint("Shows " + hint)
         .accessibilityAddTraits(.isButton)
         .accessibilityShowsLargeContentViewer {
-            Label(face == .delay ? r.delayVoice : r.loadVoice, systemImage: "gauge")
+            Label(voice(r), systemImage: "gauge")
+        }
+    }
+
+    private func voice(_ r: ETStripReading) -> String {
+        switch face {
+        case .delay:    return r.delayVoice
+        case .load:     return r.loadVoice
+        case .channels: return r.channels?.voice ?? "Channels"
+        }
+    }
+
+    /// 押したあとに出る面。
+    private var hint: String {
+        switch face.next {
+        case .delay:    return "the delay"
+        case .load:     return "CPU and sample rate"
+        case .channels: return "the number of channels"
         }
     }
 

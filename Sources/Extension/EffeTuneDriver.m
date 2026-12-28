@@ -54,6 +54,7 @@ static const UInt32   kChannelCount   = 2;
 //   "The minimum allowed value for this is 10923 sample frames."
 // 8192 でしばらく回していたが、下回っていた。
 static const UInt32   kRingFrames     = 16384;
+static const UInt32   kSafetyOffset   = 512;
 
 static os_log_t gLog;
 
@@ -73,6 +74,10 @@ static Boolean          gRegistered = false;  // 直近の登録が生きてい�
 // 手放すどころか activate の途中でデバイスを切られて Unable to Connect になる。
 // 実機で確かめた。ここは常に 1 を返す。
 static UInt64           gIOCount    = 0;
+
+/// 名乗る遅れ（フレーム）。本体が測って送ってくる（LocalLink.m の戻り道）。まだなら 0。
+/// 畳んでも残し、次に選ばれたときは前の値から始める。
+static _Atomic uint32_t gLatencyFrames = 0;
 
 /// WriteMix の累計。**gIOCount と違って 0 に戻らない。**
 /// gIOCount は StartIO と startCapture で 0 に戻るので、そこから取る増分は負になりうる。
@@ -507,7 +512,10 @@ static OSStatus ET_GetPropertyData(AudioServerPlugInDriverRef d, AudioObjectID o
                 // このプロパティとは別系統のはずだが、測っていない。
                 case kAudioDevicePropertyDeviceCanBeDefaultDevice:       PUT(UInt32, 0);
                 case kAudioDevicePropertyDeviceCanBeDefaultSystemDevice: PUT(UInt32, 0);
-                case kAudioDevicePropertyLatency:           PUT(UInt32, 0);
+                // 前は 0 だった。動画のアプリは名乗った遅れのぶん絵を待たせるので、0 だと
+                // AirPods と EffectDeck の遅れがそのまま口の動きとのずれになる。
+                case kAudioDevicePropertyLatency:
+                    PUT(UInt32, atomic_load_explicit(&gLatencyFrames, memory_order_relaxed));
                 case kAudioObjectPropertyOwnedObjects:
                 case kAudioDevicePropertyStreams: {
                     // 出力ストリーム 1 本だけ。入力スコープには何も返さない。
@@ -522,7 +530,7 @@ static OSStatus ET_GetPropertyData(AudioServerPlugInDriverRef d, AudioObjectID o
                     *outDataSize = fit * (UInt32)sizeof(AudioObjectID);
                     return noErr;
                 }
-                case kAudioDevicePropertySafetyOffset:      PUT(UInt32, 512);
+                case kAudioDevicePropertySafetyOffset:      PUT(UInt32, kSafetyOffset);
                 case kAudioDevicePropertyNominalSampleRate: PUT(Float64, kSampleRate);
                 case kAudioDevicePropertyAvailableNominalSampleRates: {
                     if (inDataSize < sizeof(AudioValueRange)) { *outDataSize = 0; return noErr; }
@@ -844,6 +852,20 @@ static void ETFillInterfaceOnce(void) {
         gInterface.BeginIOOperation                 = ET_BeginIOOperation;
         gInterface.DoIOOperation                    = ET_DoIOOperation;
         gInterface.EndIOOperation                   = ET_EndIOOperation;
+    });
+}
+
+- (void)setLatencyFrames:(uint32_t)frames {
+    // 書き出しは SafetyOffset のぶん先に来る。そこはホストが別に数えているので引く。
+    uint32_t told = frames > kSafetyOffset ? frames - kSafetyOffset : 0;
+    if (atomic_exchange_explicit(&gLatencyFrames, told, memory_order_relaxed) == told) return;
+    // 呼ばれるのは音を送る優先度の高いスレッドの上。ホストへの知らせはそこから外す。
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+        if (!gHost || !gRegistered) return;
+        AudioObjectPropertyAddress a = { kAudioDevicePropertyLatency, kAudioObjectPropertyScopeOutput,
+                                         kAudioObjectPropertyElementMain };
+        OSStatus st = gHost->PropertiesChanged(gHost, kObjectID_Device, 1, &a);
+        os_log(gLog, "ET 遅れを名乗り直す frames=%u st=%d", told, (int)st);
     });
 }
 

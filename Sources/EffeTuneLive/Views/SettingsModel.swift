@@ -81,6 +81,8 @@ extension ETAudioSnapshot {
             bufferedFrames: io.bufferedFrames,
             received: io.received,
             applied: io.applied,
+            plan: io.plan,
+            surroundMs: io.surroundMs,
             linkTargetFrames: ETLinkReceiver.targetFrames,
             starveCount: ETLinkReceiver.starveCount,
             starveFrames: ETLinkReceiver.starveFrames,
@@ -103,6 +105,13 @@ extension ETRunState {
 }
 
 extension ETLoadReading {
+    @MainActor
+    init?(io: AudioIO) {
+        self.init(ETAudioSnapshot(io: io, dsp: .shared))
+    }
+}
+
+extension ETChannelReading {
     @MainActor
     init?(io: AudioIO) {
         self.init(ETAudioSnapshot(io: io, dsp: .shared))

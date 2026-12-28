@@ -200,6 +200,9 @@ struct ETOutputCorrectionTarget: Equatable {
     var device: String
     var preset: String
     var stamp: Data
+    /// 全部のチャンネルに掛ける形で入れるか（鎖を多チャンネルで回している間）。
+    /// 変われば読み直す。
+    var wide = false
 
     /// 中身の印。鍵の順を固定した JSON。JSON にできない形は空の Data（落ちない）。
     /// data(withJSONObject:) は不正な値（NaN など）だとトラップするので、先に isValidJSONObject で見る。
@@ -246,7 +249,7 @@ enum ETOutputCorrectionPolicy {
         let desired = (s.isOn && !s.isRemote) ? s.wanted : nil
         guard desired != s.loaded else { return [] }
         guard let d = desired else { return [.unload] }
-        if let l = s.loaded, l.device == d.device, l.stamp == d.stamp { return [.relabel(d)] }
+        if let l = s.loaded, l.device == d.device, l.stamp == d.stamp, l.wide == d.wide { return [.relabel(d)] }
         return [.load(d)]
     }
 }

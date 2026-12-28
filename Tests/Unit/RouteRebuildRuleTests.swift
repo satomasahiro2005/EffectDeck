@@ -81,20 +81,6 @@ final class RouteRebuildRuleTests: XCTestCase {
         XCTAssertFalse(ETRouteRebuildRule.rateMismatch(running: true, built: 48000, hardware: .nan))
     }
 
-    func testChannelMismatch() {
-        XCTAssertTrue(ETRouteRebuildRule.channelMismatch(running: true, built: 2, actual: 8))
-        XCTAssertTrue(ETRouteRebuildRule.channelMismatch(running: true, built: 8, actual: 2))
-        XCTAssertFalse(ETRouteRebuildRule.channelMismatch(running: true, built: 2, actual: 2))
-        XCTAssertFalse(ETRouteRebuildRule.channelMismatch(running: false, built: 2, actual: 8))
-        XCTAssertFalse(ETRouteRebuildRule.channelMismatch(running: true, built: nil, actual: 8))
-    }
-
-    /// モノラルの出力へ移っても、処理の本数（2）で比べるので組み直さない。
-    func testMonoOutputIsNotAChannelMismatch() {
-        let actual = ETAudioSessionRules.processingChannels(forOutputChannels: 1)
-        XCTAssertFalse(ETRouteRebuildRule.channelMismatch(running: true, built: 2, actual: actual))
-    }
-
     /// AudioIO.tick の並び: 3.3Hz の tick で、イヤホンを挿して 44.1kHz に変わったあと
     /// 何本目の tick で組み直すか。start() は 5 秒前。組み直すと built と lastStart が
     /// 新しくなる（AudioIO.rebuild → start）。

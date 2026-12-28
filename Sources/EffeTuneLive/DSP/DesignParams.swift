@@ -72,6 +72,9 @@ enum ETDesignParam {
         case speakerVirtualizer:
             // speaker_virtualizer.js の getParameters（hd / sa / hs / tc / rm / rd）。
             return ["hd": .text, "sa": .number, "hs": .number, "tc": .number, "rm": .number, "rd": .number]
+        case ETMatrixRoutes.type:
+            // matrix.js の getParameters。経路の並び（MatrixRoutes.swift）。
+            return [ETMatrixRoutes.key: .text]
         case distortionCorrection:
             return ["ms": .text, "mn": .text, "fl": .text, "cn": .number, "co": .number,
                     "cn3": .number, "co3": .number, "dvs": .text, "dc": .number, "mr": .number]
