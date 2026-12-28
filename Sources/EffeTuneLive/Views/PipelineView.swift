@@ -1379,7 +1379,7 @@ struct PipelineView: View {
             return items.isEmpty ? nil : (name, items)
         }
         if let name = text.dropPrefixIfPresent("preset:system:") {
-            guard let preset = ETSystemPresets.first(where: { $0.name == name }) else { return nil }
+            guard let preset = ETBundledPresets.first(where: { $0.name == name }) else { return nil }
             let items = ETShareLink.parse(preset.json, catalog: ETCatalog)
             return items.isEmpty ? nil : (name, items)
         }

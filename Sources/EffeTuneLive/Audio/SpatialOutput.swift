@@ -22,7 +22,28 @@ enum ETSpatialTest {
         var label: String { "\(rawValue) ms" }
     }
 
+    enum Layout: String, CaseIterable, Identifiable {
+        case surround51 = "5.1", height714 = "7.1.4"
+        var id: String { rawValue }
+        var label: String { rawValue }
+        var channels: Int { self == .surround51 ? 6 : 12 }
+        /// 5.1 は L R C LFE Ls Rs。7.1.4 はそのあとに Rls Rrs と、高い所の前左右・後ろ左右。
+        /// どちらも EffeTune の Upmix と同じ並び。
+        var tag: AudioChannelLayoutTag {
+            self == .surround51 ? kAudioChannelLayoutTag_MPEG_5_1_A : kAudioChannelLayoutTag_Atmos_7_1_4
+        }
+        /// テスト音が回る順（正面から右回り。高い所は最後に回る）。
+        var tour: [Int] {
+            self == .surround51 ? [2, 1, 5, 4, 0] : [2, 1, 5, 7, 6, 4, 0, 8, 9, 11, 10]
+        }
+    }
+
     private static var d: UserDefaults { .standard }
+
+    static var layout: Layout {
+        get { Layout(rawValue: d.string(forKey: "test.spatial.layout") ?? "") ?? .surround51 }
+        set { d.set(newValue.rawValue, forKey: "test.spatial.layout") }
+    }
 
     static var enabled: Bool {
         get { d.object(forKey: "test.spatial.on") as? Bool ?? true }
@@ -66,16 +87,18 @@ final class ETSpatialOutput: @unchecked Sendable {
         /// 積む処理が止まっていた最長の時間（読むたびに 0 へ戻す）と、無音で埋めた回数。
         var longestStallMs: Double = 0
         var silentChunks = 0
+        var notReady = 0
         var failed = false
         var error = ""
     }
 
-    /// L R C LFE Ls Rs。EffeTune の 5.1 Upmix と同じ並び。
-    static let channels = 6
     private static let chunk = 240          // 48kHz で 5ms
 
+    let layout: ETSpatialTest.Layout
+    private let channels: Int
     private let sampleRate: Double
     private let render: Render
+    private let log = Logger(subsystem: "ai.nemut.effetune", category: "spatial")
     private let queue = DispatchQueue(label: "ai.nemut.effetune.spatial", qos: .userInteractive)
     private let stats = OSAllocatedUnfairLock(initialState: Stats())
     private let tone = OSAllocatedUnfairLock(initialState: false)
@@ -96,36 +119,51 @@ final class ETSpatialOutput: @unchecked Sendable {
     private var queued: Int64 = 0
     private var started = false
     private var clockSeen = -1.0
+    /// ならした再生時計。生の値は iOS が合わせ直すたびに飛ぶので、そのまま追うと
+    /// 引く量が乱れて受信の輪が枯れたり溢れたりする。
+    private var smooth = 0.0
+    private var offSince = 0.0
+    private var startHost = 0.0
+    private var report = Report()
+
+    private struct Report {
+        var at = 0.0
+        var errMin = 0.0, errMax = 0.0
+        var leadMin = 1.0e9
+        var notReady = 0, snaps = 0
+    }
     private var clockSince = 0.0
     private var lastPump = 0.0
     private var toneFrame = 0
     private var noise: UInt32 = 0x1234_5678
 
-    init?(sampleRate: Double, render: @escaping Render) {
+    init?(sampleRate: Double, layout: ETSpatialTest.Layout, render: @escaping Render) {
+        self.layout = layout
+        channels = layout.channels
         self.sampleRate = sampleRate
         self.render = render
 
-        let bytesPerFrame = UInt32(Self.channels * MemoryLayout<Float>.size)
+        let bytesPerFrame = UInt32(channels * MemoryLayout<Float>.size)
         var asbd = AudioStreamBasicDescription(
             mSampleRate: sampleRate, mFormatID: kAudioFormatLinearPCM,
             mFormatFlags: kAudioFormatFlagIsFloat | kAudioFormatFlagIsPacked,
             mBytesPerPacket: bytesPerFrame, mFramesPerPacket: 1, mBytesPerFrame: bytesPerFrame,
-            mChannelsPerFrame: UInt32(Self.channels), mBitsPerChannel: 32, mReserved: 0)
-        var layout = AudioChannelLayout()
-        layout.mChannelLayoutTag = kAudioChannelLayoutTag_MPEG_5_1_A
+            mChannelsPerFrame: UInt32(channels), mBitsPerChannel: 32, mReserved: 0)
+        var order = AudioChannelLayout()
+        order.mChannelLayoutTag = layout.tag
         var made: CMAudioFormatDescription?
         guard CMAudioFormatDescriptionCreate(
             allocator: kCFAllocatorDefault, asbd: &asbd,
-            layoutSize: MemoryLayout<AudioChannelLayout>.size, layout: &layout,
+            layoutSize: MemoryLayout<AudioChannelLayout>.size, layout: &order,
             magicCookieSize: 0, magicCookie: nil, extensions: nil,
             formatDescriptionOut: &made) == noErr, let made else { return nil }
         format = made
 
-        let count = Self.chunk * Self.channels
+        let count = Self.chunk * channels
         samples = .allocate(capacity: count)
         samples.initialize(repeating: 0, count: count)
         list = AudioBufferList.allocate(maximumBuffers: 1)
-        list[0] = AudioBuffer(mNumberChannels: UInt32(Self.channels),
+        list[0] = AudioBuffer(mNumberChannels: UInt32(channels),
                               mDataByteSize: UInt32(count * MemoryLayout<Float>.size),
                               mData: UnsafeMutableRawPointer(samples))
     }
@@ -198,6 +236,9 @@ final class ETSpatialOutput: @unchecked Sendable {
         queued = 0
         started = false
         clockSeen = -1
+        smooth = 0
+        offSince = 0
+        report = Report()
         clockSince = ProcessInfo.processInfo.systemUptime
     }
 
@@ -222,23 +263,30 @@ final class ETSpatialOutput: @unchecked Sendable {
             return
         }
 
-        var heard = started ? CMTimeGetSeconds(clock.currentTime()) : 0
         if started {
-            if heard != clockSeen { clockSeen = heard; clockSince = now }
-            if clock.rate == 0 { restart("paused by iOS"); heard = 0 }
-            else if Double(queued) / sampleRate < heard { restart("fell behind"); heard = 0 }
-            else if now - clockSince > 1 { restart("clock stopped"); heard = 0 }
+            let raw = CMTimeGetSeconds(clock.currentTime())
+            if raw != clockSeen { clockSeen = raw; clockSince = now }
+            if clock.rate == 0 { restart("paused by iOS") }
+            else if Double(queued) / sampleRate < raw { restart("fell behind") }
+            else if now - clockSince > 1 { restart("clock stopped") }
+            else { follow(raw, now: now, elapsed: stall / 1000) }
         }
 
         let target = max(0.02, latency.withLock { $0 } + Double(ETSpatialTest.margin.rawValue) / 1000)
+        if started { report.leadMin = min(report.leadMin, Double(queued) / sampleRate - clockSeen) }
         // 1 回に回す数を切る。目覚めが遅れても、ここで音のスレッドを占有し続けない。
         var budget = 100
-        while budget > 0, Double(queued) / sampleRate - heard < target,
-              renderer.isReadyForMoreMediaData {
+        while budget > 0, Double(queued) / sampleRate - smooth < target {
             budget -= 1
+            // **isReadyForMoreMediaData では待たない。**積む量は target で頭打ちなので溜まり続けない。
+            // 待つと、その間に積めなかったぶんが途切れになる。回数だけ数える。
+            if !renderer.isReadyForMoreMediaData {
+                report.notReady += 1
+                stats.withLock { $0.notReady += 1 }
+            }
             // 立ち上げと、遅れの読みが伸びたときの大きな穴は無音で埋める。入力は実時間で
             // しか届かないので、まとめて引くと受信の輪が枯れ、溜める量を増やされる。
-            let gap = target - (Double(queued) / sampleRate - heard)
+            let gap = target - (Double(queued) / sampleRate - smooth)
             // 少し止まっただけなら、その間に届いたぶんが輪に溜まっているので普通に引く。
             let silent = !started || gap > 0.12
             if silent, started { stats.withLock { $0.silentChunks += 1 } }
@@ -248,16 +296,52 @@ final class ETSpatialOutput: @unchecked Sendable {
             clock.setRate(1, time: .zero)
             started = true
             clockSince = now
+            startHost = now
         }
-        let lead = (Double(queued) / sampleRate - heard) * 1000
+        let lead = (Double(queued) / sampleRate - smooth) * 1000
         stats.withLock { $0.leadMs = lead; $0.targetMs = target * 1000 }
+        writeReport(now)
+    }
+
+    /// 生の時計へ、約 1.5 秒かけて寄せる。大きなずれが続いたとき（モードの切り替え）だけ飛び移る。
+    private func follow(_ raw: Double, now: Double, elapsed: Double) {
+        let predicted = smooth + elapsed
+        let off = raw - predicted
+        report.errMin = min(report.errMin, off)
+        report.errMax = max(report.errMax, off)
+        if abs(off) > 0.04 {
+            if offSince == 0 { offSince = now }
+        } else {
+            offSince = 0
+        }
+        if offSince > 0, now - offSince > 0.5 {
+            smooth = raw
+            offSince = 0
+            report.snaps += 1
+        } else {
+            smooth = predicted + off * min(1, elapsed / 1.5)
+        }
+    }
+
+    /// 1 秒に 1 行。途切れた時刻と突き合わせるためのもの。
+    private func writeReport(_ now: Double) {
+        guard started, now - report.at >= 1 else { return }
+        let r = report
+        let line = String(
+            format: "feed off=%.1f..%.1f lead=%.0f delay=%.0f notReady=%d snap=%d ring=%u dry=%u trim=%u",
+            r.errMin * 1000, r.errMax * 1000, r.leadMin * 1000, (now - startHost - clockSeen) * 1000,
+            r.notReady, r.snaps, ETLinkReceiver.shared.bufferedFrames,
+            ETLinkReceiver.starveCount, ETLinkReceiver.trimCount)
+        log.notice("\(line, privacy: .public)")
+        report = Report()
+        report.at = now
     }
 
     private func enqueue(silent: Bool) -> Bool {
-        let bytes = Self.chunk * Self.channels * MemoryLayout<Float>.size
+        let bytes = Self.chunk * channels * MemoryLayout<Float>.size
         list[0].mDataByteSize = UInt32(bytes)
         if silent {
-            samples.update(repeating: 0, count: Self.chunk * Self.channels)
+            samples.update(repeating: 0, count: Self.chunk * channels)
         } else {
             render(UInt32(Self.chunk), list.unsafeMutablePointer)
             if testTone { writeTone() }
@@ -284,17 +368,22 @@ final class ETSpatialOutput: @unchecked Sendable {
         return true
     }
 
+    /// 切れ目を作らない。次の場所へは 10ms で重ねて移る（途切れと聞き分けるため）。
     private func writeTone() {
-        let order = [2, 1, 5, 4, 0]
+        let order = layout.tour
         let step = Int(sampleRate)
-        let on = step * 7 / 10
         for i in 0..<Self.chunk {
             let position = toneFrame % step
-            let lane = order[(toneFrame / step) % order.count]
+            let turn = toneFrame / step
+            let lane = order[turn % order.count]
+            let before = order[(turn + order.count - 1) % order.count]
             noise ^= noise << 13; noise ^= noise >> 17; noise ^= noise << 5
-            let edge = min(1, Float(min(position, max(0, on - position))) / 480)
-            let value = (Float(noise) / Float(UInt32.max) * 2 - 1) * 0.12 * edge
-            for c in 0..<Self.channels { samples[i * Self.channels + c] = c == lane ? value : 0 }
+            let value = (Float(noise) / Float(UInt32.max) * 2 - 1) * 0.12
+            let enter = min(1, Float(position) / 480)
+            for c in 0..<channels {
+                samples[i * channels + c] = c == lane ? value * enter
+                    : c == before ? value * (1 - enter) : 0
+            }
             toneFrame += 1
         }
     }

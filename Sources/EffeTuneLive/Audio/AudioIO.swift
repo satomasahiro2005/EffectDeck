@@ -265,7 +265,7 @@ final class AudioIO: ObservableObject {
             ("Output type", out?.portType.rawValue ?? "none"),
             ("Spatial Audio on this output", out?.isSpatialAudioEnabled == true ? "On" : "Off"),
             ("iOS renders it as", ETSpatialTest.name(session.renderingMode)),
-            ("Channels sent", "\(spatial != nil ? ETSpatialOutput.channels : outputChannels)"),
+            ("Channels sent", "\(outputChannels)"),
             ("Channels iOS reports", "\(session.outputNumberOfChannels)"),
             ("Session", session.category == .playback ? "Playback" : "Play & record"),
             ("Output latency", String(format: "%.0f ms", session.outputLatency * 1000)),
@@ -273,6 +273,7 @@ final class AudioIO: ObservableObject {
             ("Restarts", st.map { "\($0.restarts) (\($0.lastRestart))" } ?? "-"),
             ("Longest pause in feed", st.map { String(format: "%.0f ms", $0.longestStallMs) } ?? "-"),
             ("Silence inserted", st.map { "\($0.silentChunks)" } ?? "-"),
+            ("iOS wasn't ready", st.map { "\($0.notReady)" } ?? "-"),
             ("Input ran dry / trimmed", "\(ETLinkReceiver.starveCount) / \(ETLinkReceiver.trimCount)"),
             ("Input buffer", "\(ETLinkReceiver.shared.bufferedFrames) / \(ETLinkReceiver.targetFrames)"),
             ("Flushed by iOS", st.map { "\($0.flushes)" } ?? "-"),
@@ -540,7 +541,7 @@ final class AudioIO: ObservableObject {
             log.notice("device rate \(sr) != 48000, link is fixed at 48k")
         }
         let factor = Int(prefs.processingRate.factor)
-        let channels = useSpatial ? ETSpatialOutput.channels : ETAudioSessionRules.processingChannels(
+        let channels = useSpatial ? ETSpatialTest.layout.channels : ETAudioSessionRules.processingChannels(
             forOutputChannels: session.outputNumberOfChannels)
         let state = RenderState(capacity: Self.capacity, sampleRate: sr, factor: factor,
                                 channels: channels)
@@ -564,7 +565,7 @@ final class AudioIO: ObservableObject {
         refreshGateIdle()
 
         if useSpatial {
-            guard let out = ETSpatialOutput(sampleRate: sr, render: { frames, list in
+            guard let out = ETSpatialOutput(sampleRate: sr, layout: ETSpatialTest.layout, render: { frames, list in
                 _ = Self.renderBlock(state, frameCount: frames, ablPtr: list)
             }) else {
                 status = "Spatial output failed"
@@ -1025,7 +1026,7 @@ final class AudioIO: ObservableObject {
         }
 
         let wantsSpatial = ETSpatialTest.wants(session.currentRoute)
-        let actualChannels = wantsSpatial ? ETSpatialOutput.channels : ETAudioSessionRules.processingChannels(
+        let actualChannels = wantsSpatial ? ETSpatialTest.layout.channels : ETAudioSessionRules.processingChannels(
             forOutputChannels: session.outputNumberOfChannels)
         let channelsOff = ETRouteRebuildRule.channelMismatch(running: running, built: render?.channels,
                                                              actual: actualChannels)

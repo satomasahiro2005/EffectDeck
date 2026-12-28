@@ -338,15 +338,19 @@ private struct SpatialTestSection: View {
     let io: AudioIO
     @State private var on = ETSpatialTest.enabled
     @State private var margin = ETSpatialTest.margin
+    @State private var layout = ETSpatialTest.layout
     @State private var tone = false
 
     var body: some View {
         Section {
-            Toggle("Send 5.1 to headphones", isOn: $on)
+            Toggle("Send surround to headphones", isOn: $on)
                 .onChange(of: on) { _, v in ETSpatialTest.enabled = v; rebuild() }
             Toggle("Channel test tone", isOn: $tone)
                 .onChange(of: tone) { _, v in io.spatial?.testTone = v }
                 .disabled(!on)
+            ETSegmentedChoice(title: "Channels", values: ETSpatialTest.Layout.allCases,
+                              label: \.label, selection: $layout)
+                .onChange(of: layout) { _, v in ETSpatialTest.layout = v; rebuild() }
             ETSegmentedChoice(title: "Extra buffer", values: ETSpatialTest.Margin.allCases,
                               label: \.label, selection: $margin)
                 .onChange(of: margin) { _, v in ETSpatialTest.margin = v }

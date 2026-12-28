@@ -161,11 +161,11 @@ struct PresetsView: View {
 
     private var systemCategories: [String] {
         var seen = Set<String>()
-        return ETSystemPresets.compactMap { seen.insert($0.category).inserted ? $0.category : nil }
+        return ETBundledPresets.compactMap { seen.insert($0.category).inserted ? $0.category : nil }
     }
 
     private func systemPresets(in category: String) -> [ETSystemPreset] {
-        ETSystemPresets.filter { $0.category == category }
+        ETBundledPresets.filter { $0.category == category }
     }
 
     private var trimmedName: String {
