@@ -797,7 +797,6 @@ final class AudioIO: ObservableObject {
             // Mini Meters には無音を渡す。渡さないと図が最後の音のまま止まる。
             ETMeterTap_Write(Int32(ET_METER_TAP_INPUT), nil, UInt32(channels), UInt32(n))
             ETMeterTap_Write(Int32(ET_METER_TAP_OUTPUT), nil, UInt32(channels), UInt32(n))
-            ETOutputLevels.shared.write(nil, channels: state.outputs, frames: n, at: began)
             return noErr
         }
 
@@ -895,8 +894,6 @@ final class AudioIO: ObservableObject {
 
         // Mini Meters（PiP）の鎖の出口。
         ETMeterTap_Write(Int32(ET_METER_TAP_OUTPUT), p, UInt32(channels), UInt32(n))
-        // 出力先の画面の図。出ていなければ比べて戻るだけ。
-        ETOutputLevels.shared.write(p, channels: min(state.outputs, channels), frames: n, at: began)
 
         // 7. 出力へ書く。インターリーブの口・本数の過不足・容量を超えたフレームは
         //    ETAudioBufferOps.writeOutput が受け持つ（AudioBufferOpsTests）。
@@ -983,7 +980,7 @@ final class AudioIO: ObservableObject {
     /// 図を音に合わせるときに遅らせる秒数。**tick（0.3 秒ごと）で決めておく。**
     /// AVAudioSession への問い合わせはプロセスをまたぐ。図を描くたびに聞いていて、
     /// 画面を開いている間 1 秒に 60 回ほど audiomxd を起こしていた（2026-12-28 の実機のログ）。
-    private(set) var visualDelay: TimeInterval = 0
+    private var visualDelay: TimeInterval = 0
 
     /// 状態の見直し。重いものはこちら。
     ///
