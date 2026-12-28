@@ -135,6 +135,24 @@ enum ETConsoleLog {
     nonisolated static let on = UserDefaults.standard.string(forKey: "ETConsole") != nil
 }
 
+/// float・チャンネルごとに別のバッファの形式。
+///
+/// `AVAudioFormat(standardFormatWithSampleRate:channels:)` は **3 本以上だと nil を返す**
+/// （AVAudioFormat.h）。前はそれを `!` で開けていて、多チャンネルの USB 機器を繋ぐと落ちた。
+/// 3 本以上は並びの印（順番どおり）を添えて作る。
+enum ETAudioFormat {
+    nonisolated static func planar(sampleRate: Double, channels: Int) -> AVAudioFormat? {
+        guard channels > 0 else { return nil }
+        if channels <= 2 {
+            return AVAudioFormat(standardFormatWithSampleRate: sampleRate, channels: AVAudioChannelCount(channels))
+        }
+        let tag = kAudioChannelLayoutTag_DiscreteInOrder | AudioChannelLayoutTag(channels)
+        return AVAudioChannelLayout(layoutTag: tag).map {
+            AVAudioFormat(standardFormatWithSampleRate: sampleRate, channelLayout: $0)
+        }
+    }
+}
+
 @MainActor
 final class AudioIO: ObservableObject {
 
@@ -611,8 +629,10 @@ final class AudioIO: ObservableObject {
             out.start()
             spatial = out
         } else {
-            let fmt = AVAudioFormat(standardFormatWithSampleRate: sr,
-                                    channels: AVAudioChannelCount(plan.outputs))!
+            guard let fmt = ETAudioFormat.planar(sampleRate: sr, channels: plan.outputs) else {
+                status = "Audio engine failed: \(plan.outputs) channels"
+                return
+            }
             let src = AVAudioSourceNode { _, _, frameCount, ablPtr -> OSStatus in
                 Self.renderBlock(state, frameCount: frameCount, ablPtr: ablPtr)
             }
@@ -1075,13 +1095,13 @@ final class AudioIO: ObservableObject {
         let want = wantedPlan(session)
         // 鎖が 3 本目より先を使い始めた（使わなくなった）ときは待たない。足した効果が
         // すぐ聞こえないと、効いていないように見える。
-        if running, want.layout != plan.layout, uptime - lifecycle.lastStartAttempt >= 1 {
+        if running, want.layout != self.plan.layout, uptime - lifecycle.lastStartAttempt >= 1 {
             log.notice("chain layout \(want.layout?.name ?? "stereo", privacy: .public), rebuilding")
             rebuild()
             return
         }
         // 出力の本数と、空間オーディオの入切。落ち着いてから組み直す。
-        if channelRebuild.observe(mismatch: running && want != plan, now: uptime,
+        if channelRebuild.observe(mismatch: running && want != self.plan, now: uptime,
                                   lastStart: lifecycle.lastStartAttempt) {
             log.notice("output plan ch=\(want.channels) out=\(want.outputs) spatial=\(want.spatial), rebuilding")
             rebuild()

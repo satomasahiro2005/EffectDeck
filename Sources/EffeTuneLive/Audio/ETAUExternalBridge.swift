@@ -148,8 +148,7 @@ final class ETAUExternalBridge {
 
         init(unit: AUAudioUnit, sampleRate: Double, channels: Int, maxFrames: Int) throws {
             guard channels > 0, channels <= 16,
-                  let format = AVAudioFormat(standardFormatWithSampleRate: sampleRate,
-                                              channels: AVAudioChannelCount(channels)),
+                  let format = ETAudioFormat.planar(sampleRate: sampleRate, channels: channels),
                   unit.inputBusses.count > 0,
                   unit.outputBusses.count > 0 else {
                 throw BridgeError.unsupportedFormat(sampleRate, channels)
