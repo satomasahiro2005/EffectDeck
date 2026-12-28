@@ -12,10 +12,37 @@ EffeTune 2.11.0.
   width and uses the actual `outputNumberOfChannels`, capped at EffeTune DSP's 16-channel
   limit.
 - The DSP engine, planar render buffers, oversampling resampler and `AVAudioSourceNode`
-  are prepared with the same output width.
+  are prepared with the same output width. Formats wider than two channels are made with a
+  channel layout: `AVAudioFormat(standardFormatWithSampleRate:channels:)` returns nil above
+  two, and before 2026-12-28 that crashed the app when such an interface was connected.
 - A stable sample-rate or channel-count change rebuilds the audio path. This covers
   connecting and disconnecting a USB audio interface while the app is running.
 - Settings diagnostics show the width currently used by the DSP/output path.
+
+## Surround on two-channel outputs
+
+A chain that sends sound past channel 2 runs on more channels even when the output has
+only two (`DSP/Surround.swift`). There is no switch for it. Switching the effects off keeps
+the width, so comparing on and off does not cut the sound; removing them returns to stereo.
+
+- The width is 12, in 7.1.4 order (L R C LFE Ls Rs Lrs Rrs Ltf Rtf Ltr Rtr). 5.1 and 7.1
+  chains use the first 6 or 8. A chain that uses only channels 3 and 4 runs on 4 channels
+  as front and rear pairs, because the bundled **4 Channel** presets are built that way.
+- On headphones where iOS reports Spatial Audio as on (AirPods), the channels go to iOS
+  unmixed through `AVSampleBufferAudioRenderer` (`Audio/SpatialOutput.swift`). This adds
+  160 ms on top of the usual delay.
+- On any other two-channel output they are mixed down to stereo. Settings says so.
+- Output correction, and effects added while surround is running, are routed to All when the
+  effect treats every channel alike. The list of effects that do not was measured by running
+  every kernel at 2 and 12 channels.
+
+An output with three or more channels of its own is not affected by any of this.
+
+## Delay reported to other apps
+
+The app measures the time from receiving audio to hearing it and sends it back to the
+extension over the same socket. The virtual device reports it as
+`kAudioDevicePropertyLatency`, so video apps can delay the picture to match.
 
 ## Routing
 
