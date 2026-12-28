@@ -55,6 +55,7 @@ struct SettingsView: View {
             List {
                 switch pane {
                 case .audio:
+                    SpatialTestSection(io: io)
                     StatusSection(io: io, dsp: dsp)
                     // **音 → 電池 → 見た目 → 数字の順に並べる。**
                     // 以前は Processing と Power のあいだに見た目の設定
@@ -329,6 +330,50 @@ struct SettingsView: View {
                 Text(ETReporterThanks.line)
             }
         }
+    }
+}
+
+/// 5.1 を AirPods へ渡す試験（SpatialOutput.swift）。この枝だけのもの。
+private struct SpatialTestSection: View {
+    let io: AudioIO
+    @State private var on = ETSpatialTest.enabled
+    @State private var session = ETSpatialTest.session
+    @State private var margin = ETSpatialTest.margin
+    @State private var tone = false
+
+    var body: some View {
+        Section {
+            Toggle("Send 5.1 to headphones", isOn: $on)
+                .onChange(of: on) { _, v in ETSpatialTest.enabled = v; rebuild() }
+            Toggle("Channel test tone", isOn: $tone)
+                .onChange(of: tone) { _, v in io.spatial?.testTone = v }
+                .disabled(!on)
+            ETSegmentedChoice(title: "Audio session", values: ETSpatialTest.SessionKind.allCases,
+                              label: \.label, selection: $session)
+                .onChange(of: session) { _, v in ETSpatialTest.session = v; rebuild() }
+            ETSegmentedChoice(title: "Extra buffer", values: ETSpatialTest.Margin.allCases,
+                              label: \.label, selection: $margin)
+                .onChange(of: margin) { _, v in ETSpatialTest.margin = v }
+            TimelineView(.periodic(from: .now, by: 0.5)) { _ in
+                VStack(spacing: 4) {
+                    ForEach(io.spatialReport, id: \.0) { row in
+                        HStack(alignment: .firstTextBaseline) {
+                            Text(row.0).foregroundStyle(.secondary)
+                            Spacer(minLength: 8)
+                            Text(row.1).monospacedDigit().multilineTextAlignment(.trailing)
+                        }
+                    }
+                }
+                .font(.footnote)
+            }
+        } header: {
+            Text("Spatial test")
+        }
+    }
+
+    private func rebuild() {
+        io.rebuildForSpatialTest()
+        io.spatial?.testTone = tone
     }
 }
 

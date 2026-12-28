@@ -132,6 +132,8 @@ final class AudioIO: ObservableObject {
     /// 作り直せるように let ではなく var。
     private var engine = AVAudioEngine()
     private var node: AVAudioSourceNode?
+    /// 5.1 を iOS へ渡す出口（試験用）。立っている間は engine を回さない。
+    private(set) var spatial: ETSpatialOutput?
     private var render: RenderState?
 
     private static let capacity = 4096
@@ -248,6 +250,31 @@ final class AudioIO: ObservableObject {
         guard running else { return }
         stop(keepListening: true)
         start()
+    }
+
+    /// 試験の切り替え（ETSpatialTest）を変えたあとに呼ぶ。
+    func rebuildForSpatialTest() { rebuild() }
+
+    /// 試験の読み。iOS が答えた値と、こちらが渡している値を並べる。
+    var spatialReport: [(String, String)] {
+        let session = AVAudioSession.sharedInstance()
+        let out = session.currentRoute.outputs.first
+        let st = spatial?.snapshot
+        return [
+            ("Output", out?.portName ?? "none"),
+            ("Output type", out?.portType.rawValue ?? "none"),
+            ("Spatial Audio on this output", out?.isSpatialAudioEnabled == true ? "On" : "Off"),
+            ("iOS renders it as", ETSpatialTest.name(session.renderingMode)),
+            ("Channels sent", "\(spatial != nil ? ETSpatialOutput.channels : outputChannels)"),
+            ("Channels iOS reports", "\(session.outputNumberOfChannels)"),
+            ("Session", session.category == .playback ? "Playback" : "Play & record"),
+            ("Output latency", String(format: "%.0f ms", session.outputLatency * 1000)),
+            ("Queued ahead", st.map { String(format: "%.0f / %.0f ms", $0.leadMs, $0.targetMs) } ?? "-"),
+            ("Restarts", st.map { "\($0.restarts) (\($0.lastRestart))" } ?? "-"),
+            ("Flushed by iOS", st.map { "\($0.flushes)" } ?? "-"),
+            ("Renderer error", st.map { $0.failed ? $0.error : "none" } ?? "-"),
+            ("Looping back", loopback ? "Yes" : "No")
+        ]
     }
 
     /// External processorの処理フォーマットが変わったときに組み直す。
@@ -402,7 +429,8 @@ final class AudioIO: ObservableObject {
         //   stop() を通らないので running は true のまま残る。食い違いを直接見る。
         //   中断中は呼ばない。start() が失敗し続けるとき（中断中の setActive など）に
         //   3.3Hz で叩かないよう、1 秒は空ける。
-        guard lifecycle.shouldStart(running: running, engineRunning: engine.isRunning,
+        guard lifecycle.shouldStart(running: running,
+                                    engineRunning: spatial?.isRunning ?? engine.isRunning,
                                     now: ProcessInfo.processInfo.systemUptime) else { return }
         start()
     }
@@ -432,14 +460,18 @@ final class AudioIO: ObservableObject {
             // 真犯人は AVRoutePickerView を画面に置いていたことで、
             // このアプリが共有の出力コンテキストへ参加してしまっていた。
             // ピッカーを外して解決したので、BT も override も戻す。
-            try session.setCategory(.playAndRecord, mode: .default,
-                                    options: [.defaultToSpeaker, .mixWithOthers,
-                                              .allowBluetoothA2DP])
+            if ETSpatialTest.enabled, ETSpatialTest.session == .playback {
+                try session.setCategory(.playback, mode: .default, options: [.mixWithOthers])
+            } else {
+                try session.setCategory(.playAndRecord, mode: .default,
+                                        options: [.defaultToSpeaker, .mixWithOthers,
+                                                  .allowBluetoothA2DP])
+            }
             try session.setPreferredSampleRate(48000)
             try session.setPreferredIOBufferDuration(prefs.latency.bufferDuration)
             try session.setActive(true)
             configureMultichannelOutput(session)
-            pinInputToBuiltInMic(session)
+            if session.category == .playAndRecord { pinInputToBuiltInMic(session) }
             // 出力先はシステムに任せる。
             // .speaker を無条件に当てると、イヤホンを繋いでいても
             // 内蔵スピーカーから鳴る。
@@ -456,7 +488,7 @@ final class AudioIO: ObservableObject {
             let onVirtualNow = session.currentRoute.outputs.contains {
                 ETAudioSessionRules.isOwnDevice(portName: $0.portName)
             }
-            if !onVirtualNow {
+            if !onVirtualNow, session.category == .playAndRecord {
                 try session.overrideOutputAudioPort(.none)
                 escape.reset()
                 reportedGaveUp = false
@@ -484,7 +516,10 @@ final class AudioIO: ObservableObject {
             return
         }
 
-        let sr = ETAudioSessionRules.effectiveSampleRate(session.sampleRate)
+        // 5.1 の出口はレートの変換も iOS が受け持つので、リンクの 48kHz のまま渡す。
+        let useSpatial = ETSpatialTest.wants(session.currentRoute)
+        let sr = useSpatial ? ETAudioSessionRules.linkSampleRate
+                            : ETAudioSessionRules.effectiveSampleRate(session.sampleRate)
         // リンクは 48kHz 固定（LocalLink.h、EffeTuneDriver.m の kSampleRate）。
         // setPreferredSampleRate は要求でしかなく、.mixWithOthers なので
         // 先に鳴らしているアプリがハードウェアのレートを握っていれば通らない。
@@ -497,7 +532,7 @@ final class AudioIO: ObservableObject {
             log.notice("device rate \(sr) != 48000, link is fixed at 48k")
         }
         let factor = Int(prefs.processingRate.factor)
-        let channels = ETAudioSessionRules.processingChannels(
+        let channels = useSpatial ? ETSpatialOutput.channels : ETAudioSessionRules.processingChannels(
             forOutputChannels: session.outputNumberOfChannels)
         let state = RenderState(capacity: Self.capacity, sampleRate: sr, factor: factor,
                                 channels: channels)
@@ -520,202 +555,38 @@ final class AudioIO: ObservableObject {
         // 外部処理の尾（リバーブの残響など）が長ければ、休むのをそれまで待つ。
         refreshGateIdle()
 
-        let fmt = AVAudioFormat(standardFormatWithSampleRate: sr,
-                                channels: AVAudioChannelCount(channels))!
-        let src = AVAudioSourceNode { _, _, frameCount, ablPtr -> OSStatus in
-            let began = state.now()
-            let abl = UnsafeMutableAudioBufferListPointer(ablPtr)
-            let n = min(Int(frameCount), state.capacity)
-            let f = state.factor
-            let channels = state.channels
-
-            // 1. リンクから受ける（インターリーブ・48kHz）
-            //    撮影のときはリンクの代わりに作り物を流す。シミュレータには
-            //    拡張が無く、そのままだと止まった画面しか撮れないため。
-            if let mock = state.mock {
-                mock.fill(state.interleaved, frames: n)
-            } else {
-                _ = ETLinkReceiver.shared.readInterleaved(state.interleaved, frames: UInt32(n))
+        if useSpatial {
+            guard let out = ETSpatialOutput(sampleRate: sr, render: { frames, list in
+                _ = Self.renderBlock(state, frameCount: frames, ablPtr: list)
+            }) else {
+                status = "Spatial output failed"
+                return
+            }
+            out.start()
+            spatial = out
+        } else {
+            let fmt = AVAudioFormat(standardFormatWithSampleRate: sr,
+                                    channels: AVAudioChannelCount(channels))!
+            let src = AVAudioSourceNode { _, _, frameCount, ablPtr -> OSStatus in
+                Self.renderBlock(state, frameCount: frameCount, ablPtr: ablPtr)
             }
 
-            // 2. 無音が続いていたら鎖を通さない。
-            //    無音に何を掛けても無音なので、聞こえ方は変わらない。
-            //    セッションは手放さない。手放すと出力先が戻ってしまう。
-            //
-            //    **ピークはインターリーブから直に取る。**前はプレーナへ写して
-            //    トーンを足したあとに走査していたが、それだと休んでいる間も
-            //    0 埋めとデインターリーブを先に払うことになる。入力は常に L/R の
-            //    2ch なので、s の 2n サンプルから同じ値が出る。
-            let s = state.interleaved
-            let inPeak = ETAudioBufferOps.peak(s, count: n * 2)
-            // ゲートは毎回通す。silentFor を溜めているのがこれ。
-            //
-            // **トーンはゲートと論理和にする。**前はプレーナに足したあとで走査して
-            // いたのでトーンがゲートを起こしていた。同じ形を保たないと、図を触って
-            // いるあいだ awake が偽のまま鎖を飛ばすので、**トーンが素のまま出る**。
-            // あれは鎖を通った音で EQ の効きを聴く道具なので、それでは意味が消える。
-            let gated = state.gate.update(peak: inPeak, seconds: Double(n) / state.sampleRate)
-            let awake = gated || ETPreviewTone_Active(state.sampleRate) != 0
-            state.resting = !awake
+            // AU/JSFX external processors run as nodes inside EffeTune's
+            // descriptor. Keeping the AVAudioEngine graph as Source -> Mixer is
+            // essential: inserting the selected AU here would make it a fixed
+            // post-insert and would also process it a second time when its
+            // External node appears in the chain.
+            engine.attach(src)
+            engine.connect(src, to: engine.mainMixerNode, format: fmt)
+            node = src
 
-            // 3. 鎖の差し替えは休んでいても通す。
-            //
-            //    configure を呼ぶのは ETPipeline_Process の中だけで、その Process は
-            //    下の `if awake` の内側にある。無音で PowerGate が休むと Process ごと
-            //    飛ぶので、**無音の間に足したエフェクトが永久に反映されない。**
-            //    足しても効かない／リセットしてもメーターが動かない、の本体がこれ。
-            //    反映は処理と別の仕事なので、ゲートの外で呼ぶ。
-            //    溜まっていなければ atomic を 1 回読むだけで戻る。
-            ETPipeline_ApplyPending()
-
-            // 4. 休んでいて、入力が**厳密に**無音なら、ここで抜ける。
-            //
-            //    休んでいる間も、下の 0 埋め・デインターリーブ・トーン・出力への
-            //    1 サンプルずつの書き込みは全部走っていた。出力は全部ゼロなのに、
-            //    ゼロを 1 サンプルずつ計算して書いていたことになる。
-            //
-            //    **閾値以下でも 0 でなければ抜けない。**無音の閾値は
-            //    Preferences.swift の silenceRange で -20dB まで上げられる。
-            //    そこまで上げた人にとって -20dB 以下の弱音は今は素通しで聴こえて
-            //    いるので、ピークで抜けるとその弱音が丸ごと消える。
-            //    相手が居ないときは readInterleaved が全域を 0 で埋めるので
-            //    （LocalLink.m の readInterleaved）、待機中はここに必ず入る。
-            if PowerGate.canSkipBlock(awake: awake, inputPeak: inPeak) {
-                for buffer in abl {
-                    if let data = buffer.mData { memset(data, 0, Int(buffer.mDataByteSize)) }
-                }
-                state.meter = 0
-                state.applied = 0
-                state.pipeStatus = 0
-                state.ringFed = 0   // 輪に穴が空く（下の手順 6 の近道は温め直してから）
-                state.elapsed += Double(n) / state.sampleRate
-                // Mini Meters には無音を渡す。渡さないと図が最後の音のまま止まる。
-                ETMeterTap_Write(Int32(ET_METER_TAP_INPUT), nil, UInt32(channels), UInt32(n))
-                ETMeterTap_Write(Int32(ET_METER_TAP_OUTPUT), nil, UInt32(channels), UInt32(n))
-                return noErr
+            do {
+                try engine.start()
+            } catch {
+                let ns = error as NSError
+                status = "Audio engine failed: \(ns.domain) \(ns.code)"
+                return
             }
-
-            // 5. プレーナへ並べ替える。
-            //    EffeTune のカーネルは offset = channel * frame_count で読む。
-            let p = state.planar
-            ETAudioBufferOps.spreadStereo(s, frames: n, into: p, channels: channels)
-
-            ETPreviewTone_Render(p, UInt32(n), UInt32(channels), state.sampleRate)
-            // Mini Meters（PiP）の鎖の入口。写さない設定なら比べて戻るだけ。
-            ETMeterTap_Write(Int32(ET_METER_TAP_INPUT), p, UInt32(channels), UInt32(n))
-
-            // 6. 本線のバスへ書いて、鎖を通して、読み戻す。
-            //    バスの置き場は engine が持っているので、そこへ直接書く。
-            if awake, let main = ETPipeline_MainBus() {
-                if f > 1, let rs = state.resampler {
-                    // **素通しのときは 96/192kHz への往復を飛ばす。**
-                    //
-                    // 素通しの engine は何も計算せずに戻る（バスにも触らない）ので、
-                    // 往復は「乾いた音を 55 サンプル遅らせて高域を少し削る」だけの仕事に
-                    // なっていた。56 タップ × factor を毎サンプル・毎チャンネル回して、である。
-                    // 同じ遅れを輪で作れば聞こえ方は変わらない（変わるのは 22kHz より上と
-                    // ±0.004dB の通過域だけ）。遅らせる量を往復と揃えているのは、
-                    // 2 倍・4 倍で入切したときに音が時間方向へ飛ばないようにするため。
-                    //
-                    // **ETPipeline_Process は素通しでも呼ぶ。**中は早期 return で何も回らないので
-                    // 省いても得るものが無い。一方で次の 2 つがこの呼びに乗っている:
-                    //  - ProcessCount を 2 進めて待つ栓（AssetUpload の holdOffAudioThread、
-                    //    EffeTuneDSP.retire、ETJSFXHost.retire）。呼ばないと 50ms / 0.5s の
-                    //    締切まで待たされる。
-                    //  - 素通しに入った最初の 1 回で、遅延補償の履歴を捨てる（engine 側）。
-                    //    捨てないと、遅延のある鎖（Phase Select EQ・IR・外部）を戻したときに
-                    //    素通し前の音が出てくる。
-                    let bypassed = ETPipeline_IsBypassed() != 0
-                    if bypassed && state.ringFed >= state.ringLength {
-                        if !state.resamplerCold {
-                            // 入った最初の 1 回だけ。素通しに入る瞬間に入切が競ると、下の
-                            // Process が（自分で読み直した gBypass で）鎖を回すことがある。
-                            // そのときバスが古いままだと古い音を食わせるので 0 にしておく。
-                            main.update(repeating: 0, count: n * f * channels)
-                            state.resamplerCold = true
-                        }
-                        state.ringPos = ETAudioBufferOps.delayThrough(
-                            p, frames: n, channels: channels, ring: state.ring,
-                            length: state.ringLength, position: state.ringPos,
-                            delay: state.ringDelay)
-                        state.ringFed = min(state.ringFed + n, state.ringLength)
-                        state.pipeStatus = ETPipeline_Process(UInt32(channels), UInt32(n * f), state.elapsed)
-                    } else {
-                        if state.resamplerCold {
-                            // **素通しをやめる前に、リサンプラの履歴を「ずっと通していた」ときと
-                            // 同じにする。**飛ばしている間は履歴が古いままで、そのまま戻すと
-                            // 最初のブロックに立ち上がりのノイズが乗る。輪には直近の乾いた音が
-                            // 2K-1 サンプル以上あり、それを Up → Down に通せば両方の履歴が
-                            // 今までの往復と同じ値になる。出力は捨てる。
-                            ETAudioBufferOps.unrollRing(state.ring, length: state.ringLength,
-                                                        channels: channels, position: state.ringPos,
-                                                        into: state.primeScratch)
-                            ETResampler_Up(rs, state.primeScratch, state.hi, UInt32(state.ringLength))
-                            ETResampler_Down(rs, state.hi, state.primeScratch, UInt32(state.ringLength))
-                            state.resamplerCold = false
-                        }
-                        if bypassed {
-                            // 往復を通しながら輪を温める。入る前の 1 輪ぶんはここで貯める。
-                            state.ringPos = ETAudioBufferOps.feedRing(
-                                p, frames: n, channels: channels, ring: state.ring,
-                                length: state.ringLength, position: state.ringPos)
-                            state.ringFed = min(state.ringFed + n, state.ringLength)
-                        } else {
-                            state.ringFed = 0
-                        }
-                        ETResampler_Up(rs, p, main, UInt32(n))
-                        state.pipeStatus = ETPipeline_Process(UInt32(channels), UInt32(n * f), state.elapsed)
-                        ETResampler_Down(rs, main, p, UInt32(n))
-                    }
-                } else {
-                    main.update(from: p, count: n * channels)
-                    state.pipeStatus = ETPipeline_Process(UInt32(channels), UInt32(n), state.elapsed)
-                    p.update(from: main, count: n * channels)
-                }
-                // ETPipeline_Process が返すのは et_status で、ET_OK は 0（ETPipeline.h）。
-                // これを件数として読むと「効いている数」が成功時にちょうど 0 になる。
-                // 通ったノード数は ETPipeline_ActiveNodes()。atomic の読みだけなので
-                // 音のスレッドから呼んでよい。
-                state.applied = state.pipeStatus == 0 ? ETPipeline_ActiveNodes() : 0
-            } else {
-                state.pipeStatus = 0
-                state.applied = 0
-                state.ringFed = 0   // 輪に穴が空くので、素通しの近道は温め直してから
-            }
-            state.elapsed += Double(n) / state.sampleRate
-
-            // Mini Meters（PiP）の鎖の出口。
-            ETMeterTap_Write(Int32(ET_METER_TAP_OUTPUT), p, UInt32(channels), UInt32(n))
-
-            // 7. 出力へ書く。インターリーブの口・本数の過不足・容量を超えたフレームは
-            //    ETAudioBufferOps.writeOutput が受け持つ（AudioBufferOpsTests）。
-            state.meter = ETAudioBufferOps.writeOutput(
-                planar: p, frames: n, channels: channels,
-                frameCount: Int(frameCount), bufferCount: abl.count) { k in
-                    (abl[k].mData?.assumingMemoryBound(to: Float.self), Int(abl[k].mNumberChannels))
-                }
-
-            let spent = state.now() - began
-            let budget = Double(n) / state.sampleRate
-            state.load = ETAudioBufferOps.smoothedLoad(state.load, spent: spent, budget: budget)
-            return noErr
-        }
-
-        // AU/JSFX external processors run as nodes inside EffeTune's
-        // descriptor. Keeping the AVAudioEngine graph as Source -> Mixer is
-        // essential: inserting the selected AU here would make it a fixed
-        // post-insert and would also process it a second time when its
-        // External node appears in the chain.
-        engine.attach(src)
-        engine.connect(src, to: engine.mainMixerNode, format: fmt)
-        node = src
-
-        do {
-            try engine.start()
-        } catch {
-            let ns = error as NSError
-            status = "Audio engine failed: \(ns.domain) \(ns.code)"
-            return
         }
 
         running = true
@@ -730,10 +601,195 @@ final class AudioIO: ObservableObject {
         log.notice("start sr=\(sr) x\(factor) ch=\(channels) route=\(self.route, privacy: .public)")
     }
 
+    /// 音のスレッドの 1 回ぶん。AVAudioSourceNode と ETSpatialOutput の両方がこれを呼ぶ。
+    /// 同時に 2 つから呼ばない（start() がどちらか片方だけを立てる）。
+    nonisolated private static func renderBlock(_ state: RenderState, frameCount: UInt32,
+                                                ablPtr: UnsafeMutablePointer<AudioBufferList>) -> OSStatus {
+        let began = state.now()
+        let abl = UnsafeMutableAudioBufferListPointer(ablPtr)
+        let n = min(Int(frameCount), state.capacity)
+        let f = state.factor
+        let channels = state.channels
+
+        // 1. リンクから受ける（インターリーブ・48kHz）
+        //    撮影のときはリンクの代わりに作り物を流す。シミュレータには
+        //    拡張が無く、そのままだと止まった画面しか撮れないため。
+        if let mock = state.mock {
+            mock.fill(state.interleaved, frames: n)
+        } else {
+            _ = ETLinkReceiver.shared.readInterleaved(state.interleaved, frames: UInt32(n))
+        }
+
+        // 2. 無音が続いていたら鎖を通さない。
+        //    無音に何を掛けても無音なので、聞こえ方は変わらない。
+        //    セッションは手放さない。手放すと出力先が戻ってしまう。
+        //
+        //    **ピークはインターリーブから直に取る。**前はプレーナへ写して
+        //    トーンを足したあとに走査していたが、それだと休んでいる間も
+        //    0 埋めとデインターリーブを先に払うことになる。入力は常に L/R の
+        //    2ch なので、s の 2n サンプルから同じ値が出る。
+        let s = state.interleaved
+        let inPeak = ETAudioBufferOps.peak(s, count: n * 2)
+        // ゲートは毎回通す。silentFor を溜めているのがこれ。
+        //
+        // **トーンはゲートと論理和にする。**前はプレーナに足したあとで走査して
+        // いたのでトーンがゲートを起こしていた。同じ形を保たないと、図を触って
+        // いるあいだ awake が偽のまま鎖を飛ばすので、**トーンが素のまま出る**。
+        // あれは鎖を通った音で EQ の効きを聴く道具なので、それでは意味が消える。
+        let gated = state.gate.update(peak: inPeak, seconds: Double(n) / state.sampleRate)
+        let awake = gated || ETPreviewTone_Active(state.sampleRate) != 0
+        state.resting = !awake
+
+        // 3. 鎖の差し替えは休んでいても通す。
+        //
+        //    configure を呼ぶのは ETPipeline_Process の中だけで、その Process は
+        //    下の `if awake` の内側にある。無音で PowerGate が休むと Process ごと
+        //    飛ぶので、**無音の間に足したエフェクトが永久に反映されない。**
+        //    足しても効かない／リセットしてもメーターが動かない、の本体がこれ。
+        //    反映は処理と別の仕事なので、ゲートの外で呼ぶ。
+        //    溜まっていなければ atomic を 1 回読むだけで戻る。
+        ETPipeline_ApplyPending()
+
+        // 4. 休んでいて、入力が**厳密に**無音なら、ここで抜ける。
+        //
+        //    休んでいる間も、下の 0 埋め・デインターリーブ・トーン・出力への
+        //    1 サンプルずつの書き込みは全部走っていた。出力は全部ゼロなのに、
+        //    ゼロを 1 サンプルずつ計算して書いていたことになる。
+        //
+        //    **閾値以下でも 0 でなければ抜けない。**無音の閾値は
+        //    Preferences.swift の silenceRange で -20dB まで上げられる。
+        //    そこまで上げた人にとって -20dB 以下の弱音は今は素通しで聴こえて
+        //    いるので、ピークで抜けるとその弱音が丸ごと消える。
+        //    相手が居ないときは readInterleaved が全域を 0 で埋めるので
+        //    （LocalLink.m の readInterleaved）、待機中はここに必ず入る。
+        if PowerGate.canSkipBlock(awake: awake, inputPeak: inPeak) {
+            for buffer in abl {
+                if let data = buffer.mData { memset(data, 0, Int(buffer.mDataByteSize)) }
+            }
+            state.meter = 0
+            state.applied = 0
+            state.pipeStatus = 0
+            state.ringFed = 0   // 輪に穴が空く（下の手順 6 の近道は温め直してから）
+            state.elapsed += Double(n) / state.sampleRate
+            // Mini Meters には無音を渡す。渡さないと図が最後の音のまま止まる。
+            ETMeterTap_Write(Int32(ET_METER_TAP_INPUT), nil, UInt32(channels), UInt32(n))
+            ETMeterTap_Write(Int32(ET_METER_TAP_OUTPUT), nil, UInt32(channels), UInt32(n))
+            return noErr
+        }
+
+        // 5. プレーナへ並べ替える。
+        //    EffeTune のカーネルは offset = channel * frame_count で読む。
+        let p = state.planar
+        ETAudioBufferOps.spreadStereo(s, frames: n, into: p, channels: channels)
+
+        ETPreviewTone_Render(p, UInt32(n), UInt32(channels), state.sampleRate)
+        // Mini Meters（PiP）の鎖の入口。写さない設定なら比べて戻るだけ。
+        ETMeterTap_Write(Int32(ET_METER_TAP_INPUT), p, UInt32(channels), UInt32(n))
+
+        // 6. 本線のバスへ書いて、鎖を通して、読み戻す。
+        //    バスの置き場は engine が持っているので、そこへ直接書く。
+        if awake, let main = ETPipeline_MainBus() {
+            if f > 1, let rs = state.resampler {
+                // **素通しのときは 96/192kHz への往復を飛ばす。**
+                //
+                // 素通しの engine は何も計算せずに戻る（バスにも触らない）ので、
+                // 往復は「乾いた音を 55 サンプル遅らせて高域を少し削る」だけの仕事に
+                // なっていた。56 タップ × factor を毎サンプル・毎チャンネル回して、である。
+                // 同じ遅れを輪で作れば聞こえ方は変わらない（変わるのは 22kHz より上と
+                // ±0.004dB の通過域だけ）。遅らせる量を往復と揃えているのは、
+                // 2 倍・4 倍で入切したときに音が時間方向へ飛ばないようにするため。
+                //
+                // **ETPipeline_Process は素通しでも呼ぶ。**中は早期 return で何も回らないので
+                // 省いても得るものが無い。一方で次の 2 つがこの呼びに乗っている:
+                //  - ProcessCount を 2 進めて待つ栓（AssetUpload の holdOffAudioThread、
+                //    EffeTuneDSP.retire、ETJSFXHost.retire）。呼ばないと 50ms / 0.5s の
+                //    締切まで待たされる。
+                //  - 素通しに入った最初の 1 回で、遅延補償の履歴を捨てる（engine 側）。
+                //    捨てないと、遅延のある鎖（Phase Select EQ・IR・外部）を戻したときに
+                //    素通し前の音が出てくる。
+                let bypassed = ETPipeline_IsBypassed() != 0
+                if bypassed && state.ringFed >= state.ringLength {
+                    if !state.resamplerCold {
+                        // 入った最初の 1 回だけ。素通しに入る瞬間に入切が競ると、下の
+                        // Process が（自分で読み直した gBypass で）鎖を回すことがある。
+                        // そのときバスが古いままだと古い音を食わせるので 0 にしておく。
+                        main.update(repeating: 0, count: n * f * channels)
+                        state.resamplerCold = true
+                    }
+                    state.ringPos = ETAudioBufferOps.delayThrough(
+                        p, frames: n, channels: channels, ring: state.ring,
+                        length: state.ringLength, position: state.ringPos,
+                        delay: state.ringDelay)
+                    state.ringFed = min(state.ringFed + n, state.ringLength)
+                    state.pipeStatus = ETPipeline_Process(UInt32(channels), UInt32(n * f), state.elapsed)
+                } else {
+                    if state.resamplerCold {
+                        // **素通しをやめる前に、リサンプラの履歴を「ずっと通していた」ときと
+                        // 同じにする。**飛ばしている間は履歴が古いままで、そのまま戻すと
+                        // 最初のブロックに立ち上がりのノイズが乗る。輪には直近の乾いた音が
+                        // 2K-1 サンプル以上あり、それを Up → Down に通せば両方の履歴が
+                        // 今までの往復と同じ値になる。出力は捨てる。
+                        ETAudioBufferOps.unrollRing(state.ring, length: state.ringLength,
+                                                    channels: channels, position: state.ringPos,
+                                                    into: state.primeScratch)
+                        ETResampler_Up(rs, state.primeScratch, state.hi, UInt32(state.ringLength))
+                        ETResampler_Down(rs, state.hi, state.primeScratch, UInt32(state.ringLength))
+                        state.resamplerCold = false
+                    }
+                    if bypassed {
+                        // 往復を通しながら輪を温める。入る前の 1 輪ぶんはここで貯める。
+                        state.ringPos = ETAudioBufferOps.feedRing(
+                            p, frames: n, channels: channels, ring: state.ring,
+                            length: state.ringLength, position: state.ringPos)
+                        state.ringFed = min(state.ringFed + n, state.ringLength)
+                    } else {
+                        state.ringFed = 0
+                    }
+                    ETResampler_Up(rs, p, main, UInt32(n))
+                    state.pipeStatus = ETPipeline_Process(UInt32(channels), UInt32(n * f), state.elapsed)
+                    ETResampler_Down(rs, main, p, UInt32(n))
+                }
+            } else {
+                main.update(from: p, count: n * channels)
+                state.pipeStatus = ETPipeline_Process(UInt32(channels), UInt32(n), state.elapsed)
+                p.update(from: main, count: n * channels)
+            }
+            // ETPipeline_Process が返すのは et_status で、ET_OK は 0（ETPipeline.h）。
+            // これを件数として読むと「効いている数」が成功時にちょうど 0 になる。
+            // 通ったノード数は ETPipeline_ActiveNodes()。atomic の読みだけなので
+            // 音のスレッドから呼んでよい。
+            state.applied = state.pipeStatus == 0 ? ETPipeline_ActiveNodes() : 0
+        } else {
+            state.pipeStatus = 0
+            state.applied = 0
+            state.ringFed = 0   // 輪に穴が空くので、素通しの近道は温め直してから
+        }
+        state.elapsed += Double(n) / state.sampleRate
+
+        // Mini Meters（PiP）の鎖の出口。
+        ETMeterTap_Write(Int32(ET_METER_TAP_OUTPUT), p, UInt32(channels), UInt32(n))
+
+        // 7. 出力へ書く。インターリーブの口・本数の過不足・容量を超えたフレームは
+        //    ETAudioBufferOps.writeOutput が受け持つ（AudioBufferOpsTests）。
+        state.meter = ETAudioBufferOps.writeOutput(
+            planar: p, frames: n, channels: channels,
+            frameCount: Int(frameCount), bufferCount: abl.count) { k in
+                (abl[k].mData?.assumingMemoryBound(to: Float.self), Int(abl[k].mNumberChannels))
+            }
+
+        let spent = state.now() - began
+        let budget = Double(n) / state.sampleRate
+        state.load = ETAudioBufferOps.smoothedLoad(state.load, spent: spent, budget: budget)
+        return noErr
+    }
+
     func stop(keepListening: Bool = false) {
         ETPreviewTone_SetFrequency(0)
         escape.reset()
         reportedGaveUp = false
+        // 鎖を畳む前に止める。戻ったあとは render が呼ばれない。
+        spatial?.stop()
+        spatial = nil
         node.map { engine.detach($0) }
         node = nil
         engine.stop()
@@ -856,6 +912,10 @@ final class AudioIO: ObservableObject {
             // devicectl device process launch --console で無線でも読める。
             ETLogTap.record(line)
             if ETConsoleLog.on { print(line) }
+            let spatialLine = "spatial " + spatialReport.map { "\($0.0)=\($0.1)" }.joined(separator: " | ")
+            log.notice("\(spatialLine, privacy: .public)")
+            ETLogTap.record(spatialLine)
+            if ETConsoleLog.on { print(spatialLine) }
         }
 
         // 撮影のときは繋がっている扱いにする。そうしないと
@@ -939,7 +999,7 @@ final class AudioIO: ObservableObject {
         let session = AVAudioSession.sharedInstance()
         let built = render?.sampleRate
         let rateOff = ETRouteRebuildRule.rateMismatch(running: running, built: built,
-                                                      hardware: session.sampleRate)
+                                                      hardware: spatial != nil ? (built ?? 0) : session.sampleRate)
         if rateRebuild.observe(mismatch: rateOff, now: uptime,
                                lastStart: lifecycle.lastStartAttempt) {
             log.notice("hardware rate \(session.sampleRate) != built \(built ?? 0), rebuilding")
@@ -947,10 +1007,12 @@ final class AudioIO: ObservableObject {
             return
         }
 
-        let actualChannels = ETAudioSessionRules.processingChannels(
+        let wantsSpatial = ETSpatialTest.wants(session.currentRoute)
+        let actualChannels = wantsSpatial ? ETSpatialOutput.channels : ETAudioSessionRules.processingChannels(
             forOutputChannels: session.outputNumberOfChannels)
         let channelsOff = ETRouteRebuildRule.channelMismatch(running: running, built: render?.channels,
                                                              actual: actualChannels)
+            || (running && wantsSpatial != (spatial != nil))
         if channelRebuild.observe(mismatch: channelsOff, now: uptime,
                                   lastStart: lifecycle.lastStartAttempt) {
             log.notice("hardware channels \(actualChannels) != built \(self.render?.channels ?? 0), rebuilding")
@@ -1128,7 +1190,7 @@ final class AudioIO: ObservableObject {
         // **経路が変わるたびに入力を固定し直す。**start() のときだけでは、
         // あとから Bluetooth を繋いだ回に入力がそちらへ移り、HFP に落ちる。
         // 実経路が既に内蔵マイクなら撃たない（平常時は setPreferredInput ゼロ）。
-        if running { pinInputToBuiltInMic(sess, route: cur) }
+        if running, sess.category == .playAndRecord { pinInputToBuiltInMic(sess, route: cur) }
 
         let outs = cur.outputs
         let names = outs.map(\.portName).joined(separator: ", ")
