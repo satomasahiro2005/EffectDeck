@@ -114,11 +114,13 @@ struct LevelMeterView: View {
         }
     }
 
-    /// サラウンドで回しているときは場所の名前（L・C・Ls など）。機器の本数に合わせているときは番号。
+    /// 番号と、サラウンドで回しているときは場所の名前（"1 L"・"4 LFE"。Matrix の見出しと同じ形）。
+    /// 等幅の字なので、桁をそろえれば縦に並ぶ。
     private func label(_ channel: Int, of count: Int) -> String {
         if count == 2 { return channel == 0 ? "L" : "R" }
-        if let places = dsp.surround?.places, places.count == count { return places[channel] }
-        return "\(channel + 1)"
+        guard let places = dsp.surround?.places, places.count == count else { return "\(channel + 1)" }
+        return String(format: count > 9 ? "%2d " : "%d ", channel + 1)
+            + places[channel].padding(toLength: places.map(\.count).max() ?? 0, withPad: " ", startingAt: 0)
     }
 
     // MARK: 落とす

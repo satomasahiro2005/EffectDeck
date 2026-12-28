@@ -117,17 +117,21 @@ struct MeterView: View {
     /// 段の隙間。段が多いときは詰める（12 段だと図だけで画面の 1/3 を超える）。
     private var gap: CGFloat { channels.count > 8 ? 3 : 6 }
 
-    /// 値を段ごとに棒の右へ出すか。**上の行に並ぶのは 4 段まで。**それより多いと
+    /// 値を段ごとに棒の右へ出すか。**上の行に並べるのは 2 段まで。**それより多いと
     /// 幅が足りず、「1 …  2 …」と名前だけになって値が読めない。
-    private var readsPerRow: Bool { showsReadout && channels.count > 4 }
+    private var readsPerRow: Bool { showsReadout && channels.count > 2 }
+
+    /// 左の余白。段の名前（9pt の等幅で 1 字 5.4pt）が収まる幅。
+    private var leading: CGFloat {
+        max(16, CGFloat(channels.map(\.label.count).max() ?? 0) * 5.5 + 5)
+    }
 
     var body: some View {
         GraphCanvas(
             x: ETAxis.decibels(range, step: 0).with(ticks: tickMarks),
             y: .blank(),
             height: height,
-            insets: readsPerRow ? ETGraphInsets(leading: 24, trailing: 36, top: 4, bottom: 14)
-                                : ETGraphInsets(leading: 16, trailing: 8, top: 4, bottom: 14),
+            insets: ETGraphInsets(leading: leading, trailing: readsPerRow ? 36 : 8, top: 4, bottom: 14),
             readout: showsReadout ? readout : [],
             caption: caption,
             badge: badge,
