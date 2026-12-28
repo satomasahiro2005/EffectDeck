@@ -81,4 +81,7 @@ enum ETSpatialPresets {
 }
 
 /// 画面に並べる同梱プリセット。上流のもの（Generated）の前に、この枝のものを置く。
-let ETBundledPresets = ETSpatialPresets.all + ETSystemPresets
+/// **5.1 / 7.1.4 の出口が切れている間は出さない。**2ch のまま使うとセンターへ回した歌が消える。
+var ETBundledPresets: [ETSystemPreset] {
+    (ETSpatialTest.enabled ? ETSpatialPresets.all : []) + ETSystemPresets
+}
