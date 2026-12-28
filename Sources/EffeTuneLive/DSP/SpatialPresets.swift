@@ -161,5 +161,6 @@ enum ETSpatialPresets {
     }
 }
 
-/// 画面に並べる同梱プリセット。上流のもの（Generated）の前に、このアプリのものを置く。
+/// 同梱のもの全部。検索と、つまんで落としたときに名前から引くのに使う。一覧では、上流のものは
+/// Presets の面、このアプリのもの（ETSpatialPresets）は AirPods の面に分けて出す。
 let ETBundledPresets: [ETSystemPreset] = ETSpatialPresets.all + ETSystemPresets

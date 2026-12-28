@@ -91,14 +91,19 @@ struct EffectPickerView: View {
     /// rawValue はどこにも保存していない（持ち主の PipelineView は @State）ので、.user / .system からの移行は要らない。
     enum Pane: String, CaseIterable, Identifiable {
         case effects, plugins, presets
+        /// AirPods の空間オーディオで聴くための鎖（ETSpatialPresets）。音色のプリセットとは別に置く。
+        case airpods
         var id: String { rawValue }
         var label: String {
             switch self {
             case .effects: return "Effects"
             case .plugins: return "Plugins"
             case .presets: return "Presets"
+            case .airpods: return "AirPods"
             }
         }
+        /// この端末だけのもの。PC の鎖を編集している間は出さない。
+        var isLocal: Bool { self == .plugins || self == .airpods }
     }
     /// 検索が出ているか。**畳むために持つ。**
     /// 検索が出ている間はシートを閉じられない（下の row のコメント）ので、
@@ -260,11 +265,11 @@ struct EffectPickerView: View {
                 // 切り取られるだけで済む。
                 if query.isEmpty {
                     VStack(spacing: 0) {
-                        // **上の段階で 3 つに分ける。**効果とプリセットは
+                        // **上の段階で分ける。**効果とプリセットは
                         // 探し方が違う。同じ一覧に混ぜると、効果を探しに来た人が
                         // プリセットまで流し見ることになる。
                         Picker("", selection: $pane) {
-                            ForEach(Pane.allCases.filter { !(remote.isRemote && $0 == .plugins) }) {
+                            ForEach(Pane.allCases.filter { !(remote.isRemote && $0.isLocal) }) {
                                 Text($0.label).tag($0)
                             }
                         }
@@ -282,6 +287,8 @@ struct EffectPickerView: View {
                             pluginList
                         case .presets:
                             presetList
+                        case .airpods:
+                            airPodsList
                         }
                     }
                 } else {
@@ -292,7 +299,7 @@ struct EffectPickerView: View {
             .onAppear { if current.isEmpty { current = firstCategory(for: pane) } }
             // PC の鎖を編集し始めたら Plugins の面から出す（面の選択肢から消えるため）。
             .onChange(of: remote.isRemote) { _, isRemote in
-                if isRemote && pane == .plugins { pane = .effects }
+                if isRemote && pane.isLocal { pane = .effects }
             }
             .onChange(of: pane) { _, selected in
                 current = firstCategory(for: selected)
@@ -869,6 +876,18 @@ struct EffectPickerView: View {
         }
     }
 
+    /// AirPods の面。行はプリセットと同じ（押せば入り、つまめば鎖へ落とせる）。
+    private var airPodsList: some View {
+        List {
+            ForEach(ETSpatialPresets.all) { preset in
+                presetRow(name: preset.name, payload: "preset:system:" + preset.name) {
+                    ETShareLink.parse(preset.json, catalog: ETCatalog)
+                }
+            }
+        }
+        .listStyle(.plain)
+    }
+
     /// 自分で保存したプリセット。`/` で仕切るとフォルダごとの節にする。
     /// **空でも節は出す。**1 行だけの空の表示を置き、その下に System Presets へ進む行が続く。
     @ViewBuilder
@@ -940,7 +959,7 @@ struct EffectPickerView: View {
                     }
                     #endif
                 } else {
-                    let inCategory = ETBundledPresets.filter { $0.category == category }
+                    let inCategory = ETSystemPresets.filter { $0.category == category }
                     ForEach(Array(inCategory.enumerated()), id: \.element.id) { offset, preset in
                         presetRow(name: preset.name,
                                   payload: "preset:system:" + preset.name) {
@@ -1042,7 +1061,7 @@ struct EffectPickerView: View {
 
     private var systemCategories: [String] {
         var seen = Set<String>()
-        let regular = ETBundledPresets.compactMap {
+        let regular = ETSystemPresets.compactMap {
             seen.insert($0.category).inserted ? $0.category : nil
         }
         #if DEBUG
@@ -1327,6 +1346,7 @@ struct EffectPickerView: View {
         switch pane {
         case .effects:    return stripNames.first ?? ""
         case .plugins:    return pluginVendors.first ?? ""
+        case .airpods:    return ""
         case .presets:
             // 開くのは User Presets の頭。自分のものが無いときは空の表示が頭で、どの帯も塗らない。
             guard let first = userFolders.first else { return "" }
