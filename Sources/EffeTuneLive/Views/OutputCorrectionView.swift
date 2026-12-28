@@ -179,7 +179,7 @@ private struct OutputCorrectionChooser: View {
     }
 
     private func choice(_ title: String, isSelected: Bool, action: @escaping () -> Void) -> some View {
-        ETChoiceRow(title: title, isSelected: isSelected, action: action)
+        ETPickRow(title: title, isSelected: isSelected, action: action)
     }
 
     /// 紐付けて（nil なら外して）戻る。
@@ -192,7 +192,7 @@ private struct OutputCorrectionChooser: View {
 }
 
 /// 1 つだけ選ぶ一覧の 1 行。選んでいるものに印。
-struct ETChoiceRow: View {
+struct ETPickRow: View {
     let title: String
     let isSelected: Bool
     let action: () -> Void

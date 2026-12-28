@@ -52,14 +52,14 @@ struct OutputView: View {
             }
             Section("Surround") {
                 if let own {
-                    ETChoiceRow(title: "From Chain · \(own.name)", isSelected: true) {}
+                    ETPickRow(title: "From Chain · \(own.name)", isSelected: true) {}
                 }
                 Group {
-                    ETChoiceRow(title: "None", isSelected: own == nil && oc.surround == nil) {
+                    ETPickRow(title: "None", isSelected: own == nil && oc.surround == nil) {
                         oc.setSurround(nil)
                     }
                     ForEach(ETSurroundStyle.allCases) { style in
-                        ETChoiceRow(title: style.name, isSelected: own == nil && oc.surround == style) {
+                        ETPickRow(title: style.name, isSelected: own == nil && oc.surround == style) {
                             oc.setSurround(style)
                         }
                     }
