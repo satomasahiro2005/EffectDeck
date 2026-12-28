@@ -103,9 +103,22 @@ size_t ETLinkConsume(uint8_t *buf, size_t *len, ETLinkChunkFn onChunk, void *ctx
     return skipped;
 }
 
+static uint32_t ETLinkJitterAtLeast(ETLinkJitter *j, uint32_t frames) {
+    uint32_t floor = atomic_load_explicit(&j->floor, memory_order_relaxed);
+    return frames > floor ? frames : floor;
+}
+
+void ETLinkJitterSetFloor(ETLinkJitter *j, uint32_t frames) {
+    if (!j) return;
+    if (atomic_exchange_explicit(&j->floor, frames, memory_order_relaxed) == frames) return;
+    atomic_store_explicit(&j->target, ETLinkJitterAtLeast(j, ET_LINK_TARGET_FRAMES),
+                          memory_order_relaxed);
+}
+
 void ETLinkJitterReset(ETLinkJitter *j) {
     if (!j) return;
-    atomic_store_explicit(&j->target, ET_LINK_TARGET_FRAMES, memory_order_relaxed);
+    atomic_store_explicit(&j->target, ETLinkJitterAtLeast(j, ET_LINK_TARGET_FRAMES),
+                          memory_order_relaxed);
     atomic_store_explicit(&j->starveCount, 0, memory_order_relaxed);
     atomic_store_explicit(&j->starveFrames, 0, memory_order_relaxed);
     atomic_store_explicit(&j->trimCount, 0, memory_order_relaxed);
@@ -195,7 +208,8 @@ uint32_t ETLinkJitterRead(ETLinkJitter *j, const float *ring, uint64_t ringSampl
         atomic_store_explicit(&j->starveRun, run, memory_order_relaxed);
         atomic_store_explicit(&j->lastStarveAt, receivedFrames, memory_order_relaxed);
         if (run >= ET_LINK_STARVE_TO_FALL_BACK) {
-            atomic_store_explicit(&j->target, ET_LINK_TARGET_FALLBACK, memory_order_relaxed);
+            atomic_store_explicit(&j->target, ETLinkJitterAtLeast(j, ET_LINK_TARGET_FALLBACK),
+                                  memory_order_relaxed);
         }
         atomic_store_explicit(&j->refillWaits, 0, memory_order_relaxed);
         atomic_store_explicit(&j->refilling, true, memory_order_release);

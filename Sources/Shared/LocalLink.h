@@ -67,6 +67,9 @@ void ETLinkSenderPushInterleaved(const float *samples, uint32_t frames, uint32_t
 /// 選ばせるものではないので設定には出さない。繋ぎ直すと 1024 に戻る。
 @property (class, nonatomic, readonly) uint32_t targetFrames;
 
+/// 狙いの下限（フレーム）。0 で外す。5.1 / 7.1.4 の出口の間だけ深くする（AudioIO の start）。
++ (void)setTargetFloor:(uint32_t)frames;
+
 /// 溜まりが尽きて無音を書いた回数と、そのフレーム数。
 /// **耳では数えられない。**数百ミリ秒に 1 度の枯れは聞き取れない。
 @property (class, nonatomic, readonly) uint32_t starveCount;

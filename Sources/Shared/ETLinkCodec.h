@@ -113,12 +113,17 @@ typedef struct ETLinkJitter {
     _Atomic uint32_t refillWaits;   ///< 溜め直しで待った回数
     _Atomic uint64_t lastStarveAt;  ///< 前に枯れたときの受信フレーム数
     _Atomic uint32_t starveRun;     ///< 近いうちに続いた枯れの回数
+    _Atomic uint32_t floor;         ///< 狙いの下限（0 は無し）。繋ぎ直しても残る
 } ETLinkJitter;
 
-#define ET_LINK_JITTER_INIT { ET_LINK_TARGET_FRAMES, 0, 0, 0, 0, false, 0, 0, 0 }
+#define ET_LINK_JITTER_INIT { ET_LINK_TARGET_FRAMES, 0, 0, 0, 0, false, 0, 0, 0, 0 }
 
 /// 繋ぎ直したときに、浅い側から始め直す。数えたものも 0 に戻す。
 void ETLinkJitterReset(ETLinkJitter *j);
+
+/// 狙いの下限を決める。0 で外す。外したときは浅い側（ET_LINK_TARGET_FRAMES）へ戻す。
+/// 引く側がハードウェアの刻みに乗っていないとき（5.1 / 7.1.4 の出口）に使う。
+void ETLinkJitterSetFloor(ETLinkJitter *j, uint32_t frames);
 
 /// ETLinkJitterRead がこの回を枯れとして数えたときの、ログに出す値。
 typedef struct ETLinkStarve {

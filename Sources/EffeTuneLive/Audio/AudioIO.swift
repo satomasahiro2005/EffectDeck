@@ -564,6 +564,10 @@ final class AudioIO: ObservableObject {
         // 外部処理の尾（リバーブの残響など）が長ければ、休むのをそれまで待つ。
         refreshGateIdle()
 
+        // 5.1 / 7.1.4 の出口は時計で引くので、AVAudioEngine のように受信の刻みと揃わない。
+        // 平均の溜まりが 1300〜1600 だと 7〜17 秒ごとに枯れ、3000 前後なら 40 秒以上続いた
+        // （2026-12-28 実機）。
+        ETLinkReceiver.setTargetFloor(useSpatial ? ETSpatialOutput.inputTarget : 0)
         if useSpatial {
             guard let out = ETSpatialOutput(sampleRate: sr, layout: ETSpatialTest.layout, render: { frames, list in
                 _ = Self.renderBlock(state, frameCount: frames, ablPtr: list)

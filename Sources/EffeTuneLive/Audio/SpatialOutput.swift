@@ -93,6 +93,8 @@ final class ETSpatialOutput: @unchecked Sendable {
     }
 
     private static let chunk = 240          // 48kHz で 5ms
+    /// 受信の輪に溜めておく量（フレーム、48kHz で 64ms）。
+    static let inputTarget: UInt32 = 3072
 
     let layout: ETSpatialTest.Layout
     private let channels: Int

@@ -535,6 +535,7 @@ void ETLinkSenderPushInterleaved(const float *samples, uint32_t frames, uint32_t
 static ETLinkJitter gJitter = ET_LINK_JITTER_INIT;
 
 + (uint32_t)targetFrames { return atomic_load_explicit(&gJitter.target, memory_order_relaxed); }
++ (void)setTargetFloor:(uint32_t)frames { ETLinkJitterSetFloor(&gJitter, frames); }
 + (uint32_t)starveCount  { return atomic_load_explicit(&gJitter.starveCount, memory_order_relaxed); }
 + (uint64_t)starveFrames { return atomic_load_explicit(&gJitter.starveFrames, memory_order_relaxed); }
 + (uint32_t)trimCount    { return atomic_load_explicit(&gJitter.trimCount, memory_order_relaxed); }
