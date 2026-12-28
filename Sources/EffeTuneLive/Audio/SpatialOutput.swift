@@ -423,7 +423,7 @@ final class ETSpatialOutput: @unchecked Sendable {
         let n = Double(max(1, r.frames))
         let levels = (0..<channels).map { String(format: "%.1f", 10 * log10(r.power[$0] / n + 1e-12)) }
             .joined(separator: " ")
-        log.notice("\(line, privacy: .public) block=\(blockChunks * 5) lv=[\(levels, privacy: .public)]")
+        log.notice("\(line, privacy: .public) block=\(self.blockChunks * 5) lv=[\(levels, privacy: .public)]")
         report = Report()
         report.at = now
     }
