@@ -925,14 +925,14 @@ final class AudioIO: ObservableObject {
             telemetryHeldForRemote = false
             EffeTuneDSP.shared.setTelemetryRate(EffeTuneDSP.telemetryHz)
         }
-        let session = AVAudioSession.sharedInstance()
-        let delay = ETAudioSessionRules.displayDelay(
-            sync: Preferences.shared.syncVisualsToAudio,
-            outputLatency: spatial?.leadSeconds ?? session.outputLatency,
-            ioBufferDuration: spatial == nil ? session.ioBufferDuration : 0,
-            resamplerLatency: resamplerLatency, sampleRate: session.sampleRate)
-        Telemetry.shared.poll(engine: EffeTuneDSP.shared.engine, displayDelay: delay)
+        Telemetry.shared.poll(engine: EffeTuneDSP.shared.engine,
+                              displayDelay: Preferences.shared.syncVisualsToAudio ? visualDelay : 0)
     }
+
+    /// 図を音に合わせるときに遅らせる秒数。**tick（0.3 秒ごと）で決めておく。**
+    /// AVAudioSession への問い合わせはプロセスをまたぐ。図を描くたびに聞いていて、
+    /// 画面を開いている間 1 秒に 60 回ほど audiomxd を起こしていた（2026-12-28 の実機のログ）。
+    private var visualDelay: TimeInterval = 0
 
     /// 状態の見直し。重いものはこちら。
     ///
@@ -1064,6 +1064,11 @@ final class AudioIO: ObservableObject {
                 : ETAudioSessionRules.blockFrames(ioBufferDuration: session.ioBufferDuration,
                                                   sampleRate: session.sampleRate)
             if blockFrames != nowBlock { blockFrames = nowBlock }
+
+            visualDelay = ETAudioSessionRules.displayDelay(
+                sync: true, outputLatency: spatial?.leadSeconds ?? session.outputLatency,
+                ioBufferDuration: spatial == nil ? session.ioBufferDuration : 0,
+                resamplerLatency: resamplerLatency, sampleRate: session.sampleRate)
         }
 
         guard plan.rebuild else { return }
