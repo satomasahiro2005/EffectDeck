@@ -63,6 +63,9 @@ final class ETSpatialOutput: @unchecked Sendable {
         var restarts = 0
         var flushes = 0
         var lastRestart = "none"
+        /// 積む処理が止まっていた最長の時間（読むたびに 0 へ戻す）と、無音で埋めた回数。
+        var longestStallMs: Double = 0
+        var silentChunks = 0
         var failed = false
         var error = ""
     }
@@ -76,6 +79,11 @@ final class ETSpatialOutput: @unchecked Sendable {
     private let queue = DispatchQueue(label: "ai.nemut.effetune.spatial", qos: .userInteractive)
     private let stats = OSAllocatedUnfairLock(initialState: Stats())
     private let tone = OSAllocatedUnfairLock(initialState: false)
+    /// 出力の遅れ。**queue の上で AVAudioSession に聞かない。**プロセス間の問い合わせなので、
+    /// 返事を待つ間、積む処理が止まる。別の queue で 1 秒おきに読み直して置いておく。
+    private let latency = OSAllocatedUnfairLock(initialState: 0.0)
+    private let latencyQueue = DispatchQueue(label: "ai.nemut.effetune.spatial.latency", qos: .utility)
+    private var latencyTimer: DispatchSourceTimer?
 
     // ここから下は queue の上だけで触る。
     private var renderer = AVSampleBufferAudioRenderer()
@@ -89,8 +97,7 @@ final class ETSpatialOutput: @unchecked Sendable {
     private var started = false
     private var clockSeen = -1.0
     private var clockSince = 0.0
-    private var latency = 0.0
-    private var latencyAt = -10.0
+    private var lastPump = 0.0
     private var toneFrame = 0
     private var noise: UInt32 = 0x1234_5678
 
@@ -128,7 +135,9 @@ final class ETSpatialOutput: @unchecked Sendable {
         free(list.unsafeMutablePointer)
     }
 
-    var snapshot: Stats { stats.withLock { $0 } }
+    var snapshot: Stats {
+        stats.withLock { let s = $0; $0.longestStallMs = 0; return s }
+    }
     var isRunning: Bool { !stats.withLock { $0.failed } }
 
     /// 1 本ずつ順に雑音を鳴らす（C → R → Rs → Ls → L）。鎖の音の代わりに出す。
@@ -138,6 +147,16 @@ final class ETSpatialOutput: @unchecked Sendable {
     }
 
     func start() {
+        let first = AVAudioSession.sharedInstance().outputLatency
+        latency.withLock { $0 = first }
+        let poll = DispatchSource.makeTimerSource(queue: latencyQueue)
+        poll.schedule(deadline: .now() + 1, repeating: 1)
+        poll.setEventHandler { [latency] in
+            let now = AVAudioSession.sharedInstance().outputLatency
+            latency.withLock { $0 = now }
+        }
+        poll.resume()
+        latencyTimer = poll
         queue.sync {
             fresh()
             let t = DispatchSource.makeTimerSource(flags: .strict, queue: queue)
@@ -150,6 +169,8 @@ final class ETSpatialOutput: @unchecked Sendable {
 
     /// 戻ったあとは render を呼ばない（鎖を畳む前に呼ぶ）。
     func stop() {
+        latencyTimer?.cancel()
+        latencyTimer = nil
         queue.sync {
             timer?.cancel()
             timer = nil
@@ -190,10 +211,9 @@ final class ETSpatialOutput: @unchecked Sendable {
 
     private func pump() {
         let now = ProcessInfo.processInfo.systemUptime
-        if now - latencyAt > 1 {
-            latencyAt = now
-            latency = AVAudioSession.sharedInstance().outputLatency
-        }
+        let stall = lastPump > 0 ? (now - lastPump) * 1000 : 0
+        lastPump = now
+        stats.withLock { $0.longestStallMs = max($0.longestStallMs, stall) }
         if renderer.status == .failed {
             let text = renderer.error.map { "\(($0 as NSError).domain) \(($0 as NSError).code)" } ?? "?"
             // 作り直しは AudioIO（followPeer が isRunning を見て start() し直す）。
@@ -210,7 +230,7 @@ final class ETSpatialOutput: @unchecked Sendable {
             else if now - clockSince > 1 { restart("clock stopped"); heard = 0 }
         }
 
-        let target = max(0.02, latency + Double(ETSpatialTest.margin.rawValue) / 1000)
+        let target = max(0.02, latency.withLock { $0 } + Double(ETSpatialTest.margin.rawValue) / 1000)
         // 1 回に回す数を切る。目覚めが遅れても、ここで音のスレッドを占有し続けない。
         var budget = 100
         while budget > 0, Double(queued) / sampleRate - heard < target,
@@ -219,7 +239,10 @@ final class ETSpatialOutput: @unchecked Sendable {
             // 立ち上げと、遅れの読みが伸びたときの大きな穴は無音で埋める。入力は実時間で
             // しか届かないので、まとめて引くと受信の輪が枯れ、溜める量を増やされる。
             let gap = target - (Double(queued) / sampleRate - heard)
-            guard enqueue(silent: !started || gap > 0.04) else { break }
+            // 少し止まっただけなら、その間に届いたぶんが輪に溜まっているので普通に引く。
+            let silent = !started || gap > 0.12
+            if silent, started { stats.withLock { $0.silentChunks += 1 } }
+            guard enqueue(silent: silent) else { break }
         }
         if !started, queued > 0 {
             clock.setRate(1, time: .zero)
