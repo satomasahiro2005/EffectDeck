@@ -98,10 +98,11 @@ final class ETSpatialOutput: @unchecked Sendable {
         var restarts = 0
         var flushes = 0
         var lastRestart = "none"
-        /// 積む処理が止まっていた最長の時間（読むたびに 0 へ戻す）と、無音で埋めた回数。
+        /// 積む処理の間隔と、1 回にかかった時間の最長（読むたびに 0 へ戻す）。無音で埋めた回数。
         var longestStallMs: Double = 0
+        var longestWorkMs: Double = 0
         var silentChunks = 0
-        var notReady = 0
+        var realtime = false
         /// 時計が積んだ所より先へ飛び、作り直さずに飛び越えた回数。
         var skips = 0
         var failed = false
@@ -118,24 +119,40 @@ final class ETSpatialOutput: @unchecked Sendable {
     private let sampleRate: Double
     private let render: Render
     private let log = Logger(subsystem: "ai.nemut.effetune", category: "spatial")
-    private let queue = DispatchQueue(label: "ai.nemut.effetune.spatial", qos: .userInteractive)
     private let stats = OSAllocatedUnfairLock(initialState: Stats())
     private let tone = OSAllocatedUnfairLock(initialState: false)
-    /// 出力の遅れ。**queue の上で AVAudioSession に聞かない。**プロセス間の問い合わせなので、
+    private struct Settings: Sendable {
+        var margin: Double
+        var blocks: Int
+        static var current: Settings {
+            Settings(margin: Double(ETSpatialTest.margin.rawValue) / 1000,
+                     blocks: min(ETSpatialOutput.maxBlocks, max(1, ETSpatialTest.block.rawValue)))
+        }
+    }
+    /// 試験の設定の写し。**積むスレッドで UserDefaults を読まない。**ほかのスレッドが
+    /// 書いている間、待たされる。
+    private let settings = OSAllocatedUnfairLock(initialState: Settings.current)
+    /// 出力の遅れ。**積むスレッドで AVAudioSession に聞かない。**プロセス間の問い合わせなので、
     /// 返事を待つ間、積む処理が止まる。別の queue で 1 秒おきに読み直して置いておく。
     private let latency = OSAllocatedUnfairLock(initialState: 0.0)
     private let latencyQueue = DispatchQueue(label: "ai.nemut.effetune.spatial.latency", qos: .utility)
     private var latencyTimer: DispatchSourceTimer?
 
-    // ここから下は queue の上だけで触る。
+    private var loop: ETRealtimeLoop?
+
+    // ここから下は、回っている間は loop のスレッドだけが触る。start() と stop() が触るのは、
+    // 回し始める前と、回り終わったあとだけ。
     private var renderer = AVSampleBufferAudioRenderer()
     private var clock = AVSampleBufferRenderSynchronizer()
-    private var timer: DispatchSourceTimer?
     private var flushObserver: NSObjectProtocol?
     private let format: CMAudioFormatDescription
     private let samples: UnsafeMutablePointer<Float>
     private let list: UnsafeMutableAudioBufferListPointer
+    /// iOS へ渡し終えたフレーム数と、いま作っているひとまとまりの進み。
     private var queued: Int64 = 0
+    private var filled = 0
+    private var blockChunks = 4
+    private var beat = 0
     private var started = false
     private var clockSeen = -1.0
     /// ならした再生時計。生の値は iOS が合わせ直すたびに飛ぶので、そのまま追うと
@@ -154,7 +171,8 @@ final class ETSpatialOutput: @unchecked Sendable {
         var at = 0.0
         var errMin = 0.0, errMax = 0.0
         var leadMin = 1.0e9
-        var notReady = 0, snaps = 0
+        var gapMax = 0.0, workMax = 0.0
+        var snaps = 0
         /// チャンネルごとの二乗和と、足したフレーム数（左右の片寄りを見る）。
         var power = [Double](repeating: 0, count: 12)
         var frames = 0
@@ -201,8 +219,22 @@ final class ETSpatialOutput: @unchecked Sendable {
     }
 
     var snapshot: Stats {
-        stats.withLock { let s = $0; $0.longestStallMs = 0; return s }
+        let promoted = loop?.promoted ?? false
+        return stats.withLock {
+            var s = $0
+            s.realtime = promoted
+            $0.longestStallMs = 0
+            $0.longestWorkMs = 0
+            return s
+        }
     }
+
+    /// 試験の設定を変えたあとに呼ぶ（先に積む量と、渡す単位）。
+    func reloadSettings() {
+        let now = Settings.current
+        settings.withLock { $0 = now }
+    }
+
     var isRunning: Bool { !stats.withLock { $0.failed } }
 
     /// 1 本ずつ順に雑音を鳴らす（C → R → Rs → Ls → L）。鎖の音の代わりに出す。
@@ -222,34 +254,30 @@ final class ETSpatialOutput: @unchecked Sendable {
         }
         poll.resume()
         latencyTimer = poll
-        queue.sync {
-            fresh()
-            let t = DispatchSource.makeTimerSource(flags: .strict, queue: queue)
-            t.schedule(deadline: .now(), repeating: .milliseconds(4), leeway: .nanoseconds(0))
-            t.setEventHandler { [weak self] in self?.pump() }
-            t.resume()
-            timer = t
+        fresh()
+        let loop = ETRealtimeLoop(period: Double(Self.chunk) / sampleRate, computation: 0.003) {
+            [weak self] in self?.pump() ?? false
         }
+        self.loop = loop
+        loop.start(name: "ai.nemut.effetune.spatial")
     }
 
     /// 戻ったあとは render を呼ばない（鎖を畳む前に呼ぶ）。
     func stop() {
         latencyTimer?.cancel()
         latencyTimer = nil
-        queue.sync {
-            timer?.cancel()
-            timer = nil
-            clock.setRate(0, time: .zero)
-            renderer.flush()
-            clock.removeRenderer(renderer, at: .zero, completionHandler: nil)
-            let now = ProcessInfo.processInfo.systemUptime
-            Self.lastStop.withLock { $0 = now }
-            if let flushObserver { NotificationCenter.default.removeObserver(flushObserver) }
-            flushObserver = nil
-        }
+        loop?.stop()
+        loop = nil
+        clock.setRate(0, time: .zero)
+        renderer.flush()
+        clock.removeRenderer(renderer, at: .zero, completionHandler: nil)
+        let now = ProcessInfo.processInfo.systemUptime
+        Self.lastStop.withLock { $0 = now }
+        if let flushObserver { NotificationCenter.default.removeObserver(flushObserver) }
+        flushObserver = nil
     }
 
-    // MARK: - queue の上
+    // MARK: - 積むスレッド
 
     private func fresh() {
         if let flushObserver { NotificationCenter.default.removeObserver(flushObserver) }
@@ -263,6 +291,7 @@ final class ETSpatialOutput: @unchecked Sendable {
             forName: .AVSampleBufferAudioRendererWasFlushedAutomatically,
             object: renderer, queue: nil) { [stats] _ in stats.withLock { $0.flushes += 1 } }
         queued = 0
+        filled = 0
         started = false
         clockSeen = -1
         smooth = 0
@@ -282,17 +311,23 @@ final class ETSpatialOutput: @unchecked Sendable {
         stats.withLock { $0.restarts += 1; $0.lastRestart = why }
     }
 
-    private func pump() {
+    /// 作り終えた所。渡し終えた所より、作りかけのぶんだけ先にある。
+    private var frontier: Double {
+        Double(queued + Int64(filled * Self.chunk)) / sampleRate
+    }
+
+    /// 5ms に 1 回。false を返したら回すのをやめる。
+    private func pump() -> Bool {
         let now = ProcessInfo.processInfo.systemUptime
-        let stall = lastPump > 0 ? (now - lastPump) * 1000 : 0
+        let elapsed = lastPump > 0 ? now - lastPump : 0
         lastPump = now
-        stats.withLock { $0.longestStallMs = max($0.longestStallMs, stall) }
-        if renderer.status == .failed {
+        report.gapMax = max(report.gapMax, elapsed)
+        beat += 1
+        if beat % 100 == 0, renderer.status == .failed {
             let text = renderer.error.map { "\(($0 as NSError).domain) \(($0 as NSError).code)" } ?? "?"
             // 作り直しは AudioIO（followPeer が isRunning を見て start() し直す）。
             stats.withLock { $0.failed = true; $0.error = text }
-            timer?.cancel()
-            return
+            return false
         }
 
         if started {
@@ -301,30 +336,29 @@ final class ETSpatialOutput: @unchecked Sendable {
             if clock.rate == 0 { restart("paused by iOS") }
             else if Double(queued) / sampleRate < raw { skip(to: raw) }
             else if now - clockSince > 1 { restart("clock stopped") }
-            else { follow(raw, now: now, elapsed: stall / 1000) }
+            else { follow(raw, now: now, elapsed: elapsed) }
         }
+        if !started, now < holdUntil { return true }
 
-        if !started, now < holdUntil { return }
-
-        let target = max(0.02, latency.withLock { $0 } + Double(ETSpatialTest.margin.rawValue) / 1000)
+        let set = settings.withLock { $0 }
+        let target = max(0.02, latency.withLock { $0 } + set.margin)
         if started { report.leadMin = min(report.leadMin, Double(queued) / sampleRate - clockSeen) }
-        // 1 回に回す数を切る。目覚めが遅れても、ここで音のスレッドを占有し続けない。
-        var budget = 100
-        while budget > 0, Double(queued) / sampleRate - smooth < target {
-            budget -= 1
-            // **isReadyForMoreMediaData では待たない。**積む量は target で頭打ちなので溜まり続けない。
-            // 待つと、その間に積めなかったぶんが途切れになる。回数だけ数える。
-            if !renderer.isReadyForMoreMediaData {
-                report.notReady += 1
-                stats.withLock { $0.notReady += 1 }
-            }
-            // 立ち上げと、遅れの読みが伸びたときの大きな穴は無音で埋める。入力は実時間で
-            // しか届かないので、まとめて引くと受信の輪が枯れ、溜める量を増やされる。
-            let gap = target - (Double(queued) / sampleRate - smooth)
-            // 少し止まっただけなら、その間に届いたぶんが輪に溜まっているので普通に引く。
-            let silent = !started || gap > 0.12
-            if silent, started { stats.withLock { $0.silentChunks += 1 } }
-            guard enqueue(silent: silent) else { break }
+
+        // ふだんは 1 回に 1 つ（5ms）だけ作る。計算が 1 か所に固まらない。
+        // 遅れを取り返すときも 1 回に 8 つまでにして、このスレッドを占有し続けない。
+        var budget = 8
+        while budget > 0 {
+            if filled == 0 { blockChunks = set.blocks }
+            // まとめて渡すので、渡し終えた所が target を割らないよう、ひとまとまり先まで作る。
+            let goal = target + Double(blockChunks * Self.chunk) / sampleRate
+            let gap = goal - (frontier - smooth)
+            guard gap > 0 else { break }
+            // 立ち上げと大きな穴は無音で埋める。入力は実時間でしか届かないので、まとめて引くと
+            // 受信の輪が枯れ、溜める量を増やされる。少し遅れただけなら、その間に届いたぶんが
+            // 輪に溜まっているので普通に引く。
+            let silent = !started || gap > 0.15
+            if !silent { budget -= 1 } else if started { stats.withLock { $0.silentChunks += 1 } }
+            guard fill(silent: silent) else { break }
         }
         if !started, queued > 0 {
             clock.setRate(1, time: .zero)
@@ -332,15 +366,25 @@ final class ETSpatialOutput: @unchecked Sendable {
             clockSince = now
             startHost = now
         }
+
+        let work = ProcessInfo.processInfo.systemUptime - now
+        report.workMax = max(report.workMax, work)
         let lead = (Double(queued) / sampleRate - smooth) * 1000
-        stats.withLock { $0.leadMs = lead; $0.targetMs = target * 1000 }
+        stats.withLock {
+            $0.leadMs = lead
+            $0.targetMs = target * 1000
+            $0.longestStallMs = max($0.longestStallMs, elapsed * 1000)
+            $0.longestWorkMs = max($0.longestWorkMs, work * 1000)
+        }
         writeReport(now)
+        return true
     }
 
     /// 時計が積んだ所を追い越した（iOS が経路を組み直したとき）。**作り直さない。**
     /// 作り直すと遅れの見込みが変わり、余りが減ることがある。先へ飛んで積み直す。
     private func skip(to raw: Double) {
         queued = Int64(((raw + 0.02) * sampleRate).rounded(.up))
+        filled = 0
         smooth = raw
         offSince = 0
         stats.withLock { $0.skips += 1 }
@@ -372,40 +416,44 @@ final class ETSpatialOutput: @unchecked Sendable {
         guard started, now - report.at >= 1 else { return }
         let r = report
         let line = String(
-            format: "feed off=%.1f..%.1f lead=%.0f delay=%.0f notReady=%d snap=%d ring=%u dry=%u trim=%u",
+            format: "feed off=%.1f..%.1f lead=%.0f delay=%.0f gap=%.1f work=%.1f snap=%d ring=%u dry=%u trim=%u",
             r.errMin * 1000, r.errMax * 1000, r.leadMin * 1000, (now - startHost - clockSeen) * 1000,
-            r.notReady, r.snaps, ETLinkReceiver.shared.bufferedFrames,
+            r.gapMax * 1000, r.workMax * 1000, r.snaps, ETLinkReceiver.shared.bufferedFrames,
             ETLinkReceiver.starveCount, ETLinkReceiver.trimCount)
         let n = Double(max(1, r.frames))
         let levels = (0..<channels).map { String(format: "%.1f", 10 * log10(r.power[$0] / n + 1e-12)) }
             .joined(separator: " ")
-        log.notice("\(line, privacy: .public) block=\(ETSpatialTest.block.rawValue * 5) lv=[\(levels, privacy: .public)]")
+        log.notice("\(line, privacy: .public) block=\(blockChunks * 5) lv=[\(levels, privacy: .public)]")
         report = Report()
         report.at = now
     }
 
-    private func enqueue(silent: Bool) -> Bool {
-        let blocks = min(Self.maxBlocks, max(1, ETSpatialTest.block.rawValue))
-        let frames = Self.chunk * blocks
-        let bytes = frames * channels * MemoryLayout<Float>.size
+    /// 5ms ぶん作る。ひとまとまり揃ったら iOS へ渡す。
+    private func fill(silent: Bool) -> Bool {
+        let at = samples + filled * Self.chunk * channels
         if silent {
-            samples.update(repeating: 0, count: frames * channels)
+            at.update(repeating: 0, count: Self.chunk * channels)
         } else {
-            for i in 0..<blocks {
-                let at = samples + i * Self.chunk * channels
-                list[0].mData = UnsafeMutableRawPointer(at)
-                list[0].mDataByteSize = UInt32(Self.chunk * channels * MemoryLayout<Float>.size)
-                render(UInt32(Self.chunk), list.unsafeMutablePointer)
-                if testTone { writeTone(at) }
-            }
+            list[0].mData = UnsafeMutableRawPointer(at)
+            list[0].mDataByteSize = UInt32(Self.chunk * channels * MemoryLayout<Float>.size)
+            render(UInt32(Self.chunk), list.unsafeMutablePointer)
+            if testTone { writeTone(at) }
             for ch in 0..<channels {
                 var sum: Float = 0
-                for i in 0..<frames { let v = samples[i * channels + ch]; sum += v * v }
+                for i in 0..<Self.chunk { let v = at[i * channels + ch]; sum += v * v }
                 report.power[ch] += Double(sum)
             }
-            report.frames += frames
+            report.frames += Self.chunk
         }
+        filled += 1
+        guard filled >= blockChunks else { return true }
+        let frames = filled * Self.chunk
+        filled = 0
+        return hand(frames)
+    }
 
+    private func hand(_ frames: Int) -> Bool {
+        let bytes = frames * channels * MemoryLayout<Float>.size
         var block: CMBlockBuffer?
         guard CMBlockBufferCreateWithMemoryBlock(
             allocator: kCFAllocatorDefault, memoryBlock: nil, blockLength: bytes,
