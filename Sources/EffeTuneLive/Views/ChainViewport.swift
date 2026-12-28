@@ -268,3 +268,79 @@ struct ETLiveRowModifier: ViewModifier {
             }
     }
 }
+
+/// カードの高さを決めるもの。画面の外に居る間にこれが変わったら、作り直して測る。
+struct ETCardShape: Equatable {
+    var expanded: Bool
+    var collapsedFully: Bool
+    /// レベルメーターと Matrix は、サラウンドで回しているかで段の数が変わる。
+    var surround: ETSurroundLayout?
+
+    /// 履歴を貯める図。画面の外で外すと、戻ってきたときに抜ける。
+    static let keepsHistory: Set<String> = [
+        "NoteSpectrogramPlugin", "SpectrogramPlugin", "StereoMeterPlugin", "ChromaSpiralPlugin",
+        "RhythmAnalyzerPlugin", "PitchMeterPlugin", "AnalogMeterPlugin", "OscilloscopePlugin",
+    ]
+}
+
+/// **画面から離れたカードの中身を作らない。**代わりに、最後に測った高さの空きを置く。
+///
+/// 鎖は VStack なので、前は画面の外のカードも全部作ってあった。指が触れるたびに iOS は
+/// その部品を残らず調べる（SwiftUI の hitTest）。サラウンドのプリセットを開いたまま足すと
+/// 1 回に 40〜97ms かかり、弾いたスクロールの出だしが指に付いてこなかった（2026-12-29、実機の計測。
+/// 音の計算を切っても変わらず、Section を畳むと軽くなる）。
+///
+/// LazyVStack にしないのは、行の矩形（並べ替えが読む）と AU / JSFX の画面を残すため。ここで
+/// 外すのはカードの中身だけで、行と、行に付いた口はそのまま居る。
+struct ETCardSlot<Content: View>: View {
+    let shape: ETCardShape
+    /// 外さないもの（AU / JSFX の画面、履歴を貯める図、掴んでいるカード）。
+    let keeps: Bool
+    @ViewBuilder var content: Content
+
+    @State private var near = true
+    @State private var measured: Measured?
+
+    private struct Measured: Equatable {
+        var shape: ETCardShape
+        var size: CGSize
+    }
+
+    /// 画面からどれだけ離れているか。間の帯では何も変えず、境目で行き来させない。
+    private enum Zone { case near, between, far }
+
+    var body: some View {
+        Group {
+            if !keeps, !near, let measured, measured.shape == shape {
+                Color.clear
+                    .frame(height: measured.size.height)
+                    // 幅が変わったら高さも変わる。覚えを捨てて作り直す。
+                    .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width in
+                        if abs(width - measured.size.width) > 0.5 { self.measured = nil }
+                    }
+            } else {
+                content
+                    .onGeometryChange(for: CGSize.self) { $0.size } action: {
+                        measured = Measured(shape: shape, size: $0)
+                    }
+                    // 大きさが同じまま形だけ変わったときも覚え直す。
+                    .onChange(of: shape) { _, now in measured?.shape = now }
+            }
+        }
+        .onGeometryChange(for: Zone.self) { proxy in
+            guard let screen = proxy.bounds(of: .scrollView(axis: .vertical)) else { return .near }
+            // 自分の座標で見た画面の位置。0..<高さ と重なるかを、上下に広げて比べる。
+            let height = proxy.size.height
+            func overlaps(_ margin: CGFloat) -> Bool {
+                screen.minY - screen.height * margin < height && screen.maxY + screen.height * margin > 0
+            }
+            return overlaps(0.6) ? .near : overlaps(1) ? .between : .far
+        } action: { zone in
+            switch zone {
+            case .near:    if !near { near = true }
+            case .far:     if near { near = false }
+            case .between: break
+            }
+        }
+    }
+}

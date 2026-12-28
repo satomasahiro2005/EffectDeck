@@ -1024,6 +1024,7 @@ struct PipelineView: View {
         //
         // 2列でもVStackのまま（LazyVStackにしない）。画面の外の行を畳むと
         // AUやJSFXの画面が外れ、並べ替えに要る矩形も消える。
+        // 行は残し、カードの中身だけを外す（ETCardSlot）。
         ScrollViewReader { proxy in
         ScrollView {
             VStack(spacing: 0) {
@@ -1096,6 +1097,13 @@ struct PipelineView: View {
                     ETSectionBracket(active: row.showsBracket,
                                      extendsUp: !row.block.roundsTop,
                                      extendsDown: !row.block.roundsBottom) {
+                    // 画面から離れたカードは中身を作らない（ETCardSlot の頭）。
+                    ETCardSlot(shape: ETCardShape(expanded: isOpen(row.node.id),
+                                                  collapsedFully: dsp.collapsedFully.contains(row.node.id),
+                                                  surround: dsp.surround),
+                               keeps: row.node.isSection || row.node.isExternal
+                                   || dragging == row.node.id
+                                   || ETCardShape.keepsHistory.contains(row.node.spec.type)) {
                     EffectCardView(
                         index: row.index,
                         node: row.node,
@@ -1113,6 +1121,7 @@ struct PipelineView: View {
                         canMoveDown: row.visible < visible.count - 1,
                         block: row.block,
                         focus: $focusedCard)
+                    }
                     }
                         // 線のぶんは外側の余白から取る。カードの左端は
                         // どちらの行でも 14 に揃う（ETSectionBracket の頭）。
