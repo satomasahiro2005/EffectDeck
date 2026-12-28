@@ -165,7 +165,7 @@ final class RoomEQStore: ObservableObject {
     /// この段が処理する幅。All は接続中の出力IFの本数。
     static func processingChannels(of node: EffeTuneDSP.Node) -> Int {
         BandFIRPEQDesigner.processingChannels(channelSpec: node.channelSpec,
-                                              engineChannels: Int(EffeTuneDSP.shared.maxChannels))
+                                              engineChannels: EffeTuneDSP.shared.engineChannels(for: node))
     }
 
     /// lt の保存値（列挙の番号）を headBlock へ読み替える。

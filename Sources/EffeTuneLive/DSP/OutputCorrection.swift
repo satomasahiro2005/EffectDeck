@@ -10,6 +10,9 @@
 //  （OutputCorrectionCore.swift、OutputCorrectionTests）。入切・出力先の確定・紐付けの変更・
 //  プリセットの変更・リモートの出入り・DSP の用意のどれが起きても、ここは状態を直して reconcile() を 1 回呼ぶだけ。
 //
+//  広げ方（ETSurroundStyle。AirPods の空間オーディオ向け）も出力先ごとに覚え、補正の前に付ける。
+//  出口の形が変わるので、いつ付けるかは AudioIO が組み直すときに決める（willStart）。
+//
 //  紐付けは端末の UserDefaults にだけ持つ（ETOutputCorrectionStoreCore）。iCloud とバックアップへは出さない。
 //  プリセットの名前の付け替え・削除には PresetStoreCore が紐付けを付いていかせる。
 //
@@ -34,6 +37,15 @@ final class OutputCorrection: ObservableObject {
     /// プリセットの中身はここでは持たない。シートが出力先ごとに PresetStore から読む（全部の出力先の分が要るので）。
     @Published private(set) var bindings: [ETOutputCorrectionBinding] = []
 
+    /// 落ち着いた出力先で選んでいる広げ方。nil はステレオのまま。
+    @Published private(set) var surround: ETSurroundStyle?
+    /// AirPods をつないだときの案内を、もう出さないか。
+    @Published private(set) var surroundOffered: Bool
+    /// 広げ方が変わった。AudioIO が出口を組み直すのに使う。
+    var onSurroundChange: (() -> Void)?
+    /// いま出口で掛けている広げ方。経路が替わった直後は、落ち着いた出力先（surround）より先に替わる。
+    private var spreading: ETSurroundStyle?
+
     /// PC の鎖を編集している間（RemoteMirror が知らせる）。補正は外す。
     private var remote = false
 
@@ -53,6 +65,13 @@ final class OutputCorrection: ObservableObject {
         isOn = core.isOn
         device = core.currentDevice
         bindings = core.bindings(existing: Set(presets.names))
+        surroundOffered = core.surroundOffered
+        surround = core.currentDevice.flatMap { core.surround(for: $0.key) }.flatMap(ETSurroundStyle.init(rawValue:))
+    }
+
+    /// その出力先で選んでいる広げ方。
+    func surround(for key: String?) -> ETSurroundStyle? {
+        key.flatMap { core.surround(for: $0) }.flatMap(ETSurroundStyle.init(rawValue:))
     }
 
     /// その出力先に紐付けたプリセットの名前（保存してあるまま。`フォルダ/名前`）。無ければ nil。
@@ -68,6 +87,32 @@ final class OutputCorrection: ObservableObject {
         reconcile(cause: on ? "on" : "off")
     }
 
+    /// いまの出力先の広げ方を選ぶ。nil はステレオのまま。
+    ///
+    /// 広げ方どうしの選び替えは、段を差し替えるだけで音は切れない。出し始める・やめるときは
+    /// 出口ごと組み直す（onSurroundChange）。
+    func setSurround(_ style: ETSurroundStyle?) {
+        guard let device, style != surround else { return }
+        core.setSurround(style?.rawValue, for: device.key)
+        surround = style
+        dismissSurroundOffer()
+        if spreading != nil { spreading = style }
+        reconcile(cause: "surround")
+        onSurroundChange?()
+    }
+
+    /// AirPods の案内を閉じた。もう出さない。
+    func dismissSurroundOffer() {
+        guard !surroundOffered else { return }
+        core.setSurroundOffered()
+        surroundOffered = true
+    }
+
+    /// AudioIO が出口を組み直す。DSP の用意（dspPrepared）の前に、掛ける広げ方を受け取る。
+    func willStart(spreading style: ETSurroundStyle?) {
+        spreading = style
+    }
+
     /// 出力先が落ち着いた（AudioIO の .switched）。覚えて、入っていれば紐付けたプリセットを読み直す。
     /// 前の出力先と同じプリセットでも読み直す。
     func deviceSettled(_ d: ETOutputDevice) {
@@ -75,6 +120,10 @@ final class OutputCorrection: ObservableObject {
         core.setCurrentDevice(next)
         core.noteName(next)
         if device != next { device = next }
+        let style = surround(for: next.key)
+        if surround != style { surround = style }
+        // 別の AirPods へ替わっても出口の形は同じなので、組み直しは来ない。
+        if spreading != nil, let style { spreading = style }
         refreshBindings()
         // 切り替えは入れ替えが無くても（切・リモート中・紐付け無し）1 行残す。
         reconcile(cause: "switch", always: true)
@@ -115,12 +164,16 @@ final class OutputCorrection: ObservableObject {
     /// 落ち着いている出力先はいまの事実なので、覚え直す。
     func reloadAfterReset() {
         isOn = core.isOn
+        surroundOffered = core.surroundOffered
+        surround = nil
+        spreading = nil
         if let device {
             core.setCurrentDevice(device)
             core.noteName(device)
         }
         refreshBindings()
         reconcile(cause: "reset", always: true)
+        onSurroundChange?()
     }
 
     /// DSP を用意した（EffeTuneDSP.prepare の restore() の後）。
@@ -140,7 +193,7 @@ final class OutputCorrection: ObservableObject {
     private func reconcile(cause: String, always: Bool = false) {
         let dsp = EffeTuneDSP.shared
         // 使えるときだけ作る（印のためにプリセットを JSON にするので）。
-        let wanted: ETOutputCorrectionTarget? = (isOn && !remote) ? wantedTarget() : nil
+        let wanted = remote ? nil : wantedTarget()
         let steps = ETOutputCorrectionPolicy.steps(ETOutputCorrectionState(
             isOn: isOn, isRemote: remote, ready: dsp.ready, wanted: wanted, loaded: loaded))
         guard !steps.isEmpty else {
@@ -161,13 +214,17 @@ final class OutputCorrection: ObservableObject {
         record(cause: cause, steps: steps)
     }
 
-    /// 落ち着いた出力先に紐付いた、在るプリセット。無ければ nil。
+    /// 掛ける広げ方と、落ち着いた出力先に紐付いた、在るプリセット。どちらも無ければ nil。
     private func wantedTarget() -> ETOutputCorrectionTarget? {
-        guard let d = device, let name = preset(for: d.key),
-              let form = presets.form(named: name) else { return nil }
-        return ETOutputCorrectionTarget(device: d.key, preset: name,
-                                        stamp: ETOutputCorrectionTarget.stamp(form),
-                                        wide: EffeTuneDSP.shared.surround != nil)
+        var t = ETOutputCorrectionTarget(device: "", preset: "", stamp: Data())
+        t.spread = spreading?.rawValue ?? ""
+        if isOn, let d = device, let name = preset(for: d.key), let form = presets.form(named: name) {
+            t.device = d.key
+            t.preset = name
+            t.stamp = ETOutputCorrectionTarget.stamp(form)
+            t.wide = EffeTuneDSP.shared.plan.layout != nil
+        }
+        return t.isEmpty ? nil : t
     }
 
     /// そのプリセットの中身を読んで入れる。読めない段（知らないエフェクト）しか無ければ空の補正になる。
@@ -183,7 +240,9 @@ final class OutputCorrection: ObservableObject {
             }
             return item
         }
-        EffeTuneDSP.shared.loadCorrection(fresh)
+        let spread = ETSurroundStyle(rawValue: t.spread)
+            .map { ETShareLink.parse($0.preset.json, catalog: ETCatalog) } ?? []
+        EffeTuneDSP.shared.loadCorrection(spread + fresh, spread: spread.count)
         // 空でも入れたことにする。同じものを何度も読み直さないように。
         loaded = t
     }
@@ -199,10 +258,10 @@ final class OutputCorrection: ObservableObject {
             case .relabel: return "relabel"
             }
         }
-        let line = String(format: "device t=%.3f kind=%@ name=%@ cause=%@ oc=%@ steps=%@ nodes=%ld",
+        let line = String(format: "device t=%.3f kind=%@ name=%@ cause=%@ oc=%@ spread=%@ steps=%@ nodes=%ld",
                           ProcessInfo.processInfo.systemUptime,
                           device?.kind ?? "-", device?.name ?? "-", cause,
-                          isOn ? "on" : "off",
+                          isOn ? "on" : "off", spreading?.rawValue ?? "-",
                           names.isEmpty ? "-" : names.joined(separator: ","),
                           EffeTuneDSP.shared.correction.count)
         log.notice("\(line, privacy: .public)")

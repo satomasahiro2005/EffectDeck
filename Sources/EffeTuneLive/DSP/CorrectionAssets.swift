@@ -78,7 +78,7 @@ final class ETCorrectionAssets: ObservableObject {
         let sampleRate = Int(dsp.sampleRate.rounded())
         let generation = dsp.prepareGeneration
         let width = max(1, EffeTuneDSP.routedChannels(of: node))
-        let outputChannels = dsp.maxChannels
+        let outputChannels = UInt32(dsp.engineChannels(for: node))
         tasks[node.id] = Task { @MainActor [weak self] in
             try? await Task.sleep(nanoseconds: 150_000_000)
             guard !Task.isCancelled, let self, self.signatures[node.id] == signature,

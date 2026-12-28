@@ -107,6 +107,32 @@ final class ETOutputCorrectionStoreCore {
         storage.set(["key": d.key, "name": d.name, "kind": d.kind], forKey: Self.deviceKey)
     }
 
+    // MARK: 広げ方
+
+    /// 出力先ごとの広げ方 `{ "<鍵>": "<ETSurroundStyle の字>" }`。選んでいない出力先は持たない。
+    static let surroundKey = "outputCorrection.surround"
+    /// AirPods をつないだときの案内を、もう出さないか。
+    static let offeredKey = "outputCorrection.surroundOffered"
+
+    func surround(for key: String) -> String? {
+        (storage.dictionary(forKey: Self.surroundKey) ?? [:])[key] as? String
+    }
+
+    /// nil なら外す。同じなら書かない。
+    func setSurround(_ style: String?, for key: String) {
+        guard style != surround(for: key) else { return }
+        var all = storage.dictionary(forKey: Self.surroundKey) ?? [:]
+        if let style { all[key] = style } else { all.removeValue(forKey: key) }
+        storage.set(all, forKey: Self.surroundKey)
+    }
+
+    var surroundOffered: Bool { storage.object(forKey: Self.offeredKey) as? Bool ?? false }
+
+    func setSurroundOffered() {
+        guard !surroundOffered else { return }
+        storage.set(true, forKey: Self.offeredKey)
+    }
+
     // MARK: 紐付け
 
     /// 紐付け。形の崩れたもの・preset が空のものは nil。**プリセットが在るかは見ない。**
@@ -195,7 +221,8 @@ final class ETOutputCorrectionStoreCore {
 
 // MARK: - 段取り
 
-/// 入れたい・入っている補正。出力先の鍵、プリセットの名前、その中身の印。
+/// 入れたい・入っている、鎖の後ろの段。広げ方と、出力先の補正（鍵・プリセットの名前・中身の印）。
+/// 補正が無ければ device・preset・stamp は空（広げ方だけなら、出力先が落ち着いても読み直さない）。
 struct ETOutputCorrectionTarget: Equatable {
     var device: String
     var preset: String
@@ -203,6 +230,14 @@ struct ETOutputCorrectionTarget: Equatable {
     /// 全部のチャンネルに掛ける形で入れるか（鎖を多チャンネルで回している間）。
     /// 変われば読み直す。
     var wide = false
+    /// 広げ方（ETSurroundStyle の字）。空は広げない。
+    var spread = ""
+
+    var isEmpty: Bool { preset.isEmpty && spread.isEmpty }
+    /// 補正を抜いた形。広げてもいなければ nil。
+    var spreadOnly: ETOutputCorrectionTarget? {
+        spread.isEmpty ? nil : ETOutputCorrectionTarget(device: "", preset: "", stamp: Data(), spread: spread)
+    }
 
     /// 中身の印。鍵の順を固定した JSON。JSON にできない形は空の Data（落ちない）。
     /// data(withJSONObject:) は不正な値（NaN など）だとトラップするので、先に isValidJSONObject で見る。
@@ -241,15 +276,17 @@ enum ETOutputCorrectionPolicy {
     /// リモートの出入り・準備完了のどれが起きても、この1つで決める。**
     ///
     /// - エンジンが立っていないときは何もしない（段に触らない）。
-    /// - 欲しいものは「入っていて、リモートでない」ときだけ wanted。
+    /// - 欲しいものは「入っていて、リモートでない」ときだけ wanted。補正の入切は広げ方には効かない。
     /// - 同じ出力先で中身の印が同じなら、名前の付け替えなので読み直さない（音が途切れない）。
     /// - 出力先が替われば、同じプリセットでも読み直す。
     static func steps(_ s: ETOutputCorrectionState) -> [ETOutputCorrectionStep] {
         guard s.ready else { return [] }
-        let desired = (s.isOn && !s.isRemote) ? s.wanted : nil
+        let desired = s.isRemote ? nil : s.isOn ? s.wanted : s.wanted?.spreadOnly
         guard desired != s.loaded else { return [] }
         guard let d = desired else { return [.unload] }
-        if let l = s.loaded, l.device == d.device, l.stamp == d.stamp, l.wide == d.wide { return [.relabel(d)] }
+        if let l = s.loaded, l.device == d.device, l.stamp == d.stamp, l.wide == d.wide, l.spread == d.spread {
+            return [.relabel(d)]
+        }
         return [.load(d)]
     }
 }

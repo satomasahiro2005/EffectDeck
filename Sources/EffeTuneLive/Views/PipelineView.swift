@@ -132,7 +132,9 @@ struct PipelineView: View {
     /// 出力先がまだ落ち着いていなければ「None」（シートの行と同じ None）。
     /// **OutputCorrection を丸ごと観測しない。**この画面は大きいので、行の字に要る値だけを写す
     /// （io と同じやり方）。入切は行が自分で観測する。
-    @State private var correctionDetail = "None"
+    @State private var output = ETOutputRowText()
+    /// AirPods を初めてつないだときの案内を出すか。
+    @State private var offersSurround = false
 
     // MARK: - 並べ方（1列/2列）
     //
@@ -332,7 +334,7 @@ struct PipelineView: View {
             case .remote:
                 RemotePanelView()
             case .outputCorrection:
-                OutputCorrectionView(isRemote: isRemote)
+                OutputView(isRemote: isRemote)
             // ConnectBanner の Help から。Settings 側は自分の NavigationStack で押す。
             case .tips:
                 NavigationStack {
@@ -456,12 +458,21 @@ struct PipelineView: View {
         .onReceive(io.$processingRate) { processingRate = $0 }
         .onReceive(io.$restartNeeded) { restartNeeded = $0 }
         // @Published の publisher は書き換わる前に新しい値を流すので、oc の側は読まず流れてきた値で組む。
-        .onReceive(OutputCorrection.shared.$device.combineLatest(OutputCorrection.shared.$bindings)) { device, bindings in
-            // 出力先の名前はいまの出力先のもの（紐付けに残っているのは最後に見た名前）。
+        .onReceive(OutputCorrection.shared.$device
+            .combineLatest(OutputCorrection.shared.$bindings, OutputCorrection.shared.$isOn,
+                           OutputCorrection.shared.$surround)
+            .combineLatest(io.$plan)) { parts, plan in
+            let (device, bindings, isOn, style) = parts
             let preset = device.flatMap { d in bindings.first(where: { $0.key == d.key })?.preset }
-                .map(ETUserPresetName.leaf) ?? "None"
-            let next = device.map { "\(preset) · \($0.name)" } ?? preset
-            if correctionDetail != next { correctionDetail = next }
+                .map(ETUserPresetName.leaf)
+            let next = ETOutputRowText(device: device, plan: plan, style: style?.name,
+                                       correction: isOn ? preset : nil)
+            if output != next { output = next }
+        }
+        .onReceive(io.$canSurround
+            .combineLatest(OutputCorrection.shared.$surroundOffered, OutputCorrection.shared.$surround, io.$plan)) {
+            let next = $0 && !$1 && $2 == nil && $3.chainLayout == nil
+            if offersSurround != next { offersSurround = next }
         }
         // 並べ方を切り替える。片付けは前の並べ方が出ているうちに済ませる。
         .onChange(of: wantsSplit) { _, now in flip(to: now) }
@@ -1053,6 +1064,17 @@ struct PipelineView: View {
                     .padding(.bottom, 8)
             }
 
+            // 入れたらそのまま出力先の画面を開く。広げ方を聴き比べられるように。
+            if offersSurround && hasPeer && !isRemote {
+                SurroundBanner(device: output.name, turnOn: {
+                    OutputCorrection.shared.setSurround(.upmix)
+                    presentSheet(.outputCorrection)
+                }, close: { OutputCorrection.shared.dismissSurroundOffer() })
+                    .padding(.horizontal, 14)
+                    .padding(.top, 4)
+                    .padding(.bottom, 8)
+            }
+
             if dsp.chain.isEmpty {
                 // **空の鎖にも落とし所を置く。**行（ForEach）が無いので、行に付いた口も無い。
                 // 背面（下の .background）の口は ScrollView の後ろに居て、中身の上で放したものは
@@ -1211,8 +1233,7 @@ struct PipelineView: View {
                     if visible.last?.block != .bottom {
                         ETGroupRule()
                     }
-                    OutputCorrectionRow(oc: OutputCorrection.shared, detail: correctionDetail,
-                                        open: { presentSheet(.outputCorrection) })
+                    OutputRow(output: output) { presentSheet(.outputCorrection) }
                         .padding(.horizontal, 14)
                         .padding(.vertical, 5)
                 }
@@ -1388,8 +1409,7 @@ struct PipelineView: View {
             return items.isEmpty ? nil : (name, items)
         }
         if let name = text.dropPrefixIfPresent("preset:system:") {
-            guard let preset = ETBundledPresets.first(where: { $0.name == name }) else { return nil }
-            if preset.category == ETSpatialPresets.category { Preferences.shared.followChainForSpatialAudio() }
+            guard let preset = ETSystemPresets.first(where: { $0.name == name }) else { return nil }
             let items = ETShareLink.parse(preset.json, catalog: ETCatalog)
             return items.isEmpty ? nil : (name, items)
         }
@@ -2649,83 +2669,6 @@ private struct EmptyChainRow: View {
             .padding(.top, 2)
         }
         .frame(maxWidth: .infinity)
-    }
-}
-
-/// 出力補正の 1 行。**エフェクトのカードの頭と同じ形にする**（左に電源、名前と小さい行、右端に印）。
-/// 前は札の枠・iOS のスイッチ・開閉の 3 つの作法が 1 行に混ざり、大事な「どの出力先にどの補正か」が
-/// 小さな灰色の字だった。鎖の札の仲間に見えるように、電源・字の大きさ・間隔・切のときの沈み方を
-/// EffectCardView の頭（header）に揃える。
-///
-/// **高さも頭と同じにする。**前は縦の余白を名前のボタンの中にだけ入れていたので、行の高さが
-/// 「34pt の印 + 20」で決まり、「44pt の電源 + 20」の頭より 10pt 低かった。余白は頭と同じく
-/// 行（HStack）の外側に付け、行ぜんぶを押し所にする（頭の onTapGesture と同じ作り）。
-///
-/// 鎖の項目ではないので、掴めず、消せず、中身もここでは変えない。電源以外のどこを押しても出力補正のシートを開く。
-/// 紐付けが無くても出す（小さい行が None）。
-private struct OutputCorrectionRow: View {
-    /// 入切だけを読む。小さい行の字は detail で受け取る。
-    @ObservedObject var oc: OutputCorrection
-    /// 「プリセット名 · 出力先」（PipelineView.correctionDetail）。
-    let detail: String
-    let open: () -> Void
-    /// 大きい文字サイズでだけ、名前と要約の折り返しを許す。
-    @Environment(\.dynamicTypeSize) private var typeSize
-    /// コントラストを上げる設定のとき、切のときの薄さを弱める。
-    @Environment(\.colorSchemeContrast) private var contrast
-
-    var body: some View {
-        Card {
-            // 値はすべて EffectCardView.header の写し（間隔 6・字 16/11・行間 1・Spacer 4・
-            // 余白 左 2 / 右 4 / 上下 10）。片方だけ変えると、並んだ札で電源と名前の位置がずれる。
-            HStack(spacing: 6) {
-                // エフェクトのカードと同じ電源。切ると補正が外れる（出力先ごとではなく層ぜんぶ）。
-                Toggle("Output Correction", isOn: Binding(get: { oc.isOn }, set: { oc.setOn($0) }))
-                    .toggleStyle(.power)
-                    .labelsHidden()
-                    .accessibilityLabel("Output Correction")
-
-                VStack(alignment: .leading, spacing: 1) {
-                    // **大きい字は何の札か、小さい行が中身。**エフェクトのカードは名前（RS Reverb）が大きく、
-                    // 種別が小さい。ここも札の名前（Output Correction）を大きく出し、何を掛けているか
-                    // （プリセット名）とどの出力先かを小さい行に「 · 」でつなぐ（Section の札と同じ組み立て）。
-                    // 線の上に見出しは置かない（PipelineView の呼び出し側の頭を参照）。
-                    Text("Output Correction")
-                        .etFont(size: 16, weight: .semibold)
-                        .lineLimit(typeSize.isAccessibilitySize ? 3 : 1)
-                        .minimumScaleFactor(typeSize.isAccessibilitySize ? 1 : 0.8)
-                    // 絵は付けない。カードのこの行は字だけなので、絵があると高さと字の頭がずれる。
-                    Text(detail)
-                        .etFont(size: 11)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(typeSize.isAccessibilitySize ? 3 : 1)
-                }
-                // 名前と小さい行を 1 つのボタンとして読ませる。押したときの動きは下の onTapGesture と同じ。
-                .accessibilityElement(children: .combine)
-                .accessibilityAddTraits(.isButton)
-                .accessibilityAction { open() }
-
-                Spacer(minLength: 4)
-
-                // カードの ⋯ と同じ位置・大きさ（34pt）。**灰色にしない。**カードの開閉の印は
-                // 畳んでいる間、灰色の右向きの山形なので、同じ色だと「開くと中身が出る」と読める。
-                // こちらは別の画面へ進む印。
-                Image(systemName: "chevron.right")
-                    .etFont(size: 15, weight: .semibold)
-                    .foregroundStyle(.tint)
-                    .frame(width: 34, height: 34)
-                    .accessibilityHidden(true)
-            }
-            .padding(.leading, 2)
-            .padding(.trailing, 4)
-            .padding(.vertical, 10)
-            // 電源の外は全部、シートを開く押し所。電源は中のボタンが先に受けるので、ここへは来ない
-            // （カードの頭の電源と開閉が同じ関係で共存している）。
-            .contentShape(Rectangle())
-            .onTapGesture(perform: open)
-        }
-        // 切のときはバイパスしたエフェクトのカードと同じだけ沈める。
-        .opacity(oc.isOn ? 1 : (contrast == .increased ? 0.8 : 0.55))
     }
 }
 

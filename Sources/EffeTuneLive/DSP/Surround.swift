@@ -2,8 +2,11 @@
 //  鎖が 3 本目より先を使っているとき、何本で回し、どう出すかの決まり。**Foundation だけ。**
 //  AVAudioSession にも CoreAudio にも触らない（SurroundTests）。使うのは AudioIO と SpatialOutput。
 //
-//  鎖が 3 本目より先へ音を送っていれば多チャンネルで回す。AirPods へ多チャンネルのまま出すかは
-//  足す画面の AirPods の面のトグルで選べて、触っていなければ鎖に合わせる（ETOutputPlan.make）。
+//  多チャンネルで出すのは次の 2 つ。
+//  - 鎖が 3 本目より先へ音を送っている。鎖ごと多チャンネルで回す。
+//  - 出力先で広げ方を選んである（ETSurroundStyle）。鎖は 2 本のままで、出口の手前で広げる。
+//    鎖が自分で広げているときは重ねない。
+//
 //  - AirPods など、iOS が空間オーディオで描ける出力へは、畳まずにそのまま渡す（SpatialOutput）。
 //  - それ以外の 2ch の出力（スピーカーなど）では、前の 2 本へ畳む。捨てると、センターへ回した
 //    歌や、横・後ろへ配った響きが消える。
@@ -158,32 +161,34 @@ struct ETOutputPlan: Equatable {
     let layout: ETSurroundLayout?
     /// 畳まずに iOS へ渡し、空間オーディオで描かせる。
     let spatial: Bool
-    /// 鎖を回す本数と、出口へ書く本数。
+    /// 鎖は 2 本のままで、出口の手前で広げる（ETSurroundStyle）。
+    let spreads: Bool
+    /// エンジンを回す本数と、出口へ書く本数。
     let channels: Int
     let outputs: Int
 
     /// 2 本へ畳むか。
     var folds: Bool { layout != nil && !spatial }
-
-    /// 空間オーディオへ渡すか。トグル（choice）に触っていなければ、鎖が使っているときだけ。
-    static func goesSpatial(layout: ETSurroundLayout?, canSpatialize: Bool, choice: Bool?) -> Bool {
-        canSpatialize && (choice ?? (layout != nil))
-    }
+    /// 鎖の段が使う並び。出口だけで広げているなら、鎖はステレオのつもりで動く。
+    var chainLayout: ETSurroundLayout? { spreads ? nil : layout }
 
     /// - Parameters:
     ///   - layout: 鎖が使う並び（ETSurround.layout）
     ///   - hardware: 出力が名乗る本数
     ///   - canSpatialize: その出力で空間オーディオが効くか（AudioIO.canSpatialize）
-    ///   - choice: Spatial Audio のトグル。nil は触っていない
+    ///   - spreads: その出力先で広げ方を選んであるか
     static func make(layout: ETSurroundLayout?, hardware: Int, canSpatialize: Bool,
-                     choice: Bool? = nil) -> ETOutputPlan {
+                     spreads: Bool = false) -> ETOutputPlan {
         let plain = ETAudioSessionRules.processingChannels(forOutputChannels: hardware)
-        let spatial = goesSpatial(layout: layout, canSpatialize: canSpatialize, choice: choice)
-        // トグルで入れたときは、鎖が 2 本しか使っていなくても 7.1.4 で出す（足した先から効く）。
-        guard plain <= 2, let layout = layout ?? (spatial ? .height714 : nil) else {
-            return ETOutputPlan(layout: nil, spatial: false, channels: plain, outputs: plain)
+        if plain <= 2, let layout {
+            return ETOutputPlan(layout: layout, spatial: canSpatialize, spreads: false,
+                                channels: layout.channels, outputs: canSpatialize ? layout.channels : 2)
         }
-        return ETOutputPlan(layout: layout, spatial: spatial, channels: layout.channels,
-                            outputs: spatial ? layout.channels : 2)
+        if plain <= 2, canSpatialize, spreads {
+            let bed = ETSurroundLayout.height714
+            return ETOutputPlan(layout: bed, spatial: true, spreads: true,
+                                channels: bed.channels, outputs: bed.channels)
+        }
+        return ETOutputPlan(layout: nil, spatial: false, spreads: false, channels: plain, outputs: plain)
     }
 }

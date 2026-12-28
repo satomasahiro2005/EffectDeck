@@ -106,7 +106,7 @@ final class GroupDelayPEQDesigners {
                                      sampleRate: dsp.sampleRate,
                                      processingChannels: GroupDelayPEQSettings.routedChannels(
                                          channelSpec: node.channelSpec,
-                                         engineChannels: Int(dsp.maxChannels)))
+                                         engineChannels: dsp.chainChannels))
             .applying(designParams: node.design)
     }
 
@@ -155,7 +155,7 @@ final class GroupDelayPEQDesigners {
         var next = designer.settings
         next.sampleRate = dsp.sampleRate
         next.processingChannels = GroupDelayPEQSettings.routedChannels(
-            channelSpec: node.channelSpec, engineChannels: Int(dsp.maxChannels))
+            channelSpec: node.channelSpec, engineChannels: dsp.chainChannels)
         designer.update(next.clampingDelaysToLimit(), debounce: 0)
 
         markAttached(node.id, instance: node.instance)
@@ -294,7 +294,7 @@ private struct GroupDelayPEQBody: View {
     /// そちらに合わせてあるので、それを呼ぶ。
     private var routedChannels: Int {
         GroupDelayPEQSettings.routedChannels(channelSpec: node.channelSpec,
-                                             engineChannels: Int(dsp.maxChannels))
+                                             engineChannels: dsp.chainChannels)
     }
 
     private func pushRouting() {

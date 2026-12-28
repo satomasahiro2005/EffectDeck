@@ -1,6 +1,6 @@
 //  SurroundTests.swift
 //  鎖が 3 本目より先を使うときの決まり（DSP/Surround.swift）と、Matrix の経路の読み書き
-//  （DSP/MatrixRoutes.swift）、サラウンドの同梱プリセット（DSP/SpatialPresets.swift）。
+//  （DSP/MatrixRoutes.swift）、出口で広げる段の並び（DSP/SpatialPresets.swift）。
 
 import XCTest
 
@@ -142,8 +142,8 @@ final class SurroundTests: XCTestCase {
     }
 
     func testBundledPresetsPickTheirLayout() throws {
-        for preset in ETSpatialPresets.all {
-            XCTAssertEqual(ETSurround.layout(of: try nodes(of: preset), current: nil), .height714, preset.id)
+        for style in ETSurroundStyle.allCases {
+            XCTAssertEqual(ETSurround.layout(of: try nodes(of: style.preset), current: nil), .height714, style.id)
         }
         for preset in ETSystemPresets {
             let layout = ETSurround.layout(of: try nodes(of: preset), current: nil)
@@ -170,42 +170,26 @@ final class SurroundTests: XCTestCase {
         XCTAssertEqual(plan(.quad, 4, true), [4, 4, 0, 0])
     }
 
-    /// Spatial Audio のトグル。触っていなければ鎖に合わせ、触ったら選んだほうに従う。
-    func testPlanFollowsTheToggle() {
-        func plan(_ l: ETSurroundLayout?, _ ok: Bool, _ choice: Bool?) -> [Int] {
-            let p = ETOutputPlan.make(layout: l, hardware: 2, canSpatialize: ok, choice: choice)
-            return [p.channels, p.outputs, p.spatial ? 1 : 0, p.folds ? 1 : 0]
+    /// 出力先で広げ方を選んであると、鎖が 2 本のままでも 7.1.4 で出る。鎖が自分で広げているときは重ねない。
+    func testPlanSpreadsAStereoChain() {
+        func plan(_ l: ETSurroundLayout?, _ hw: Int, _ ok: Bool) -> ETOutputPlan {
+            ETOutputPlan.make(layout: l, hardware: hw, canSpatialize: ok, spreads: true)
         }
-        // 入れれば、鎖が 2 本しか使っていなくても 7.1.4 で出る。AirPods が無ければ何も変わらない。
-        XCTAssertEqual(plan(nil, true, true), [12, 12, 1, 0])
-        XCTAssertEqual(plan(nil, false, true), [2, 2, 0, 0])
-        XCTAssertEqual(plan(.quad, true, true), [4, 4, 1, 0])
-        // 切れば、サラウンドの鎖は 2ch に畳んで出す（捨てない）。
-        XCTAssertEqual(plan(.height714, true, false), [12, 2, 0, 1])
-        XCTAssertEqual(plan(nil, true, false), [2, 2, 0, 0])
-        XCTAssertEqual(plan(.height714, true, nil), [12, 12, 1, 0])
-        XCTAssertEqual(plan(nil, true, nil), [2, 2, 0, 0])
-        // 出力そのものが多チャンネルなら、トグルは関係ない。
-        XCTAssertEqual(ETOutputPlan.make(layout: nil, hardware: 8, canSpatialize: true, choice: true).channels, 8)
-    }
-
-    /// 7.1.4 Matrix を 2ch へ畳むと、元とほぼ同じ大きさ（1dB 以内）になる。
-    func testRoutingPresetKeepsTheLevel() throws {
-        let chain = try nodes(of: try XCTUnwrap(ETSpatialPresets.all.first { $0.name == "7.1.4 Matrix" }))
-        let routes = ETMatrixRoutes.routes(chain[0].design)
-        let gain = pow(10, chain[1].values[0] / 20), fold = ETSurroundLayout.height714.fold
-        XCTAssertEqual(Set(routes.keys.map { $0 & 0x0f }), [0, 1, 2, 4, 5, 6, 7, 8, 9, 10, 11], "LFE だけ空ける")
-        func left(_ l: Float, _ r: Float) -> Float {
-            routes.keys.reduce(0) { $0 + ($1 >> 4 == 0 ? l : r) * fold[Int($1 & 0x0f) * 2] } * gain
+        let spread = plan(nil, 2, true)
+        XCTAssertEqual([spread.channels, spread.outputs], [12, 12])
+        XCTAssertTrue(spread.spatial && spread.spreads)
+        XCTAssertNil(spread.chainLayout, "鎖はステレオのつもりで動く")
+        // 鎖が 3 本目より先を使っていれば、それをそのまま出す。
+        for layout in ETSurroundLayout.allCases {
+            let own = plan(layout, 2, true)
+            XCTAssertEqual(own, ETOutputPlan.make(layout: layout, hardware: 2, canSpatialize: true))
+            XCTAssertEqual(own.chainLayout, layout)
         }
-        XCTAssertEqual(20 * log10(left(1, 1)), 0, accuracy: 1, "真ん中の音")
-        XCTAssertEqual(20 * log10(left(1, 0)), 0, accuracy: 1, "左だけの音")
-    }
-
-    /// 名前は上流のプリセットと重ならない（つまんで落としたときに名前で引く）。
-    func testSurroundPresetNamesAreUnique() {
-        let names = ETBundledPresets.map(\.name)
-        for preset in ETSpatialPresets.all { XCTAssertEqual(names.filter { $0 == preset.name }.count, 1, preset.name) }
+        // AirPods が無い・出力そのものが多チャンネルなら、選んであっても何も変わらない。
+        XCTAssertEqual(plan(nil, 2, false), ETOutputPlan.make(layout: nil, hardware: 2, canSpatialize: false))
+        XCTAssertEqual(plan(nil, 8, true), ETOutputPlan.make(layout: nil, hardware: 8, canSpatialize: true))
+        // 広げるのをやめれば別の形になる（AudioIO が組み直す）。
+        XCTAssertNotEqual(spread, ETOutputPlan.make(layout: .height714, hardware: 2, canSpatialize: true))
     }
 
     // MARK: - 畳む
@@ -280,8 +264,10 @@ final class SurroundTests: XCTestCase {
 
     /// 書いた鍵が全部カタログに在り、範囲に収まっている（外れた値は黙って丸められる）。
     func testSurroundPresetsUseRealKeys() throws {
-        XCTAssertEqual(ETSpatialPresets.all.map(\.name), ["7.1.4 Matrix", "Upmix", "Upmix Wide", "Club Stage", "Arena Stage"])
-        for preset in ETSpatialPresets.all {
+        XCTAssertEqual(ETSurroundStyle.allCases.map(\.name), ["Upmix", "Upmix Wide", "Club Stage", "Arena Stage"])
+        for style in ETSurroundStyle.allCases {
+            let preset = style.preset
+            XCTAssertEqual(preset.name, style.name)
             let json = try XCTUnwrap(ETChainText.json(from: preset.json), preset.id)
             let result = ETChainText.prepare(json, catalog: ETCatalog)
             XCTAssertEqual(result.report.notFound, [], preset.id)
@@ -293,12 +279,13 @@ final class SurroundTests: XCTestCase {
 
     // MARK: - 画面の数字
 
-    private func snapshot(_ layout: ETSurroundLayout?, _ hw: Int, _ ok: Bool, surroundMs: Double = 0) -> ETAudioSnapshot {
+    private func snapshot(_ layout: ETSurroundLayout?, _ hw: Int, _ ok: Bool, surroundMs: Double = 0,
+                          spreads: Bool = false) -> ETAudioSnapshot {
         var s = ETAudioSnapshot()
         s.running = true
         s.blockFrames = 240
         s.linkTargetFrames = 3072
-        s.plan = ETOutputPlan.make(layout: layout, hardware: hw, canSpatialize: ok)
+        s.plan = ETOutputPlan.make(layout: layout, hardware: hw, canSpatialize: ok, spreads: spreads)
         s.surroundMs = surroundMs
         return s
     }
@@ -317,6 +304,37 @@ final class SurroundTests: XCTestCase {
         XCTAssertEqual(folded?.value, "12 (7.1.4) → 2")
         XCTAssertEqual(folded?.outText, "2")
         XCTAssertEqual(ETChannelReading(snapshot(.quad, 2, true))?.value, "4 (4.0)")
+        // 出口で広げているときは、鎖は 2 本。
+        let spread = ETChannelReading(snapshot(nil, 2, true, spreads: true))
+        XCTAssertEqual(spread?.value, "2 → 12 (7.1.4)")
+        XCTAssertEqual(spread?.outText, "7.1.4")
+        XCTAssertEqual(spread?.voice, "Effects run on 2 channels, playing 7.1.4 in Spatial Audio")
+    }
+
+    /// 鎖の下の行。大きい字は出力先、小さい字は出し方と出力補正。
+    func testOutputRowText() {
+        let pods = ETOutputCorrectionDevice(key: "bluetooth:AA", name: "AirPods Pro", kind: "bluetooth")
+        func row(_ layout: ETSurroundLayout?, _ hw: Int = 2, _ ok: Bool = true, spreads: Bool = false,
+                 style: String? = nil, correction: String? = nil) -> String {
+            ETOutputRowText(device: pods, plan: ETOutputPlan.make(layout: layout, hardware: hw, canSpatialize: ok,
+                                                                 spreads: spreads),
+                            style: style, correction: correction).detail
+        }
+        XCTAssertEqual(row(nil), "Stereo")
+        XCTAssertEqual(row(nil, correction: "My EQ"), "Stereo · My EQ")
+        XCTAssertEqual(row(nil, spreads: true, style: "Arena Stage", correction: "My EQ"), "Arena Stage · My EQ")
+        // 選んであっても、掛かっていなければ出さない（鎖が自分で広げている・AirPods が無い）。
+        XCTAssertEqual(row(.height714, spreads: true, style: "Arena Stage"), "7.1.4")
+        XCTAssertEqual(row(nil, 2, false, spreads: true, style: "Arena Stage"), "Stereo")
+        XCTAssertEqual(row(.height714, 2, false), "Stereo")
+        XCTAssertEqual(row(nil, 8, false), "8 channels")
+
+        let plain = ETOutputPlan.make(layout: nil, hardware: 2, canSpatialize: false)
+        let named = ETOutputRowText(device: pods, plan: plain, style: nil, correction: nil)
+        XCTAssertEqual([named.name, named.symbol], ["AirPods Pro", "headphones"])
+        let speaker = ETOutputCorrectionDevice(key: "speaker", name: "Speaker", kind: "speaker")
+        XCTAssertEqual(ETOutputRowText(device: speaker, plan: plain, style: nil, correction: nil).symbol, "speaker.wave.2")
+        XCTAssertEqual(ETOutputRowText(device: nil, plan: plain, style: nil, correction: nil), ETOutputRowText())
     }
 
     func testDelayCountsTheSurroundFeed() {
@@ -334,9 +352,5 @@ final class SurroundTests: XCTestCase {
         XCTAssertEqual(ETIssue.current(snapshot(.height714, 2, false)).map(\.id), ["surround"])
         XCTAssertEqual(ETIssue.current(snapshot(.height714, 2, true)).map(\.id), [])
         XCTAssertEqual(ETIssue.current(snapshot(nil, 2, false)).map(\.id), [])
-        // 人がトグルで切ったなら知らせない。
-        var off = snapshot(.height714, 2, false)
-        off.spatialTurnedOff = true
-        XCTAssertEqual(ETIssue.current(off).map(\.id), [])
     }
 }

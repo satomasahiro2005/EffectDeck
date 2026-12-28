@@ -83,7 +83,6 @@ extension ETAudioSnapshot {
             applied: io.applied,
             plan: io.plan,
             surroundMs: io.surroundMs,
-            spatialTurnedOff: Preferences.shared.spatialAudio == false,
             linkTargetFrames: ETLinkReceiver.targetFrames,
             starveCount: ETLinkReceiver.starveCount,
             starveFrames: ETLinkReceiver.starveFrames,

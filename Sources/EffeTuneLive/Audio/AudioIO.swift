@@ -253,12 +253,6 @@ final class AudioIO: ObservableObject {
         // 拡張はいつ繋いでくるか分からないので、起動と同時に待ち受ける。
         _ = ETLinkReceiver.shared.start()
         Preferences.shared.onAudioChange = { [weak self] in self?.rebuild() }
-        // トグルは待たずに効かせる。形が変わらないなら組み直さない（AirPods が無いときなど）。
-        Preferences.shared.onSpatialAudioChange = { [weak self] in
-            guard let self, self.running,
-                  self.wantedPlan(AVAudioSession.sharedInstance()) != self.plan else { return }
-            self.rebuild()
-        }
         // 組み直さずに差し替える。押しっぱなしでも音が切れない。
         Preferences.shared.onSilenceThresholdChange = { [weak self] in
             self?.render?.gate.thresholdLinear =
@@ -278,6 +272,13 @@ final class AudioIO: ObservableObject {
         let factor = Double(Preferences.shared.processingRate.factor)
         EffeTuneDSP.shared.prepare(sampleRate: 48000 * factor, maxChannels: 2,
                                    maxFrames: UInt32(Double(Self.capacity) * factor))
+        // 広げ方を選んだら待たずに効かせる。広げ方どうしの選び替えは出口の形が同じなので、
+        // 段の差し替えだけで済む（OutputCorrection.setSurround）。
+        OutputCorrection.shared.onSurroundChange = { [weak self] in
+            guard let self, self.running,
+                  self.wantedPlan(AVAudioSession.sharedInstance()) != self.plan else { return }
+            self.rebuild()
+        }
         // ロック画面の再生/一時停止は、曲ではなく鎖の入切に割り当てる。
         NowPlaying.start { on in EffeTuneDSP.shared.bypass = !on }
         // 測るためだけ。`-ETNowPlaying first` のときだけ、start()（setCategory）より
@@ -304,22 +305,34 @@ final class AudioIO: ObservableObject {
         return [.bluetoothA2DP, .bluetoothLE, .headphones, .usbAudio].contains(out.portType)
     }
 
-    /// 鎖が使う並び。**PC の鎖を編集している間は、いまのまま動かさない**（鳴っているのは PC）。
-    private var wantedLayout: ETSurroundLayout? {
-        guard !RemoteMirror.shared.isRemote else { return plan.layout }
-        return ETSurround.layout(of: EffeTuneDSP.shared.chain, current: running ? plan.layout : nil) {
-            ETJSFXHost.shared.outputCount(instanceID: $0.externalInstanceID)
-        }
+    /// その経路で選んである広げ方。空間オーディオが効かない出力では nil。
+    private func surroundStyle(on route: AVAudioSessionRouteDescription) -> ETSurroundStyle? {
+        guard Self.canSpatialize(route) else { return nil }
+        return OutputCorrection.shared.surround(for: Self.device(on: route)?.key)
+    }
+
+    /// いまの経路と鎖なら、どう出すか。`old` はいまの形。
+    ///
+    /// **PC の鎖を編集している間は、いまの形のまま動かさない**（鳴っているのは PC）。
+    /// 広げ方を選んであれば、鎖の段を切ったときに元の並びへ留めない（広げる側がすぐ引き継ぐ）。
+    private func wantedPlan(_ session: AVAudioSession, from old: ETOutputPlan, running: Bool) -> ETOutputPlan {
+        let route = session.currentRoute, remote = RemoteMirror.shared.isRemote
+        let spreads = remote ? old.spreads : surroundStyle(on: route) != nil
+        let kept = running && !spreads ? old.chainLayout : nil
+        let layout = remote ? old.chainLayout
+            : ETSurround.layout(of: EffeTuneDSP.shared.chain, current: kept) {
+                ETJSFXHost.shared.outputCount(instanceID: $0.externalInstanceID)
+            }
+        return ETOutputPlan.make(layout: layout, hardware: session.outputNumberOfChannels,
+                                 canSpatialize: Self.canSpatialize(route), spreads: spreads)
     }
 
     private func wantedPlan(_ session: AVAudioSession) -> ETOutputPlan {
-        ETOutputPlan.make(layout: wantedLayout, hardware: session.outputNumberOfChannels,
-                          canSpatialize: Self.canSpatialize(session.currentRoute),
-                          choice: Preferences.shared.spatialAudio)
+        wantedPlan(session, from: plan, running: running)
     }
 
-    /// Spatial Audio のトグルに出す値。触っていなければ、鎖が多チャンネルを使っているか。
-    var spatialAudioWanted: Bool { Preferences.shared.spatialAudio ?? (wantedLayout != nil) }
+    /// いまの出力で空間オーディオが効くか。線の下の行・出力先の画面・案内が見る。
+    @Published private(set) var canSurround = false
 
     /// いまの出口の様子。記録に出す。
     private var surroundLine: String {
@@ -327,7 +340,7 @@ final class AudioIO: ObservableObject {
         let out = session.currentRoute.outputs.first
         let st = spatial?.snapshot
         return "surround ch=\(plan.channels) out=\(plan.outputs) spatial=\(plan.spatial)"
-            + " layout=\(plan.layout?.name ?? "-") port=\(out?.portType.rawValue ?? "-")"
+            + " layout=\(plan.layout?.name ?? "-") spread=\(plan.spreads) port=\(out?.portType.rawValue ?? "-")"
             + " enabled=\(out?.isSpatialAudioEnabled == true) hw=\(session.outputNumberOfChannels)"
             + " category=\(session.category == .playback ? "playback" : "playAndRecord")"
             + String(format: " outlat=%.0f lead=%.0f delay=%.0f", session.outputLatency * 1000,
@@ -510,7 +523,7 @@ final class AudioIO: ObservableObject {
 
     func start() {
         // 下の stop() が running を下ろすので、鎖の並びはその前に決める（段を切っただけでは戻さない）。
-        let wanted = wantedLayout
+        let wasRunning = running, old = plan
         // 失敗しても次まで 1 秒空けるため、入口で押しておく（followPeer が見る）。
         lifecycle.startAttempted(at: ProcessInfo.processInfo.systemUptime)
         // 組んだ直後はレートが落ち着くまで、背景でも見張る。
@@ -541,8 +554,7 @@ final class AudioIO: ObservableObject {
             // overrideOutputAudioPort が効かず仮想デバイスから抜けられないので、
             // ほかは .playAndRecord のまま。
             func goesSpatial() -> Bool {
-                ETOutputPlan.goesSpatial(layout: wanted, canSpatialize: Self.canSpatialize(session.currentRoute),
-                                         choice: prefs.spatialAudio)
+                wantedPlan(session, from: old, running: wasRunning).spatial
             }
             let spatialRoute = goesSpatial()
             try setCategory(session, spatial: spatialRoute)
@@ -599,10 +611,11 @@ final class AudioIO: ObservableObject {
             return
         }
 
-        let plan = ETOutputPlan.make(layout: wanted, hardware: session.outputNumberOfChannels,
-                                     canSpatialize: session.category == .playback
-                                         && Self.canSpatialize(session.currentRoute),
-                                     choice: prefs.spatialAudio)
+        let want = wantedPlan(session, from: old, running: wasRunning)
+        // .playback になっていなければ iOS は空間化しない。畳んで出す。
+        let plan = session.category == .playback ? want
+            : ETOutputPlan.make(layout: want.chainLayout, hardware: session.outputNumberOfChannels,
+                                canSpatialize: false)
         // 空間オーディオの出口はレートの変換も iOS が受け持つので、リンクの 48kHz のまま渡す。
         let useSpatial = plan.spatial
         let sr = useSpatial ? ETAudioSessionRules.linkSampleRate
@@ -626,8 +639,9 @@ final class AudioIO: ObservableObject {
         render = state
         self.plan = plan
 
-        // 多チャンネルで回す間は、出力補正も新しく足す段も全部のチャンネルに掛ける。
-        EffeTuneDSP.shared.surround = plan.layout
+        // 段を作る前に渡す。鎖の段は鎖の本数で、広げ方と出力補正は出口の本数で組む。
+        EffeTuneDSP.shared.plan = plan
+        OutputCorrection.shared.willStart(spreading: plan.spreads ? surroundStyle(on: session.currentRoute) : nil)
         EffeTuneDSP.shared.prepare(sampleRate: sr * Double(factor), maxChannels: UInt32(channels),
                                    maxFrames: UInt32(Self.capacity * factor))
         // External processors run at the same processing rate as the native
@@ -783,6 +797,7 @@ final class AudioIO: ObservableObject {
             // Mini Meters には無音を渡す。渡さないと図が最後の音のまま止まる。
             ETMeterTap_Write(Int32(ET_METER_TAP_INPUT), nil, UInt32(channels), UInt32(n))
             ETMeterTap_Write(Int32(ET_METER_TAP_OUTPUT), nil, UInt32(channels), UInt32(n))
+            ETOutputLevels.shared.write(nil, channels: state.outputs, frames: n, at: began)
             return noErr
         }
 
@@ -880,6 +895,8 @@ final class AudioIO: ObservableObject {
 
         // Mini Meters（PiP）の鎖の出口。
         ETMeterTap_Write(Int32(ET_METER_TAP_OUTPUT), p, UInt32(channels), UInt32(n))
+        // 出力先の画面の図。出ていなければ比べて戻るだけ。
+        ETOutputLevels.shared.write(p, channels: min(state.outputs, channels), frames: n, at: began)
 
         // 7. 出力へ書く。インターリーブの口・本数の過不足・容量を超えたフレームは
         //    ETAudioBufferOps.writeOutput が受け持つ（AudioBufferOpsTests）。
@@ -966,7 +983,7 @@ final class AudioIO: ObservableObject {
     /// 図を音に合わせるときに遅らせる秒数。**tick（0.3 秒ごと）で決めておく。**
     /// AVAudioSession への問い合わせはプロセスをまたぐ。図を描くたびに聞いていて、
     /// 画面を開いている間 1 秒に 60 回ほど audiomxd を起こしていた（2026-12-28 の実機のログ）。
-    private var visualDelay: TimeInterval = 0
+    private(set) var visualDelay: TimeInterval = 0
 
     /// 状態の見直し。重いものはこちら。
     ///
@@ -995,7 +1012,8 @@ final class AudioIO: ObservableObject {
         // 診断の行より先に読む。背景では間引くので、先に読まないと out= が古い。
         if plan.route { refreshRoute() }
 
-        let nowApplied = Int(render?.applied ?? 0)
+        // 広げ方の段は、使う人が置いたエフェクトの数に入れない。
+        let nowApplied = max(0, Int(render?.applied ?? 0) - EffeTuneDSP.shared.spreadCount)
         if applied != nowApplied { applied = nowApplied }
 
         if plan.diagnostic {
@@ -1140,7 +1158,7 @@ final class AudioIO: ObservableObject {
         let want = wantedPlan(session)
         // 鎖が 3 本目より先を使い始めた（使わなくなった）ときは待たない。足した効果が
         // すぐ聞こえないと、効いていないように見える。
-        if running, want.layout != self.plan.layout, uptime - lifecycle.lastStartAttempt >= 1 {
+        if running, want.layout != self.plan.layout || want.spreads != self.plan.spreads, uptime - lifecycle.lastStartAttempt >= 1 {
             log.notice("chain layout \(want.layout?.name ?? "stereo", privacy: .public), rebuilding")
             rebuild()
             return
@@ -1378,9 +1396,9 @@ final class AudioIO: ObservableObject {
     /// PC の鎖を編集している間（RemoteMirror.isRemote）も見送る。切ったあとに出力先が違えばそこで切り替える。
     private func followOutputDevice(_ route: AVAudioSessionRouteDescription) {
         let now = ProcessInfo.processInfo.systemUptime
-        let device = ETOutputDevice.pick(route.outputs.map {
-            ETOutputDevice(kind: Self.outputKind($0.portType), uid: $0.uid, name: $0.portName)
-        })
+        let device = Self.device(on: route)
+        let able = Self.canSpatialize(route)
+        if canSurround != able { canSurround = able }
         let step = deviceSwitch.observe(device,
                                         active: running && !overriding && EffeTuneDSP.shared.ready
                                             && !RemoteMirror.shared.isRemote,
@@ -1404,6 +1422,13 @@ final class AudioIO: ObservableObject {
             // 音量も落ち着いた出力先のものを読み直す（音量に追従するカード）。
             ETVolumeFollower.shared.deviceSettled()
         }
+    }
+
+    /// 経路の 1 回の読みを出力先に直す。決められない読みは nil（ETOutputDevice.pick）。
+    private static func device(on route: AVAudioSessionRouteDescription) -> ETOutputDevice? {
+        ETOutputDevice.pick(route.outputs.map {
+            ETOutputDevice(kind: outputKind($0.portType), uid: $0.uid, name: $0.portName)
+        })
     }
 
     /// 待ちが明けたら経路だけ読み直す。引き剥がしも入力の固定もしない。

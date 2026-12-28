@@ -24,9 +24,16 @@ EffeTune 2.11.0.
 
 ## Surround on two-channel outputs
 
-A chain that sends sound past channel 2 runs on more channels even when the output has
-only two (`DSP/Surround.swift`). Switching the effects off keeps
-the width, so comparing on and off does not cut the sound; removing them returns to stereo.
+Sound goes out on more than two channels in two cases (`DSP/Surround.swift`).
+
+- **Surround is chosen for the output.** The row under the chain opens the output's screen, where
+  one of None, Upmix, Upmix Wide, Club Stage and Arena Stage is picked. The choice is kept per
+  output device, so loading a preset does not change it. The chain stays stereo; the spread runs
+  after it and before output correction. While it runs, effects routed to All see two channels, and
+  **Effects** off leaves the spread on.
+- **The chain itself sends sound past channel 2.** It goes out as it is, and the chosen spread is
+  not added on top. Switching those effects off keeps the width, so comparing on and off does not
+  cut the sound; removing them, or having a spread chosen, returns the chain to stereo.
 
 - The width is 12, in 7.1.4 order (L R C LFE Ls Rs Lrs Rrs Ltf Rtf Ltr Rtr). 5.1 and 7.1
   chains use the first 6 or 8. A chain that uses only channels 3 and 4 runs on 4 channels
@@ -35,8 +42,6 @@ the width, so comparing on and off does not cut the sound; removing them returns
   unmixed through `AVSampleBufferAudioRenderer` (`Audio/SpatialOutput.swift`). This adds
   160 ms on top of the usual delay.
 - On any other two-channel output they are mixed down to stereo. Settings says so.
-- The **Spatial Audio** toggle under + → AirPods overrides this. Untouched, it follows the chain.
-  On, AirPods get 7.1.4 even from a stereo chain; off, a surround chain is mixed down.
 - Output correction, and effects added while surround is running, are routed to All when the
   effect treats every channel alike. The list of effects that do not was measured by running
   every kernel at 2 and 12 channels.

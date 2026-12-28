@@ -91,19 +91,16 @@ struct EffectPickerView: View {
     /// rawValue はどこにも保存していない（持ち主の PipelineView は @State）ので、.user / .system からの移行は要らない。
     enum Pane: String, CaseIterable, Identifiable {
         case effects, plugins, presets
-        /// AirPods の空間オーディオで聴くための鎖（ETSpatialPresets）。音色のプリセットとは別に置く。
-        case airpods
         var id: String { rawValue }
         var label: String {
             switch self {
             case .effects: return "Effects"
             case .plugins: return "Plugins"
             case .presets: return "Presets"
-            case .airpods: return "AirPods"
             }
         }
         /// この端末だけのもの。PC の鎖を編集している間は出さない。
-        var isLocal: Bool { self == .plugins || self == .airpods }
+        var isLocal: Bool { self == .plugins }
     }
     /// 検索が出ているか。**畳むために持つ。**
     /// 検索が出ている間はシートを閉じられない（下の row のコメント）ので、
@@ -242,7 +239,7 @@ struct EffectPickerView: View {
             if let h = ETEffectSearch.nameHit(ETUserPresetName.leaf(n), q) { add(h, .user(n)); continue }
             if ETUserPresetName.folder(n).lowercased().contains(q) { add(.elsewhere, .user(n)) }
         }
-        for p in ETBundledPresets {
+        for p in ETSystemPresets {
             if let h = ETEffectSearch.nameHit(p.name, q) { add(h, .system(p)); continue }
             if p.category.lowercased().contains(q) { add(.elsewhere, .system(p)) }
         }
@@ -287,8 +284,6 @@ struct EffectPickerView: View {
                             pluginList
                         case .presets:
                             presetList
-                        case .airpods:
-                            airPodsList
                         }
                     }
                 } else {
@@ -876,39 +871,6 @@ struct EffectPickerView: View {
         }
     }
 
-    /// AirPods の面。上に出力の切り替え、下に部品。行はプリセットと同じ（押せば入り、つまめば落とせる）。
-    ///
-    /// **切り替えは一覧の行にしない。**足すものと同じ並びだと、設定なのか部品なのかが見分けられない
-    /// （本人）。鎖のカードと同じ板にして、一覧の上に固定する。
-    private var airPodsList: some View {
-        VStack(spacing: 0) {
-            AirPodsOutputCard()
-                .padding(.horizontal, 14)
-                .padding(.top, 2)
-                .padding(.bottom, 12)
-            Divider()
-            airPodsParts
-        }
-    }
-
-    private var airPodsParts: some View {
-        List {
-            ForEach(ETSpatialPresets.groups, id: \.title) { group in
-                Section {
-                    ForEach(group.presets) { preset in
-                        presetRow(name: preset.name, payload: "preset:system:" + preset.name) {
-                            Preferences.shared.followChainForSpatialAudio()
-                            return ETShareLink.parse(preset.json, catalog: ETCatalog)
-                        }
-                    }
-                } header: {
-                    presetHeader(group: nil, title: group.title)
-                }
-            }
-        }
-        .listStyle(.plain)
-    }
-
     /// 自分で保存したプリセット。`/` で仕切るとフォルダごとの節にする。
     /// **空でも節は出す。**1 行だけの空の表示を置き、その下に System Presets へ進む行が続く。
     @ViewBuilder
@@ -1367,7 +1329,6 @@ struct EffectPickerView: View {
         switch pane {
         case .effects:    return stripNames.first ?? ""
         case .plugins:    return pluginVendors.first ?? ""
-        case .airpods:    return ""
         case .presets:
             // 開くのは User Presets の頭。自分のものが無いときは空の表示が頭で、どの帯も塗らない。
             guard let first = userFolders.first else { return "" }
@@ -1383,35 +1344,5 @@ struct EffectPickerView: View {
             searching = false
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { dismiss() }
         }
-    }
-}
-
-/// AirPods へ多チャンネルのまま出すかのトグルと、いま何本で出ているか。
-private struct AirPodsOutputCard: View {
-    @ObservedObject private var io = AudioIO.shared
-    @ObservedObject private var prefs = Preferences.shared
-
-    var body: some View {
-        Card {
-            Toggle(isOn: Binding(get: { io.spatialAudioWanted }, set: { prefs.spatialAudio = $0 })) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Spatial Audio")
-                        .etFont(size: 17, weight: .semibold)
-                    Text(state)
-                        .etFont(size: 13)
-                        .monospacedDigit()
-                        .foregroundStyle(.secondary)
-                }
-            }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 12)
-        }
-    }
-
-    private var state: String {
-        if io.spatialAudioWanted, !io.plan.spatial { return "Waiting for AirPods" }
-        guard io.running else { return "—" }
-        guard io.plan.spatial, let layout = io.plan.layout else { return "\(io.plan.outputs) channels" }
-        return "\(layout.name) · \(layout.channels) channels"
     }
 }

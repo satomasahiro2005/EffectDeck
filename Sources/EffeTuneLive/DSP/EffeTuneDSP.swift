@@ -62,7 +62,9 @@ final class EffeTuneDSP: ObservableObject {
     @Published private(set) var ready = false
     @Published var bypass = false {
         didSet {
-            ETPipeline_SetBypass(bypass ? 1 : 0)
+            applyBypass()
+            // 出口で広げている間は、段ごとの入切で切る（pipeNodes）。
+            if spreadCount > 0 { republish(reason: "全体の入切") }
             RemoteMirror.shared.bypassChanged(bypass)   // PoC: PC の EffeTune へ写す
         }
     }
@@ -90,8 +92,29 @@ final class EffeTuneDSP: ObservableObject {
     /// ここに入っているものは載らない。
     @Published private(set) var correction: [Node] = []
 
-    /// 鎖を多チャンネルで回しているときの並び。書くのは AudioIO.start() だけで、prepare の前。
-    var surround: ETSurroundLayout?
+    /// correction の頭のうち、広げ方（ETSurroundStyle）の段の数。残りが出力補正。
+    private(set) var spreadCount = 0
+    /// 出力補正だけ。共有に載せるのはこちら（広げ方は聴く側の AirPods の設定）。
+    var correctionOnly: [Node] { Array(correction.dropFirst(spreadCount)) }
+
+    /// いまの出し方。書くのは AudioIO.start() だけで、prepare の前。
+    var plan = ETOutputPlan.make(layout: nil, hardware: 2, canSpatialize: false)
+    /// 鎖を多チャンネルで回しているときの並び。出口だけで広げているときは nil。
+    var surround: ETSurroundLayout? { plan.chainLayout }
+    /// 鎖の段から見える出力の本数。出口だけで広げている間は 2 本に見せる。
+    var chainChannels: Int { plan.spreads ? 2 : Int(maxChannels) }
+    /// 鎖の後ろの段（広げ方と補正）を作っている最中か。まだ並びに入っていない段の幅を決めるのに要る。
+    private var buildingOutput = false
+
+    /// その段から見える出力の本数。
+    func engineChannels(for node: Node) -> Int {
+        buildingOutput || correction.contains(where: { $0.id == node.id }) ? Int(maxChannels) : chainChannels
+    }
+
+    /// 全体の切。出口で広げている間はエンジンごと切らない（音が前の 2 か所だけになる）。
+    private func applyBypass() {
+        ETPipeline_SetBypass(bypass && spreadCount == 0 ? 1 : 0)
+    }
 
     /// エンジンへ渡す並び。main の後ろに補正。**slot はこの並びの位置。**
     /// main の slot は chain の添字と同じなので、段ごとの口（setValue など）の呼び手はそのまま通る。
@@ -425,7 +448,7 @@ final class EffeTuneDSP: ObservableObject {
             // bass_management.js:42-45。処理幅ぶんの Role を Managed に。
             // su は 0 のままなので、Sub を選ぶまでカーネルは素通し（kernel.cpp:455-462）。
             guard let roles = node.spec.params.first(where: { $0.key == "ro" }) else { return }
-            for ch in 0..<min(roles.count, Int(maxChannels))
+            for ch in 0..<min(roles.count, chainChannels)
             where node.values.indices.contains(roles.offset + ch) {
                 node.values[roles.offset + ch] = 1
             }
@@ -948,7 +971,7 @@ final class EffeTuneDSP: ObservableObject {
     /// Crosstalk を 2ch 幅として設計していた（engine はその段を飛ばす）。
     /// -2（All）は接続中の出力IFに合わせた engine の幅そのもの。
     static func routedChannels(of node: Node) -> Int {
-        ETChannel.processedWidth(spec: node.channelSpec, engineChannels: Int(shared.maxChannels))
+        ETChannel.processedWidth(spec: node.channelSpec, engineChannels: shared.engineChannels(for: node))
     }
 
     /// 外部の段（AU / JSFX）の host に組ませる幅。**0 を渡さない。**
@@ -957,7 +980,7 @@ final class EffeTuneDSP: ObservableObject {
     /// 渡す（ETChannel.nominalWidth。routedChannels が 0 を返すようになる前と同じ値）。
     /// 外れていたJSFXの段を建て直すとき（ETJSFXHost.reviveDeadCards）も同じ幅を使う。
     static func externalChannels(of node: Node) -> Int {
-        ETChannel.nominalWidth(spec: node.channelSpec, engineChannels: Int(shared.maxChannels))
+        ETChannel.nominalWidth(spec: node.channelSpec, engineChannels: shared.engineChannels(for: node))
     }
 
     /// 上流が受けない Ch に置かれた段。**descriptor では enabled 0 で渡す**。
@@ -1104,8 +1127,12 @@ final class EffeTuneDSP: ObservableObject {
     /// 順は replaceChain と同じ。前の段の番号を控え、外の host を先に外してから作り直し、
     /// publish() を通したあとで retire() へ渡す。main には触らない。
     /// 入れた段は畳んで出す（開閉は端末に残さない）。
-    func loadCorrection(_ items: [PipelineStore.Loaded]) {
+    ///
+    /// - Parameter spread: items の頭のうち、広げ方の段の数。
+    func loadCorrection(_ items: [PipelineStore.Loaded], spread: Int = 0) {
         guard ready else { return }
+        buildingOutput = true
+        defer { buildingOutput = false }
         let doomed = correction.map(\.instance).filter { $0 != 0 }
         let external = correction.filter(\.isExternal).map(\.externalInstanceID)
         let old = Set(correction.map(\.id))
@@ -1116,7 +1143,12 @@ final class EffeTuneDSP: ObservableObject {
         correction.removeAll()
         // replaceChain と同じく、作り直す前に外す。同じプリセットを入れ直すことがある。
         for id in external { removeExternal(instanceID: id) }
-        for item in items { append(item, to: .correction) }
+        spreadCount = 0
+        for (i, item) in items.enumerated() {
+            append(item, to: .correction)
+            if i == spread - 1 { spreadCount = correction.count }
+        }
+        applyBypass()
         publish()
         // 入れ直した IR と、値だけで設計できる型（replaceChain と同じ）。
         for i in correction.indices where !correction[i].irId.isEmpty {
@@ -2315,7 +2347,7 @@ final class EffeTuneDSP: ObservableObject {
         stopDrive(node.instance)       // 追従をやめた PEQ に残った段取りを捨てる
         var v = soundingValues(of: node)
         if node.spec.type == ETSpeakerCorrection.type {
-            v = ETSpeakerCorrection.routedValues(node, outputChannels: Int(maxChannels))
+            v = ETSpeakerCorrection.routedValues(node, outputChannels: engineChannels(for: node))
         }
         if node.automation != nil {
             // 音量が動くたびに来るので、前に渡したものと同じなら渡さない。
@@ -2436,7 +2468,21 @@ final class EffeTuneDSP: ObservableObject {
     /// ここは C の ETPipeNode へ写すだけで、publish と republish が同じものを出す。
     private func pipeNodes() -> [ETPipeNode] {
         // main の後ろに補正。境の印は要らない（engine は段ごとの sectionGate しか読まない）。
-        ETChainEditing.descriptors(chain: chain + correction,
+        //
+        // **出口だけで広げている間、鎖の段には 2 本の出力に見せる。**All のまま渡すと 12 本に掛かり、
+        // 2 本でしか働かない段が素通しになる。全体の切は、広げ方を残して鎖と補正の段を切る。
+        var main = chain, tail = correction
+        if plan.spreads {
+            for i in main.indices where main[i].channelSpec == -2
+                && !ETChainEditing.isChannelBypassed(type: main[i].spec.type, channelSpec: -1) {
+                main[i].channelSpec = -1
+            }
+        }
+        if bypass, spreadCount > 0 {
+            for i in main.indices { main[i].enabled = false }
+            for i in tail.indices.dropFirst(spreadCount) { tail[i].enabled = false }
+        }
+        return ETChainEditing.descriptors(chain: main + tail,
                                    probes: probes.mapValues(\.before.instance),
                                    afterProbes: probes.mapValues(\.after.instance),
                                    companions: companions.mapValues(\.instance)).map { d in

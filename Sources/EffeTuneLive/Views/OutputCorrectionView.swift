@@ -1,46 +1,23 @@
 //  OutputCorrectionView.swift
-//  出力補正（Output Correction）の画面。中身は 1 つ（OutputCorrectionList）で、出し方が 2 つある。
-//    - 鎖の下の出力補正の行から: 専用のシート（OutputCorrectionView。NavigationStack と Done を足す）
-//    - Presets のシートの Output Correction の行から: Presets の NavigationStack の中へ押して進む
-//      （OutputCorrectionList をそのまま。NavigationStack を入れ子にせず、Done も付けない。戻るのは < で）
-//  鎖の下の行は紐付けが無くても出る（None）ので、最初の紐付けはどちらからでも始められる。
-//  前はツールバーの ⋯ にも口を置いていたが、「…のメニューに置くのは変」で外した。
-//  補正の中身はユーザープリセットなので、プリセットを扱うシートの中に口があるのが自然。
+//  出力補正（Output Correction）の一覧と、出力先 1 台の選ぶ画面。
 //
-//  前は Presets のシートの中の節で直に選ばせていた。そこではプリセットの行を押すと
-//  鎖ごと読み込まれる（Presets の本来の動き）ので、補正を選ぶつもりで使う人の鎖を置き換えてしまった。
-//  いまは Presets から入っても別の画面へ進むだけで、押した時点では何も読み込まない。
+//  入口は 2 つで、どちらも開いた画面の NavigationStack の中へ押して進む（ここでは包まない）。
+//    - 鎖の下の行 → 出力先の画面（OutputView）。空間オーディオが効かない出力先では、この一覧が
+//      そのまま出力先の画面になる
+//    - Presets のシートの Output Correction の行
+//
+//  前は Presets のシートの中の節で直に選ばせていた。そこではプリセットの行を押すと鎖ごと
+//  読み込まれる（Presets の本来の動き）ので、補正を選ぶつもりで使う人の鎖を置き換えてしまう。
 //  **ここには main の鎖へ何かを読み込む操作を置かない。**できるのは出力先ごとの紐付けだけ。
-//  入切は鎖の下の行の電源が持つ（ここに同じスイッチを並べると、題と同じ字の行が 1 つ増えるだけになる）。
 //
-//  行は「どの出力先にどの補正か」を読む場所なので、目立つ字はプリセットの名前にし、出力先は 2 行目に置く。
-//  前は Picker の行で、出力先が見出し・プリセットが右端の小さな灰色の字になっていた。
+//  入切は、割り当てがあるときだけ一覧の頭に出す（前は鎖の下の行の電源が持っていた）。
+//
+//  行は「どの出力先にどの補正か」を読む場所なので、目立つ字はプリセットの名前にし、出力先は 2 行目。
 //
 //  **AudioIO は観測しない**（3.3Hz で publish する）。いまの出力先も紐付けも
 //  OutputCorrection が publish しているものを読む。
 
 import SwiftUI
-
-/// 専用のシートとして出す形（鎖の下の出力補正の行から）。中身に NavigationStack と Done を足すだけ。
-struct OutputCorrectionView: View {
-    @Environment(\.dismiss) private var dismiss
-
-    /// PC の鎖を編集している間（PipelineView が渡す）。OutputCorrectionList へそのまま渡す。
-    let isRemote: Bool
-
-    init(isRemote: Bool = false) {
-        self.isRemote = isRemote
-    }
-
-    var body: some View {
-        NavigationStack {
-            OutputCorrectionList(isRemote: isRemote)
-                .toolbar {
-                    ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
-                }
-        }
-    }
-}
 
 /// 出力補正の中身。**NavigationStack を持たない。**Presets のシートからはその NavigationStack の中へ
 /// 押して進む形で出すので、ここで包むと入れ子になる。題はここで付ける（どちらの出し方でも同じ）。
@@ -81,6 +58,12 @@ struct OutputCorrectionList: View {
 
     var body: some View {
         List {
+            // 切っても割り当ては覚えている。割り当てが無いうちは切るものも無いので出さない。
+            if !oc.bindings.isEmpty {
+                Section {
+                    Toggle("Output Correction", isOn: Binding(get: { oc.isOn }, set: { oc.setOn($0) }))
+                }
+            }
             Section {
                 ForEach(devices, id: \.key) { d in
                     let isCurrent = d.key == current?.key
@@ -195,14 +178,30 @@ private struct OutputCorrectionChooser: View {
         .navigationBarTitleDisplayMode(.inline)
     }
 
-    /// 選べる 1 行。選んでいるものに印。
-    private func choice(_ title: String, isSelected: Bool,
-                        action: @escaping () -> Void) -> some View {
+    private func choice(_ title: String, isSelected: Bool, action: @escaping () -> Void) -> some View {
+        ETChoiceRow(title: title, isSelected: isSelected, action: action)
+    }
+
+    /// 紐付けて（nil なら外して）戻る。
+    private func pick(_ preset: String?) {
+        oc.bind(device, preset: preset)
+        // 選んだのに鳴らない、を作らない。既定は切で、入切は 1 つ手前の画面にある。
+        if preset != nil, oc.device?.key == device.key { oc.setOn(true) }
+        dismiss()
+    }
+}
+
+/// 1 つだけ選ぶ一覧の 1 行。選んでいるものに印。
+struct ETChoiceRow: View {
+    let title: String
+    let isSelected: Bool
+    let action: () -> Void
+
+    var body: some View {
         Button(action: action) {
             HStack {
                 Text(title)
                     .font(.body)
-                    .foregroundStyle(.primary)
                     .lineLimit(1)
                 Spacer(minLength: 8)
                 if isSelected {
@@ -214,14 +213,8 @@ private struct OutputCorrectionChooser: View {
             .contentShape(Rectangle())
         }
         // **List の中の Button は字を tint で塗る**（中の Text に .primary を付けても負ける）。
-        // 全部が青いとリンクの並びに見えるので、tint を字の色にして、印だけアクセントの色を名指しする。
+        // 全部が青いとリンクの並びに見えるので、tint を字の色にして、印だけアクセントで塗る。
         .tint(.primary)
         .accessibilityAddTraits(isSelected ? .isSelected : [])
-    }
-
-    /// 紐付けて（nil なら外して）戻る。
-    private func pick(_ preset: String?) {
-        oc.bind(device, preset: preset)
-        dismiss()
     }
 }

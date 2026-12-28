@@ -567,7 +567,7 @@ struct EffectCardView: View {
     ///
     /// 開閉は頭の onTapGesture だけで、ボタンの役割も状態も持たなかった（Voice Control の「Tap 名前」、
     /// キーボード、スイッチコントロールで開けない）。見た目と onTapGesture はそのまま残し、
-    /// 同じ動作を accessibilityAction でも渡す。手本は PipelineView の OutputCorrectionRow。
+    /// 同じ動作を accessibilityAction でも渡す。手本は OutputView の OutputRow。
     ///
     /// 並べ替えと削除もここに持たせる（ローターの Actions から 1 手で動かせる。⋯ のメニューは残す）。
     /// カードの外側に付けると中のつまみすべてに付いてしまうので、名前の要素に付ける。

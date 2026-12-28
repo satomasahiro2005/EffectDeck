@@ -290,7 +290,7 @@ private struct ETMinimapTail: View {
     }
 }
 
-/// 出力補正の行。エフェクトの行と同じ形（電源と名前）。電源は右の行の電源と同じもの。
+/// 出力先の行。電源の所に出力先の絵、名前の所に出力先の名前（右の OutputRow と同じもの）。
 /// 押すと右の出力補正の行へ飛ぶ（エフェクトの行と同じ。シートは右の行から開く）。
 /// 落としたものは鎖の末尾へ（右の出力補正の行と同じ。補正の中身には入れない）。
 private struct ETMinimapCorrectionRow: View {
@@ -300,27 +300,26 @@ private struct ETMinimapCorrectionRow: View {
 
     @ObservedObject private var oc = OutputCorrection.shared
     @Environment(\.dynamicTypeSize) private var typeSize
-    @Environment(\.colorSchemeContrast) private var contrast
 
     var body: some View {
         HStack(spacing: 2) {
-            Toggle("Output Correction", isOn: Binding(get: { oc.isOn }, set: { oc.setOn($0) }))
-                .toggleStyle(.power)
-                .labelsHidden()
-                .accessibilityLabel("Output Correction")
-                // 隣の行へ飛ぶボタンと名前が同じになる。声で呼ぶ名前は電源だけ別にする。
-                .accessibilityInputLabels(["Output Correction power"])
+            Image(systemName: oc.device.flatMap { ETOutputDevice.Kind(rawValue: $0.kind) }?.symbol ?? "headphones")
+                .etFont(size: 15)
+                .foregroundStyle(.tint)
+                .frame(width: ETMetrics.hitTarget, height: ETMinimapRow.height)
+                .accessibilityHidden(true)
 
             Button {
                 viewport.request(id)
             } label: {
-                Text("Output Correction")
+                Text(oc.device?.name ?? "Output")
                     .etFont(size: 15)
                     .foregroundStyle(.primary)
                     .lineLimit(typeSize.isAccessibilitySize ? 2 : 1)
                     .frame(maxWidth: .infinity, minHeight: ETMinimapRow.height, alignment: .leading)
                     .contentShape(.rect)
             }
+            .accessibilityIdentifier("output-row-mini")
         }
         // 値はETMinimapRowの写し（字下げなしの行）。
         .padding(.leading, 6)
@@ -328,7 +327,6 @@ private struct ETMinimapCorrectionRow: View {
         // ETMinimapRow と同じ。アクセシビリティサイズだけ折り返した行どうしに余白を足す。
         .padding(.vertical, typeSize.isAccessibilitySize ? 6 : 0)
         .frame(minHeight: ETMinimapRow.height)
-        .opacity(oc.isOn ? 1 : (contrast == .increased ? 0.8 : 0.55))
         .contentShape(.rect)
         .dropDestination(for: String.self) { items, _ in
             guard let type = items.first else { return false }

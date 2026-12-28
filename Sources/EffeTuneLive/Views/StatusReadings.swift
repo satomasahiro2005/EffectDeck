@@ -46,8 +46,6 @@ struct ETAudioSnapshot: Equatable {
     /// 鎖を回す本数・出す本数と、多チャンネルの出口が足す遅れ（ms）。
     var plan = ETOutputPlan.make(layout: nil, hardware: 2, canSpatialize: false)
     var surroundMs: Double = 0
-    /// Spatial Audio のトグルを人が切ったか。切ったなら、畳んでいることを知らせない。
-    var spatialTurnedOff = false
 
     // ETLinkReceiver（拡張と本体のあいだ）
     /// 再同期で置き直す狙いの値（設定の Extension link）。その瞬間の溜まりではない。
@@ -291,19 +289,23 @@ struct ETChannelReading: Equatable {
     /// "7.1.4" など。2ch のときと、出力の本数に合わせているときは nil。
     let layout: String?
     let spatial: Bool
+    /// 鎖は 2 本のままで、出口で広げている。
+    let spreads: Bool
 
     /// 鳴らしていない間は作らない。
     init?(_ s: ETAudioSnapshot) {
         guard s.running else { return nil }
-        channels = s.plan.channels
+        channels = s.plan.spreads ? 2 : s.plan.channels
         outputs = s.plan.outputs
+        spreads = s.plan.spreads
         layout = s.plan.layout?.name
         spatial = s.plan.spatial
     }
 
-    /// "2"、"8"、"12 (7.1.4)"、畳んでいるときは "12 (7.1.4) → 2"。
+    /// "2"、"8"、"12 (7.1.4)"、畳んでいるときは "12 (7.1.4) → 2"、出口で広げているときは "2 → 12 (7.1.4)"。
     var value: String {
         guard let layout else { return "\(channels)" }
+        if spreads { return "\(channels) → \(outputs) (\(layout))" }
         return "\(channels) (\(layout))" + (spatial ? "" : " → \(outputs)")
     }
 
@@ -314,6 +316,35 @@ struct ETChannelReading: Equatable {
         let run = "Effects run on \(channels) channels"
         if spatial, let layout { return run + ", playing \(layout) in Spatial Audio" }
         return outputs == channels ? run : run + ", mixed down to \(outputs)"
+    }
+}
+
+// MARK: - 鎖の下の行
+
+/// 鎖の下の行の字。大きい字は音の行き先、小さい字はそこへの出し方と出力補正。
+struct ETOutputRowText: Equatable {
+    var symbol = "headphones"
+    var name = "Output"
+    var detail = "Stereo"
+
+    init() {}
+
+    /// - Parameter style: 選んである広げ方の名前。掛かっているとき（plan.spreads）だけ出す。
+    /// - Parameter correction: 掛かっている出力補正の名前。無ければ nil。
+    init(device: ETOutputCorrectionDevice?, plan: ETOutputPlan, style: String?, correction: String?) {
+        if let device {
+            if !device.name.isEmpty { name = device.name }
+            symbol = ETOutputDevice.Kind(rawValue: device.kind)?.symbol ?? "speaker"
+        }
+        let how: String
+        if plan.spreads {
+            how = style ?? ETSurroundLayout.height714.name
+        } else if plan.spatial, let layout = plan.layout {
+            how = layout.name
+        } else {
+            how = plan.outputs > 2 ? "\(plan.outputs) channels" : "Stereo"
+        }
+        detail = [how, correction].compactMap { $0 }.joined(separator: " · ")
     }
 }
 
@@ -538,7 +569,7 @@ struct ETIssue: Identifiable {
         }
 
         // 4. サラウンドの鎖を 2ch へ畳んでいる。広がりは聞こえない。
-        if s.running, s.plan.folds, !s.spatialTurnedOff {
+        if s.running, s.plan.folds {
             out.append(ETIssue(
                 id: "surround",
                 tone: .normal,

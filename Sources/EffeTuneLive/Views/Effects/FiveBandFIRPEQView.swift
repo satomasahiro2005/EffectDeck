@@ -118,7 +118,7 @@ final class BandFIRPEQDesignerStore {
         guard entries[node.id] != nil || Self.carriesDesign(node) else { return }
         let dsp = EffeTuneDSP.shared
         _ = designer(for: node, sampleRate: dsp.sampleRate,
-                     outputChannelCount: Int(dsp.maxChannels))
+                     outputChannelCount: dsp.chainChannels)
     }
 
     /// 段の材料が外から変わった（プリセットの適用・既定へ戻す）。
@@ -127,7 +127,7 @@ final class BandFIRPEQDesignerStore {
         guard entries[node.id] != nil || Self.carriesDesign(node) else { return }
         let dsp = EffeTuneDSP.shared
         guard let designer = designer(for: node, sampleRate: dsp.sampleRate,
-                                      outputChannelCount: Int(dsp.maxChannels)) else { return }
+                                      outputChannelCount: dsp.chainChannels) else { return }
         let next = Self.settings(of: node)
         if designer.settings != next { designer.settings = next }
     }
@@ -197,7 +197,7 @@ struct FiveBandFIRPEQView: View {
         designer = BandFIRPEQDesignerStore.shared.designer(
             for: node,
             sampleRate: dsp.sampleRate,
-            outputChannelCount: Int(dsp.maxChannels))
+            outputChannelCount: dsp.chainChannels)
     }
 
     /// designer がまだ無いとき。instance が出来ていないか、作り直しの最中。

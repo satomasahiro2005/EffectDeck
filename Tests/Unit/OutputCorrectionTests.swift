@@ -232,6 +232,38 @@ final class OutputCorrectionTests: XCTestCase {
         XCTAssertFalse(core.isOn)
     }
 
+    /// 広げ方は出力先ごと。補正の紐付けとは別に持つ。
+    func testSurroundIsKeptPerDevice() {
+        let s = ETMemoryStorage()
+        let core = ETOutputCorrectionStoreCore(storage: s)
+        XCTAssertNil(core.surround(for: dev.key))
+        core.setSurround(nil, for: dev.key)
+        XCTAssertEqual(s.writes, 0)
+        core.setSurround("arena", for: dev.key)
+        core.setSurround("arena", for: dev.key)
+        XCTAssertEqual(s.writes, 1)
+        core.setSurround("upmix", for: "bluetooth:BB")
+        core.bind(speaker, preset: "P")
+        let again = ETOutputCorrectionStoreCore(storage: s)
+        XCTAssertEqual(again.surround(for: dev.key), "arena")
+        XCTAssertEqual(again.surround(for: "bluetooth:BB"), "upmix")
+        XCTAssertNil(again.surround(for: speaker.key))
+        core.setSurround(nil, for: dev.key)
+        XCTAssertNil(again.surround(for: dev.key))
+        XCTAssertEqual(again.surround(for: "bluetooth:BB"), "upmix")
+        XCTAssertEqual(again.binding(for: speaker.key)?.preset, "P")
+    }
+
+    func testSurroundOfferIsShownOnce() {
+        let s = ETMemoryStorage()
+        let core = ETOutputCorrectionStoreCore(storage: s)
+        XCTAssertFalse(core.surroundOffered)
+        core.setSurroundOffered()
+        core.setSurroundOffered()
+        XCTAssertEqual(s.writes, 1)
+        XCTAssertTrue(ETOutputCorrectionStoreCore(storage: s).surroundOffered)
+    }
+
     func testCurrentDeviceRoundTripAndSkipsSame() {
         let s = ETMemoryStorage()
         let core = ETOutputCorrectionStoreCore(storage: s)
@@ -551,6 +583,24 @@ final class OutputCorrectionTests: XCTestCase {
         XCTAssertEqual(steps(ready: false, wanted: t("B"), loaded: t("A")), [])
         XCTAssertEqual(steps(on: false, ready: false, wanted: t(), loaded: t()), [])
         XCTAssertEqual(steps(ready: false, wanted: t(), loaded: nil), [])
+    }
+
+    /// 広げ方。補正の入切は効かず、選び替えると入れ直す。PC の鎖を編集する間は外す。
+    func testSpreadLoadsWithoutCorrection() {
+        let only = ETOutputCorrectionTarget(device: "", preset: "", stamp: Data(), spread: "upmix")
+        var both = t()
+        both.spread = "upmix"
+        var arena = both
+        arena.spread = "arena"
+        XCTAssertTrue(ETOutputCorrectionTarget(device: "", preset: "", stamp: Data()).isEmpty)
+        XCTAssertFalse(only.isEmpty)
+        XCTAssertEqual(steps(on: false, wanted: only, loaded: nil), [.load(only)])
+        XCTAssertEqual(steps(on: false, wanted: both, loaded: both), [.load(only)], "補正だけ外す")
+        XCTAssertEqual(steps(wanted: both, loaded: only), [.load(both)])
+        XCTAssertEqual(steps(wanted: arena, loaded: both), [.load(arena)])
+        XCTAssertEqual(steps(wanted: t(), loaded: both), [.load(t())])
+        XCTAssertEqual(steps(remote: true, wanted: both, loaded: both), [.unload])
+        XCTAssertEqual(steps(on: false, wanted: only, loaded: only), [])
     }
 
     func testSameTargetNoSteps() {
