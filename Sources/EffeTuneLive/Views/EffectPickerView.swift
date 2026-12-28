@@ -876,12 +876,24 @@ struct EffectPickerView: View {
         }
     }
 
-    /// AirPods の面。行はプリセットと同じ（押せば入り、つまめば鎖へ落とせる）。
+    /// AirPods の面。上に出力の切り替え、下に部品。行はプリセットと同じ（押せば入り、つまめば落とせる）。
     private var airPodsList: some View {
         List {
-            ForEach(ETSpatialPresets.all) { preset in
-                presetRow(name: preset.name, payload: "preset:system:" + preset.name) {
-                    ETShareLink.parse(preset.json, catalog: ETCatalog)
+            Section {
+                AirPodsOutputRows()
+            } header: {
+                presetHeader(group: nil, title: "Output")
+            }
+            ForEach(ETSpatialPresets.groups, id: \.title) { group in
+                Section {
+                    ForEach(group.presets) { preset in
+                        presetRow(name: preset.name, payload: "preset:system:" + preset.name) {
+                            Preferences.shared.followChainForSpatialAudio()
+                            return ETShareLink.parse(preset.json, catalog: ETCatalog)
+                        }
+                    }
+                } header: {
+                    presetHeader(group: nil, title: group.title)
                 }
             }
         }
@@ -1362,5 +1374,24 @@ struct EffectPickerView: View {
             searching = false
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { dismiss() }
         }
+    }
+}
+
+/// AirPods へ多チャンネルのまま出すかのトグルと、いま何本で出ているか。
+private struct AirPodsOutputRows: View {
+    @ObservedObject private var io = AudioIO.shared
+    @ObservedObject private var prefs = Preferences.shared
+
+    var body: some View {
+        Toggle("Spatial Audio", isOn: Binding(get: { io.spatialAudioWanted },
+                                              set: { prefs.spatialAudio = $0 }))
+        LabeledContent("Channels") {
+            Text(value).monospacedDigit()
+        }
+    }
+
+    private var value: String {
+        if io.spatialAudioWanted, !io.plan.spatial { return "Waiting for AirPods" }
+        return ETChannelReading(io: io)?.value ?? "—"
     }
 }

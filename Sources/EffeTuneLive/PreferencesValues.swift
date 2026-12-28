@@ -130,6 +130,7 @@ enum PreferencesValues {
         static let silence = "pref.silence"
         static let awake = "pref.awake"
         static let syncVisualsToAudio = "pref.syncVisualsToAudio"
+        static let spatialAudio = "pref.spatialAudio"
         static let jsfxCanvasMode = "pref.jsfxCanvasMode"
         /// 前の版の「Remote Control を入れる」。remoteConnect へ移した（remoteWantsConnection）。読むだけ。
         static let remoteEnabled = "pref.remoteEnabled"

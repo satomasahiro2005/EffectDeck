@@ -170,6 +170,44 @@ final class SurroundTests: XCTestCase {
         XCTAssertEqual(plan(.quad, 4, true), [4, 4, 0, 0])
     }
 
+    /// Spatial Audio のトグル。触っていなければ鎖に合わせ、触ったら選んだほうに従う。
+    func testPlanFollowsTheToggle() {
+        func plan(_ l: ETSurroundLayout?, _ ok: Bool, _ choice: Bool?) -> [Int] {
+            let p = ETOutputPlan.make(layout: l, hardware: 2, canSpatialize: ok, choice: choice)
+            return [p.channels, p.outputs, p.spatial ? 1 : 0, p.folds ? 1 : 0]
+        }
+        // 入れれば、鎖が 2 本しか使っていなくても 7.1.4 で出る。AirPods が無ければ何も変わらない。
+        XCTAssertEqual(plan(nil, true, true), [12, 12, 1, 0])
+        XCTAssertEqual(plan(nil, false, true), [2, 2, 0, 0])
+        XCTAssertEqual(plan(.quad, true, true), [4, 4, 1, 0])
+        // 切れば、サラウンドの鎖は 2ch に畳んで出す（捨てない）。
+        XCTAssertEqual(plan(.height714, true, false), [12, 2, 0, 1])
+        XCTAssertEqual(plan(nil, true, false), [2, 2, 0, 0])
+        XCTAssertEqual(plan(.height714, true, nil), [12, 12, 1, 0])
+        XCTAssertEqual(plan(nil, true, nil), [2, 2, 0, 0])
+        // 出力そのものが多チャンネルなら、トグルは関係ない。
+        XCTAssertEqual(ETOutputPlan.make(layout: nil, hardware: 8, canSpatialize: true, choice: true).channels, 8)
+    }
+
+    /// 7.1.4 Matrix を 2ch へ畳むと、元とほぼ同じ大きさ（1dB 以内）になる。
+    func testRoutingPresetKeepsTheLevel() throws {
+        let chain = try nodes(of: try XCTUnwrap(ETSpatialPresets.all.first { $0.name == "7.1.4 Matrix" }))
+        let routes = ETMatrixRoutes.routes(chain[0].design)
+        let gain = pow(10, chain[1].values[0] / 20), fold = ETSurroundLayout.height714.fold
+        XCTAssertEqual(Set(routes.keys.map { $0 & 0x0f }), [0, 1, 2, 4, 5, 6, 7, 8, 9, 10, 11], "LFE だけ空ける")
+        func left(_ l: Float, _ r: Float) -> Float {
+            routes.keys.reduce(0) { $0 + ($1 >> 4 == 0 ? l : r) * fold[Int($1 & 0x0f) * 2] } * gain
+        }
+        XCTAssertEqual(20 * log10(left(1, 1)), 0, accuracy: 1, "真ん中の音")
+        XCTAssertEqual(20 * log10(left(1, 0)), 0, accuracy: 1, "左だけの音")
+    }
+
+    /// 名前は上流のプリセットと重ならない（つまんで落としたときに名前で引く）。
+    func testSurroundPresetNamesAreUnique() {
+        let names = ETBundledPresets.map(\.name)
+        for preset in ETSpatialPresets.all { XCTAssertEqual(names.filter { $0 == preset.name }.count, 1, preset.name) }
+    }
+
     // MARK: - 畳む
 
     func testFoldGains() {
@@ -242,7 +280,7 @@ final class SurroundTests: XCTestCase {
 
     /// 書いた鍵が全部カタログに在り、範囲に収まっている（外れた値は黙って丸められる）。
     func testSurroundPresetsUseRealKeys() throws {
-        XCTAssertEqual(ETSpatialPresets.all.map(\.name), ["7.1.4", "7.1.4 Wide", "Club Stage", "Arena Stage"])
+        XCTAssertEqual(ETSpatialPresets.all.map(\.name), ["7.1.4 Matrix", "Upmix", "Upmix Wide", "Club Stage", "Arena Stage"])
         for preset in ETSpatialPresets.all {
             let json = try XCTUnwrap(ETChainText.json(from: preset.json), preset.id)
             let result = ETChainText.prepare(json, catalog: ETCatalog)
@@ -296,5 +334,9 @@ final class SurroundTests: XCTestCase {
         XCTAssertEqual(ETIssue.current(snapshot(.height714, 2, false)).map(\.id), ["surround"])
         XCTAssertEqual(ETIssue.current(snapshot(.height714, 2, true)).map(\.id), [])
         XCTAssertEqual(ETIssue.current(snapshot(nil, 2, false)).map(\.id), [])
+        // 人がトグルで切ったなら知らせない。
+        var off = snapshot(.height714, 2, false)
+        off.spatialTurnedOff = true
+        XCTAssertEqual(ETIssue.current(off).map(\.id), [])
     }
 }

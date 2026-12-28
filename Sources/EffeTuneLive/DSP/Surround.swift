@@ -2,7 +2,8 @@
 //  鎖が 3 本目より先を使っているとき、何本で回し、どう出すかの決まり。**Foundation だけ。**
 //  AVAudioSession にも CoreAudio にも触らない（SurroundTests）。使うのは AudioIO と SpatialOutput。
 //
-//  **切り替えの操作子は無い。**鎖が 3 本目より先へ音を送っていれば多チャンネルで回す。
+//  鎖が 3 本目より先へ音を送っていれば多チャンネルで回す。AirPods へ多チャンネルのまま出すかは
+//  足す画面の AirPods の面のトグルで選べて、触っていなければ鎖に合わせる（ETOutputPlan.make）。
 //  - AirPods など、iOS が空間オーディオで描ける出力へは、畳まずにそのまま渡す（SpatialOutput）。
 //  - それ以外の 2ch の出力（スピーカーなど）では、前の 2 本へ畳む。捨てると、センターへ回した
 //    歌や、横・後ろへ配った響きが消える。
@@ -164,15 +165,25 @@ struct ETOutputPlan: Equatable {
     /// 2 本へ畳むか。
     var folds: Bool { layout != nil && !spatial }
 
+    /// 空間オーディオへ渡すか。トグル（choice）に触っていなければ、鎖が使っているときだけ。
+    static func goesSpatial(layout: ETSurroundLayout?, canSpatialize: Bool, choice: Bool?) -> Bool {
+        canSpatialize && (choice ?? (layout != nil))
+    }
+
     /// - Parameters:
+    ///   - layout: 鎖が使う並び（ETSurround.layout）
     ///   - hardware: 出力が名乗る本数
     ///   - canSpatialize: その出力で空間オーディオが効くか（AudioIO.canSpatialize）
-    static func make(layout: ETSurroundLayout?, hardware: Int, canSpatialize: Bool) -> ETOutputPlan {
+    ///   - choice: Spatial Audio のトグル。nil は触っていない
+    static func make(layout: ETSurroundLayout?, hardware: Int, canSpatialize: Bool,
+                     choice: Bool? = nil) -> ETOutputPlan {
         let plain = ETAudioSessionRules.processingChannels(forOutputChannels: hardware)
-        guard let layout, plain <= 2 else {
+        let spatial = goesSpatial(layout: layout, canSpatialize: canSpatialize, choice: choice)
+        // トグルで入れたときは、鎖が 2 本しか使っていなくても 7.1.4 で出す（足した先から効く）。
+        guard plain <= 2, let layout = layout ?? (spatial ? .height714 : nil) else {
             return ETOutputPlan(layout: nil, spatial: false, channels: plain, outputs: plain)
         }
-        return ETOutputPlan(layout: layout, spatial: canSpatialize, channels: layout.channels,
-                            outputs: canSpatialize ? layout.channels : 2)
+        return ETOutputPlan(layout: layout, spatial: spatial, channels: layout.channels,
+                            outputs: spatial ? layout.channels : 2)
     }
 }

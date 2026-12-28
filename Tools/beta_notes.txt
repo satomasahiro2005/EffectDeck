@@ -5,7 +5,7 @@ This beta makes surround sound on AirPods easier to use and fixes several proble
 
 New
 
-- Add a preset and stereo music spreads to 7.1.4 channels. No settings are needed.
+- The new AirPods tab under + turns multichannel output to AirPods on and off, and holds everything that goes with it. Upmix spreads stereo music to 7.1.4 channels, and 7.1.4 Matrix lets you route each channel yourself.
 - Two new presets, Club Stage and Arena Stage, sound like a live venue.
 - The numbers at the top of the screen show how many channels are playing. Tap them to switch what they show.
 
@@ -14,7 +14,7 @@ How to use it
 1. Connect your AirPods to your iPhone (AirPods 3 or later, AirPods Pro or AirPods Max).
 2. Play a song in your music app and choose EffectDeck as the output.
 3. Open EffectDeck, tap + at the top right and switch to AirPods.
-4. Tap 7.1.4. For a wider sound, choose 7.1.4 Wide.
+4. Tap Upmix. For a wider sound, choose Upmix Wide. Spatial Audio turns on by itself.
 5. With EffectDeck still open, swipe down from the top right corner to open Control Center.
 6. Touch and hold the volume slider, then tap Spatial Audio at the bottom right.
 7. Tap Head Tracked.
@@ -42,7 +42,7 @@ If anything looks or sounds wrong, please use Settings → About → Report a pr
 
 【新機能】
 
-・プリセットを足すだけで、ステレオの音源が7.1.4chに広がるようになりました。Settingsでの設定は要りません。
+・「+」の画面にAirPodsタブを追加しました。AirPodsへのマルチチャンネル出力を、ここで切り替えられます。Upmixでステレオの音源を7.1.4chに広げたり、7.1.4 Matrixで各チャンネルへの送り先を自分で決めたりできます。
 ・ライブ会場で聴いているように響くプリセット、Club StageとArena Stageを追加しました。
 ・いま何チャンネルで鳴っているかを、画面の上の数字で確認できます。タップすると表示が切り替わります。
 
@@ -51,7 +51,7 @@ If anything looks or sounds wrong, please use Settings → About → Report a pr
 1. AirPodsをiPhoneに接続します（AirPods 3以降、AirPods Pro、AirPods Max）。
 2. 音楽アプリで曲を再生し、出力先にEffectDeckを選びます。
 3. EffectDeckを開き、右上の「+」を押して、AirPodsに切り替えます。
-4. 7.1.4をタップします。音をもっと広げたいときは、7.1.4 Wideを選びます。
+4. Upmixをタップします。Spatial Audioは自動でオンになります。音をもっと広げたいときは、Upmix Wideを選びます。
 5. EffectDeckを開いたまま、画面の右上から下にスワイプしてコントロールセンターを開きます。
 6. 音量のスライダーを長押しして、右下の「空間オーディオ」をタップします。
 7. 「ヘッドトラッキング」を選びます。

@@ -21,9 +21,24 @@ enum ETSpatialPresets {
 
     static let category = "AirPods Surround"
 
-    static let all: [ETSystemPreset] = [
-        make("7.1.4", wide: false),
-        make("7.1.4 Wide", wide: true),
+    /// 足す画面の AirPods の面に、この順と見出しで並べる。
+    static let groups: [(title: String, presets: [ETSystemPreset])] = [
+        ("Routing", [routing]),
+        ("Upmix", [make("Upmix", wide: false), make("Upmix Wide", wide: true)]),
+        ("Live Stage", stages),
+    ]
+    static let all: [ETSystemPreset] = groups.flatMap(\.presets)
+
+    /// いちばん素の形。L と R をどこへ送るかを Matrix の表で決めるだけで、音は加工しない。
+    /// 左の 5 か所へ L、右の 5 か所へ R、センターへ両方。同じ音が重なって大きくなるので、
+    /// 2ch へ畳んだときに元と同じくらいになるまで全体を下げておく。
+    private static let routing = preset("7.1.4 Matrix", [
+        ["name": "Matrix", "enabled": true, "channel": "A",
+         "parameters": ["mx": "00020406080a11121517191b"]],
+        ["name": "Volume", "enabled": true, "channel": "A", "parameters": ["vl": -11]],
+    ])
+
+    private static let stages: [ETSystemPreset] = [
         stage("Club Stage", stay: 0.35, cross: 0.2, send: [0.5, 0.45, 0.5, 0.4], halls: [
             Hall(time: 1.7, wait: 14, base: 13, spread: 6, damp: 4.5, lowCut: 150, wet: 48),
             Hall(time: 1.9, wait: 34, base: 17, spread: 7, damp: 5, lowCut: 160, wet: 48),

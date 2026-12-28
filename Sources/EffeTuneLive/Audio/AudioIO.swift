@@ -253,6 +253,12 @@ final class AudioIO: ObservableObject {
         // 拡張はいつ繋いでくるか分からないので、起動と同時に待ち受ける。
         _ = ETLinkReceiver.shared.start()
         Preferences.shared.onAudioChange = { [weak self] in self?.rebuild() }
+        // トグルは待たずに効かせる。形が変わらないなら組み直さない（AirPods が無いときなど）。
+        Preferences.shared.onSpatialAudioChange = { [weak self] in
+            guard let self, self.running,
+                  self.wantedPlan(AVAudioSession.sharedInstance()) != self.plan else { return }
+            self.rebuild()
+        }
         // 組み直さずに差し替える。押しっぱなしでも音が切れない。
         Preferences.shared.onSilenceThresholdChange = { [weak self] in
             self?.render?.gate.thresholdLinear =
@@ -308,8 +314,12 @@ final class AudioIO: ObservableObject {
 
     private func wantedPlan(_ session: AVAudioSession) -> ETOutputPlan {
         ETOutputPlan.make(layout: wantedLayout, hardware: session.outputNumberOfChannels,
-                          canSpatialize: Self.canSpatialize(session.currentRoute))
+                          canSpatialize: Self.canSpatialize(session.currentRoute),
+                          choice: Preferences.shared.spatialAudio)
     }
+
+    /// Spatial Audio のトグルに出す値。触っていなければ、鎖が多チャンネルを使っているか。
+    var spatialAudioWanted: Bool { Preferences.shared.spatialAudio ?? (wantedLayout != nil) }
 
     /// いまの出口の様子。記録に出す。
     private var surroundLine: String {
@@ -530,13 +540,17 @@ final class AudioIO: ObservableObject {
             // iOS が空間化しない（2026-12-28 実機、AirPods）。.playback では
             // overrideOutputAudioPort が効かず仮想デバイスから抜けられないので、
             // ほかは .playAndRecord のまま。
-            let spatialRoute = wanted != nil && Self.canSpatialize(session.currentRoute)
+            func goesSpatial() -> Bool {
+                ETOutputPlan.goesSpatial(layout: wanted, canSpatialize: Self.canSpatialize(session.currentRoute),
+                                         choice: prefs.spatialAudio)
+            }
+            let spatialRoute = goesSpatial()
             try setCategory(session, spatial: spatialRoute)
             try session.setPreferredSampleRate(48000)
             try session.setPreferredIOBufferDuration(prefs.latency.bufferDuration)
             try session.setActive(true)
             // 開く前に読んだ経路と違っていたら、種類だけ合わせ直す。
-            if (wanted != nil && Self.canSpatialize(session.currentRoute)) != spatialRoute {
+            if goesSpatial() != spatialRoute {
                 try setCategory(session, spatial: !spatialRoute)
             }
             configureMultichannelOutput(session)
@@ -587,7 +601,8 @@ final class AudioIO: ObservableObject {
 
         let plan = ETOutputPlan.make(layout: wanted, hardware: session.outputNumberOfChannels,
                                      canSpatialize: session.category == .playback
-                                         && Self.canSpatialize(session.currentRoute))
+                                         && Self.canSpatialize(session.currentRoute),
+                                     choice: prefs.spatialAudio)
         // 空間オーディオの出口はレートの変換も iOS が受け持つので、リンクの 48kHz のまま渡す。
         let useSpatial = plan.spatial
         let sr = useSpatial ? ETAudioSessionRules.linkSampleRate

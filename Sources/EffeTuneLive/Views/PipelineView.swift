@@ -1389,6 +1389,7 @@ struct PipelineView: View {
         }
         if let name = text.dropPrefixIfPresent("preset:system:") {
             guard let preset = ETBundledPresets.first(where: { $0.name == name }) else { return nil }
+            if preset.category == ETSpatialPresets.category { Preferences.shared.followChainForSpatialAudio() }
             let items = ETShareLink.parse(preset.json, catalog: ETCatalog)
             return items.isEmpty ? nil : (name, items)
         }

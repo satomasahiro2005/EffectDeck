@@ -46,6 +46,8 @@ struct ETAudioSnapshot: Equatable {
     /// 鎖を回す本数・出す本数と、多チャンネルの出口が足す遅れ（ms）。
     var plan = ETOutputPlan.make(layout: nil, hardware: 2, canSpatialize: false)
     var surroundMs: Double = 0
+    /// Spatial Audio のトグルを人が切ったか。切ったなら、畳んでいることを知らせない。
+    var spatialTurnedOff = false
 
     // ETLinkReceiver（拡張と本体のあいだ）
     /// 再同期で置き直す狙いの値（設定の Extension link）。その瞬間の溜まりではない。
@@ -536,7 +538,7 @@ struct ETIssue: Identifiable {
         }
 
         // 4. サラウンドの鎖を 2ch へ畳んでいる。広がりは聞こえない。
-        if s.running, s.plan.folds {
+        if s.running, s.plan.folds, !s.spatialTurnedOff {
             out.append(ETIssue(
                 id: "surround",
                 tone: .normal,

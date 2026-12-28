@@ -46,6 +46,22 @@ final class Preferences: ObservableObject {
         didSet { save(syncVisualsToAudio, Key.syncVisualsToAudio) }
     }
 
+    /// AirPods へ多チャンネルのまま出すか（足す画面の AirPods の面のトグル）。
+    /// **nil は触っていない。**そのときは鎖に合わせる（ETOutputPlan）。
+    @Published var spatialAudio: Bool? {
+        didSet {
+            guard spatialAudio != oldValue else { return }
+            if let spatialAudio { save(spatialAudio, Key.spatialAudio) } else { defaults.removeObject(forKey: Key.spatialAudio) }
+            onSpatialAudioChange?()
+        }
+    }
+    var onSpatialAudioChange: (() -> Void)?
+
+    /// AirPods 用の鎖を足した。切ってあったら、鎖に合わせる形へ戻す（足したのに広がらないため）。
+    func followChainForSpatialAudio() {
+        if spatialAudio == false { spatialAudio = nil }
+    }
+
     @Published var jsfxCanvasMode: ETJSFXCanvasMode {
         didSet { save(jsfxCanvasMode.rawValue, Key.jsfxCanvasMode) }
     }
@@ -82,6 +98,7 @@ final class Preferences: ObservableObject {
         silenceThresholdDb = PreferencesValues.silenceThreshold(d.object(forKey: Key.silence))
         keepScreenAwake = d.object(forKey: Key.awake) as? Bool ?? false
         syncVisualsToAudio = d.bool(forKey: Key.syncVisualsToAudio)
+        spatialAudio = d.object(forKey: Key.spatialAudio) as? Bool
         // 既定は Adaptive（PreferencesValues.jsfxCanvasMode の注記）。
         jsfxCanvasMode = PreferencesValues.jsfxCanvasMode(d.string(forKey: Key.jsfxCanvasMode))
         let wantsConnection = PreferencesValues.remoteWantsConnection(
@@ -118,6 +135,7 @@ final class Preferences: ObservableObject {
         if keepScreenAwake != awake { keepScreenAwake = awake }
         let sync = d.bool(forKey: Key.syncVisualsToAudio)
         if syncVisualsToAudio != sync { syncVisualsToAudio = sync }
+        spatialAudio = d.object(forKey: Key.spatialAudio) as? Bool
         let canvas = PreferencesValues.jsfxCanvasMode(d.string(forKey: Key.jsfxCanvasMode))
         if jsfxCanvasMode != canvas { jsfxCanvasMode = canvas }
         let connect = PreferencesValues.remoteWantsConnection(
