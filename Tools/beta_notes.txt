@@ -19,7 +19,7 @@ How to use it
 3. Open EffectDeck and tap Turn On next to AirPods Spatial Audio at the top. If it is not there, tap AirPods Spatial Audio below the effects and choose Upmix.
 4. Try the other choices on the same screen while the song plays.
 5. With that screen still open, swipe down from the top right corner to open Control Center.
-6. Touch and hold the volume slider, then tap Spatial Audio at the bottom right.
+6. Tap the volume slider, then tap Spatial Audio at the bottom right.
 7. Tap Head Tracked.
 
 Now turn your head left and right. If the vocals stay where they were, you are all set.
@@ -59,7 +59,7 @@ If anything looks or sounds wrong, please use Settings → About → Report a pr
 3. EffectDeckを開き、上に出る「AirPods Spatial Audio」の「Turn On」をタップします。出ていないときは、エフェクトの下にある「AirPods Spatial Audio」をタップして、Upmixを選びます。
 4. 曲を流したまま、同じ画面でほかのプリセットも選んで聴き比べてみてください。
 5. その画面を開いたまま、右上から下にスワイプしてコントロールセンターを開きます。
-6. 音量のスライダーを長押しして、右下の「空間オーディオ」をタップします。
+6. 音量のスライダーをタップし、右下の「空間オーディオ」をタップします。
 7. 「ヘッドトラッキング」を選びます。
 
 頭を左右に向けても歌が元の場所から聞こえ続ければ、設定は完了です。
