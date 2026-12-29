@@ -348,6 +348,79 @@ ET_CASE(reset_returns_to_1024) {
     rx_free(x);
 }
 
+// ---- 休みから起きる ----
+
+/// 休んでいる間に音が戻り、5ms（240 フレーム）ずつ届く。起きてから hold 回待って読み始めたとき、
+/// 鳴り始めから欠けたフレーム数を返す。鳴り始めたあとに穴があれば落とす。
+static uint64_t lost_after_waking(uint32_t hold) {
+    Rx *x = rx_new();
+    ETLinkJitterSetFloor(&x->j, 3072);          // 空間オーディオの出口（ETSpatialTiming.inputTarget）
+    static const float zeros[480] = {0};
+    for (int i = 0; i < 40; i++) {
+        ETLinkRingWrite(x->ring, RING, x->w, (const uint8_t *)zeros, 480);
+        x->w += 480;
+        x->next += 480;
+        CHECK(ETLinkJitterDiscardSilence(&x->j, x->ring, RING, x->w, &x->r));
+        CHECK_EQ(x->r, x->w);
+    }
+    // 前の半分は無音、後ろの半分から鳴り始める。
+    ETLinkRingWrite(x->ring, RING, x->w, (const uint8_t *)zeros, 240);
+    x->w += 240;
+    x->next += 240;
+    const uint64_t onset = x->next;
+    rx_feed(x, 120);
+    CHECK(!ETLinkJitterDiscardSilence(&x->j, x->ring, RING, x->w, &x->r));
+    CHECK_EQ(x->r, onset);
+
+    for (uint32_t i = 0; i < hold; i++) rx_feed(x, 240);
+    uint64_t at = 0;
+    for (int i = 0; i < 400; i++) {
+        rx_feed(x, 240);
+        rx_read(x, 240, true, 96000 + (uint64_t)i * 240, NULL);
+        for (int k = 0; k < 480; k++) {
+            if (at == 0) {
+                if (x->out[k] == 0.0f) continue;
+                at = (uint64_t)(x->out[k] - 1.0f);
+            }
+            CHECK_FEQ(x->out[k], value_of(at));
+            at++;
+        }
+    }
+    CHECK(at != 0);
+    CHECK_EQ(starves(x), 0);
+    const uint64_t lost = atomic_load(&x->j.trimFrames);
+    rx_free(x);
+    return lost;
+}
+
+/// 起きてすぐ読めば、鳴り始めから 1 フレームも欠けず、穴も空かない。
+ET_CASE(waking_keeps_the_first_sound) {
+    CHECK_EQ(lost_after_waking(0), 0);
+    CHECK_EQ(lost_after_waking(4), 0);
+}
+
+/// 作り直したときと同じだけ（1.2 秒）待つと、そのぶん欠ける。休みから起きるときに待たない理由。
+ET_CASE(waiting_after_waking_loses_sound) {
+    CHECK(lost_after_waking(240) > 48000);
+}
+
+/// 休んだまま何も届かなくても読めて、枯れには数えない。
+ET_CASE(discard_on_an_empty_ring) {
+    Rx *x = rx_new();
+    CHECK(ETLinkJitterDiscardSilence(&x->j, x->ring, RING, x->w, &x->r));
+    CHECK_EQ(x->r, 0);
+    CHECK(refilling(x));
+    CHECK_EQ(rx_read(x, 240, false, 0, NULL), 0);
+    CHECK_EQ(starves(x), 0);
+    // 左右の組は崩さない。右だけが鳴っていても、左から読む。
+    float pair[4] = {0.0f, 0.0f, 0.0f, 0.5f};
+    ETLinkRingWrite(x->ring, RING, x->w, (const uint8_t *)pair, 4);
+    x->w += 4;
+    CHECK(!ETLinkJitterDiscardSilence(&x->j, x->ring, RING, x->w, &x->r));
+    CHECK_EQ(x->r, 2);
+    rx_free(x);
+}
+
 int main(int argc, char **argv) {
     static const et_case cases[] = {
         ET_ENTRY(first_read_anchors_target_behind),
@@ -364,6 +437,9 @@ int main(int argc, char **argv) {
         ET_ENTRY(fallback_after_three_starves_within_5s),
         ET_ENTRY(no_fallback_when_starves_spread),
         ET_ENTRY(reset_returns_to_1024),
+        ET_ENTRY(waking_keeps_the_first_sound),
+        ET_ENTRY(waiting_after_waking_loses_sound),
+        ET_ENTRY(discard_on_an_empty_ring),
     };
     return et_run(argc, argv, cases, ET_COUNT(cases));
 }

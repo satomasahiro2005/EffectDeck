@@ -217,3 +217,16 @@ uint32_t ETLinkJitterRead(ETLinkJitter *j, const float *ring, uint64_t ringSampl
     *ioR = r + got;
     return got / 2;
 }
+
+bool ETLinkJitterDiscardSilence(ETLinkJitter *j, const float *ring, uint64_t ringSamples,
+                                uint64_t w, uint64_t *ioR) {
+    if (!j || !ring || ringSamples == 0 || !ioR) return true;
+    uint64_t r = *ioR;
+    if (w > r + ringSamples) r = w - ringSamples;
+    while (r < w && ring[r % ringSamples] == 0.0f) r++;
+    const bool silent = r >= w;
+    *ioR = r & ~1ull;   // 左右の組を崩さない
+    atomic_store_explicit(&j->refillWaits, 0, memory_order_relaxed);
+    atomic_store_explicit(&j->refilling, true, memory_order_release);
+    return silent;
+}

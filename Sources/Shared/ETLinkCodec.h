@@ -145,4 +145,11 @@ uint32_t ETLinkJitterRead(ETLinkJitter *j, const float *ring, uint64_t ringSampl
                           uint64_t w, uint64_t *r, float *out, uint32_t frames,
                           bool hasPeer, uint64_t receivedFrames, ETLinkStarve *starve);
 
+/// 読まずに休んでいる間、溜まった無音を捨てる。全部 0 なら true。0 でない音が混じっていれば false で、
+/// *r はその鳴り始めへ進む。
+/// どちらでも、次に読むときは狙いの量まで溜め直してから出す。空にした所から届くそばから読むと、
+/// 鳴り始めてすぐ枯れて穴が空く。
+bool ETLinkJitterDiscardSilence(ETLinkJitter *j, const float *ring, uint64_t ringSamples,
+                                uint64_t w, uint64_t *r);
+
 #endif /* ETLinkCodec_h */

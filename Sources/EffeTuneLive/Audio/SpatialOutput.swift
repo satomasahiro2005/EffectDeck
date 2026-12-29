@@ -42,19 +42,11 @@ final class ETSpatialOutput: @unchecked Sendable {
         var error = ""
     }
 
-    static let chunk = 240                  // 鎖を回す単位。48kHz で 5ms
-    /// iOS へ 1 回に渡す長さ（chunk の数）。iOS は受け取ったものを 8 個ほどしか再生待ちに
-    /// 並べないので、5ms だと 40ms 分しか溜まらず、補充が少し遅れるだけで途切れる。20ms。
-    private static let blockChunks = 4
-    /// outputLatency（AirPods で 163ms）に足す量。iOS は始動のたびに、内部の遅れを実際の
-    /// 63ms（ヘッドトラッキング）と見るか、控えの 163ms と見るかが変わり、アプリからは
-    /// 読めない。60ms だと悪いほうで再生待ちが 40ms まで減って途切れた。
-    private static let margin = 0.14
-    /// 受信の輪に溜めておく量（フレーム、48kHz で 64ms）。時計で引くので受信の刻みと揃わず、
-    /// 平均の溜まりが 1300〜1600 だと 7〜17 秒ごとに枯れた。
-    static let inputTarget: UInt32 = 3072
+    static let chunk = ETSpatialTiming.chunk
+    static let inputTarget = ETSpatialTiming.inputTarget
     /// EffectDeck が足す遅れ（ms）。出力そのものの遅れは入れない（Total delay の数え方）。
-    static let addedMs = margin * 1000 + Double(blockChunks) * 5
+    static let addedMs = ETSpatialTiming.added * 1000
+    private static let blockChunks = ETSpatialTiming.blockChunks
 
     let layout: ETSurroundLayout
     private let channels: Int
@@ -88,19 +80,17 @@ final class ETSpatialOutput: @unchecked Sendable {
     /// 引く量が乱れて受信の輪が枯れたり溢れたりする。
     private var smooth = 0.0
     private var offSince = 0.0
-    /// 作り直した直後は、ここまで鳴らし始めない。止めてすぐ始めると、iOS が AirPods の
-    /// 遅れをまだ読めておらず、控えの長い値で組む（すぐ始めた 7 回のうち 4 回）。
+    /// ここまで鳴らし始めない（ETSpatialTiming.holdUntil）。
     private var holdUntil = 0.0
-    private static let settle = 1.2
 
-    /// 無音がこれだけ続いたら立体化を止める（秒）。曲の間の無音では止めない長さ。
+    /// 無音が続いたら立体化を止める（ETSpatialTiming.restAfter）。
     ///
     /// 止めないと、曲を止めて放っておいても iOS が 12ch の立体化と頭の追従を続け、iPhone と
     /// AirPods の電池を使う。**出口ごと無くしてはいけない。**何も鳴らしていないアプリは背景で
     /// 止められ、拡張から音が届かなくなる（docs/battery-log.md「直さなかったもの」）。そこで、
     /// 休んでいる間は立体化しない無音（SilentOutput）だけを鳴らし、音が届いたら受信の側に起こしてもらう。
-    private static let restAfter = 10.0
     private let sound = DispatchSemaphore(value: 0)
+    private let mustRun = OSAllocatedUnfairLock(initialState: false)
     private var keeper: SilentOutput?
     /// 起きた直後、立体化した音が鳴り始めるまで残しておく無音。
     private var leaving: SilentOutput?
@@ -186,12 +176,19 @@ final class ETSpatialOutput: @unchecked Sendable {
         }
         poll.resume()
         latencyTimer = poll
-        fresh()
+        fresh(waking: false)
         let loop = ETRealtimeLoop(period: Double(Self.chunk) / sampleRate, computation: 0.003) {
             [weak self] in self?.pump() ?? false
         }
         self.loop = loop
         loop.start(name: "ai.nemut.effetune.spatial")
+    }
+
+    /// 入力が無音のままでも鳴るもの（SFZ の試し弾きなど）があるか。ある間は休まず、休んでいれば起きる。
+    /// 音が届いて起きるのと違い、受信の側からは分からない。
+    func setMustRun(_ on: Bool) {
+        mustRun.withLock { $0 = on }
+        if on { sound.signal() }
     }
 
     /// 戻ったあとは render を呼ばない（鎖を畳む前に呼ぶ）。
@@ -221,7 +218,7 @@ final class ETSpatialOutput: @unchecked Sendable {
         Self.lastStop.withLock { $0 = now }
     }
 
-    private func fresh() {
+    private func fresh(waking: Bool) {
         renderer = AVSampleBufferAudioRenderer()
         renderer.allowedAudioSpatializationFormats = .monoStereoAndMultichannel
         clock = AVSampleBufferRenderSynchronizer()
@@ -237,12 +234,12 @@ final class ETSpatialOutput: @unchecked Sendable {
         report = Report(channels: channels)
         clockSince = ProcessInfo.processInfo.systemUptime
         report.at = clockSince
-        holdUntil = Self.lastStop.withLock { $0 } + Self.settle
+        holdUntil = ETSpatialTiming.holdUntil(lastStop: Self.lastStop.withLock { $0 }, waking: waking)
     }
 
     private func restart(_ why: String) {
         halt()
-        fresh()
+        fresh(waking: false)
         stats.withLock { $0.restarts += 1; $0.lastRestart = why }
         log.notice("feed restarted: \(why, privacy: .public)")
     }
@@ -266,8 +263,9 @@ final class ETSpatialOutput: @unchecked Sendable {
     /// 休んでいる間の 1 回。0.1 秒ごとに、溜まった無音を捨てて無音を継ぎ足す。
     /// 音が届くと、待っている途中で起こされる。
     private func rest(_ silence: SilentOutput, now: Double) -> Bool {
-        if !ETLinkReceiver.shared.discardSilence() || ETPreviewTone_Active(sampleRate) != 0 {
-            fresh()
+        if !ETLinkReceiver.shared.discardSilence() || ETPreviewTone_Active(sampleRate) != 0
+            || mustRun.withLock({ $0 }) {
+            fresh(waking: true)
             keeper = nil
             leaving = silence
             quiet = false
@@ -315,7 +313,7 @@ final class ETSpatialOutput: @unchecked Sendable {
         }
         if !started, now < holdUntil { return true }
 
-        let target = latency.withLock { $0 } + Self.margin
+        let target = latency.withLock { $0 } + ETSpatialTiming.margin
         if started { report.leadMin = min(report.leadMin, Double(queued) / sampleRate - clockSeen) }
 
         // ふだんは 1 回に 1 つ（5ms）だけ作る。計算が 1 か所に固まらない。
@@ -352,7 +350,7 @@ final class ETSpatialOutput: @unchecked Sendable {
             quietSince = 0
         } else if quietSince == 0 {
             quietSince = now
-        } else if started, now - quietSince > Self.restAfter {
+        } else if started, now - quietSince > ETSpatialTiming.restAfter, !mustRun.withLock({ $0 }) {
             beginRest()
         }
         return true

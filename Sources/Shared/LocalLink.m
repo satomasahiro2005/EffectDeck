@@ -1141,12 +1141,9 @@ static void ETLinkReceiverTakeChunk(void *ctx, const uint8_t *payload, uint32_t 
 - (BOOL)discardSilence {
     uint64_t w = atomic_load_explicit(&_w, memory_order_acquire);
     uint64_t r = _r;
-    if (w > r + ET_LINK_RECV_RING_SAMPLES) r = w - ET_LINK_RECV_RING_SAMPLES;
-    for (; r < w; r++) {
-        if (_ring[r % ET_LINK_RECV_RING_SAMPLES] != 0.0f) return NO;
-    }
-    _r = w;
-    return YES;
+    const bool silent = ETLinkJitterDiscardSilence(&gJitter, _ring, ET_LINK_RECV_RING_SAMPLES, w, &r);
+    _r = r;
+    return silent;
 }
 
 - (uint32_t)readInterleaved:(float *)out frames:(uint32_t)frames {
