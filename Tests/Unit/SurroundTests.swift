@@ -353,7 +353,7 @@ final class SurroundTests: XCTestCase {
     /// AirPods Spatial Audio の行。選んだ名前と、入れてあるのに聞こえないわけを出す。
     func testSurroundRowText() {
         func row(_ pick: ETSurroundPick?, _ layout: ETSurroundLayout? = nil, on: Bool = true,
-                 _ state: ETSpatialState = .on) -> String {
+                 state: ETSpatialState = .on) -> String {
             let ok = state != .away
             return ETSurroundRowText(pick: pick, isOn: on,
                                      plan: ETOutputPlan.make(layout: layout, hardware: 2, canSpatialize: ok,
@@ -366,16 +366,16 @@ final class SurroundTests: XCTestCase {
         XCTAssertEqual(row(.user("Live/My Stage")), "My Stage")
         // 切ってあっても、選んだ名前は残す。
         XCTAssertEqual(row(arena, on: false), "Arena Stage")
-        XCTAssertEqual(row(arena, on: false, .off), "Arena Stage", "ステレオで出している間は言わない")
-        XCTAssertEqual(row(arena, on: false, .away), "Arena Stage")
+        XCTAssertEqual(row(arena, on: false, state: .off), "Arena Stage", "ステレオで出している間は言わない")
+        XCTAssertEqual(row(arena, on: false, state: .away), "Arena Stage")
         // どこで戻すか・何が足りないか。
-        XCTAssertEqual(row(arena, .off), "Arena Stage · Off in Control Center")
-        XCTAssertEqual(row(arena, .away), "Arena Stage · AirPods not connected")
+        XCTAssertEqual(row(arena, state: .off), "Arena Stage · Off in Control Center")
+        XCTAssertEqual(row(arena, state: .away), "Arena Stage · AirPods not connected")
         // 鎖が自分で広げているときは、そちらが鳴っている。
         XCTAssertEqual(row(arena, .height714), "From Chain · 7.1.4")
-        XCTAssertEqual(row(arena, .height714, .off), "From Chain · 7.1.4 · Off in Control Center")
+        XCTAssertEqual(row(arena, .height714, state: .off), "From Chain · 7.1.4 · Off in Control Center")
         XCTAssertEqual(row(arena, .height714, on: false), "From Chain · 7.1.4")
-        XCTAssertEqual(row(arena, .height714, .away), "Arena Stage · AirPods not connected")
+        XCTAssertEqual(row(arena, .height714, state: .away), "Arena Stage · AirPods not connected")
     }
 
     func testDelayCountsTheSurroundFeed() {
