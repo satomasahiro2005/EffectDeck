@@ -76,10 +76,9 @@ struct SurroundView: View {
 
     private var hint: String? {
         switch state {
-        case .off where oc.surroundOn || plan.chainLayout != nil:
-            return "Turn on Spatial Audio in Control Center while this screen is open"
+        case .off: return "Turn on Spatial Audio in Control Center while this screen is open"
         case .away: return "Connect AirPods to hear it"
-        default: return nil
+        case .on: return nil
         }
     }
 

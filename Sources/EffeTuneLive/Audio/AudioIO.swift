@@ -326,6 +326,12 @@ final class AudioIO: ObservableObject {
         !background && (spatialScreenOpen || covered && plan.spatial)
     }
 
+    /// 何も選んでいなくても、画面を開けばコントロールセンターで入れられるようにするための並び。
+    /// 前の 2 本にだけ音を入れるので、切ってある間はステレオのまま聞こえる。入ったらステレオの口へ戻る。
+    private func unlockingLayout(_ route: AVAudioSessionRouteDescription) -> ETSurroundLayout? {
+        spatialScreenOpen && route.outputs.first?.isSpatialAudioEnabled == false ? .height714 : nil
+    }
+
     /// AirPods Spatial Audio の画面を開いた・閉じた（SurroundView）。
     func setSpatialScreen(open: Bool) {
         guard spatialScreenOpen != open else { return }
@@ -346,7 +352,7 @@ final class AudioIO: ObservableObject {
     private func wantedPlan(_ session: AVAudioSession, from old: ETOutputPlan, running: Bool) -> ETOutputPlan {
         let route = session.currentRoute, remote = RemoteMirror.shared.isRemote
         let spread = remote ? (old.spreads ? old.layout : nil)
-            : canSpatialize(route) ? OutputCorrection.shared.surroundLayout : nil
+            : canSpatialize(route) ? OutputCorrection.shared.surroundLayout ?? unlockingLayout(route) : nil
         let kept = running && spread == nil ? old.chainLayout : nil
         let layout = remote ? old.chainLayout
             : ETSurround.layout(of: EffeTuneDSP.shared.chain, current: kept) {
