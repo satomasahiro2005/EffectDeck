@@ -306,7 +306,7 @@ final class SiteShots: XCTestCase {
         app2.launchArguments = ["-ETWidth", "0", "-ETMock", "1", "-ETMockMode", "music", "-ETSeed", "vinyl", "-ETCollapsed", "1"]
         app2.launch()
         Thread.sleep(forTimeInterval: 7)
-        bringUp(app2, "output-row", to: 0.6)
+        bringUp(app2, "Output Correction", to: 0.6)
         snap("g-correction-14", app2)
     }
 

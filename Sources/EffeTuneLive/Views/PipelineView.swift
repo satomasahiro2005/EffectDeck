@@ -69,6 +69,8 @@ struct PipelineView: View {
         /// Presets のシートを開かせると、行を押しただけで鎖ごと読み込まれてしまうので分けた。
         /// 紐付けがまだ無いときの入口は Presets の Output Correction の行（同じ中身を押して進む形で出す）。
         case outputCorrection
+        /// AirPods Surround のプリセットを選ぶシート（鎖の下の行から。SurroundView.swift）。
+        case surround
         var id: String { rawValue }
     }
 
@@ -132,7 +134,9 @@ struct PipelineView: View {
     /// 出力先がまだ落ち着いていなければ「None」（シートの行と同じ None）。
     /// **OutputCorrection を丸ごと観測しない。**この画面は大きいので、行の字に要る値だけを写す
     /// （io と同じやり方）。入切は行が自分で観測する。
-    @State private var output = ETOutputRowText()
+    @State private var correctionDetail = "None"
+    /// AirPods Surround の行。AirPods をつないだことが無ければ nil で、行ごと出さない。
+    @State private var surroundRow: ETSurroundRowText?
     /// AirPods を初めてつないだときの案内を出すか。
     @State private var offersSurround = false
 
@@ -334,7 +338,9 @@ struct PipelineView: View {
             case .remote:
                 RemotePanelView()
             case .outputCorrection:
-                OutputView(isRemote: isRemote)
+                OutputCorrectionView(isRemote: isRemote)
+            case .surround:
+                SurroundView()
             // ConnectBanner の Help から。Settings 側は自分の NavigationStack で押す。
             case .tips:
                 NavigationStack {
@@ -458,21 +464,26 @@ struct PipelineView: View {
         .onReceive(io.$processingRate) { processingRate = $0 }
         .onReceive(io.$restartNeeded) { restartNeeded = $0 }
         // @Published の publisher は書き換わる前に新しい値を流すので、oc の側は読まず流れてきた値で組む。
-        .onReceive(OutputCorrection.shared.$device
-            .combineLatest(OutputCorrection.shared.$bindings, OutputCorrection.shared.$isOn,
-                           OutputCorrection.shared.$surround)
-            .combineLatest(io.$plan, OutputCorrection.shared.$known)) { parts, plan, known in
-            let (device, bindings, isOn, style) = parts
+        .onReceive(OutputCorrection.shared.$device.combineLatest(OutputCorrection.shared.$bindings)) { device, bindings in
+            // 出力先の名前はいまの出力先のもの（紐付けに残っているのは最後に見た名前）。
             let preset = device.flatMap { d in bindings.first(where: { $0.key == d.key })?.preset }
-                .map(ETUserPresetName.leaf)
-            let next = ETOutputRowText(device: device, plan: plan, style: style?.name,
-                                       correction: isOn ? preset : nil,
-                                       canSurround: known.contains { $0.canSurround && $0.device.key == device?.key })
-            if output != next { output = next }
+                .map(ETUserPresetName.leaf) ?? "None"
+            let next = device.map { "\(preset) · \($0.name)" } ?? preset
+            if correctionDetail != next { correctionDetail = next }
+        }
+        .onReceive(OutputCorrection.shared.$surround
+            .combineLatest(OutputCorrection.shared.$known, OutputCorrection.shared.$device, io.$plan)) {
+            pick, known, device, plan in
+            // 絵はいまの AirPods のもの。外れている間は、つないだことのあるもの。
+            let pods = known.filter(\.canSurround).map(\.device)
+            let next = (pods.first { $0.key == device?.key } ?? pods.first).map {
+                ETSurroundRowText(pick: pick, plan: plan, symbol: ETOutputDevice.symbol(for: $0, canSurround: true))
+            }
+            if surroundRow != next { surroundRow = next }
         }
         .onReceive(io.$canSurround
-            .combineLatest(OutputCorrection.shared.$surroundOffered, OutputCorrection.shared.$surround, io.$plan)) {
-            let next = $0 && !$1 && $2 == nil && $3.chainLayout == nil
+            .combineLatest(OutputCorrection.shared.$surroundOffered, OutputCorrection.shared.$surroundOn, io.$plan)) {
+            let next = $0 && !$1 && !$2 && $3.chainLayout == nil
             if offersSurround != next { offersSurround = next }
         }
         // 並べ方を切り替える。片付けは前の並べ方が出ているうちに済ませる。
@@ -575,6 +586,7 @@ struct PipelineView: View {
         NavigationSplitView(columnVisibility: $columns) {
             ChainMinimap(items: minimapItems(visible), dsp: dsp, viewport: viewport,
                          correction: isRemote ? nil : Self.correctionRowID,
+                         showsSurround: surroundRow != nil,
                          move: { move($0, to: $1) },
                          insert: { _ = addDropped($0, to: $1) },
                          focusCard: { focusedCard = $0 })
@@ -1065,11 +1077,11 @@ struct PipelineView: View {
                     .padding(.bottom, 8)
             }
 
-            // 入れたらそのまま出力先の画面を開く。広げ方を聴き比べられるように。
+            // 入れたらそのまま一覧を開く。鳴らしながら聴き比べられるように。
             if offersSurround && hasPeer && !isRemote {
-                SurroundBanner(device: output.name, symbol: output.symbol, turnOn: {
-                    OutputCorrection.shared.setSurround(.upmix)
-                    presentSheet(.outputCorrection)
+                SurroundBanner(symbol: surroundRow?.symbol ?? "airpods.pro", turnOn: {
+                    OutputCorrection.shared.setSurroundOn(true)
+                    presentSheet(.surround)
                 }, close: { OutputCorrection.shared.dismissSurroundOffer() })
                     .padding(.horizontal, 14)
                     .padding(.top, 4)
@@ -1234,7 +1246,15 @@ struct PipelineView: View {
                     if visible.last?.block != .bottom {
                         ETGroupRule()
                     }
-                    OutputRow(output: output) { presentSheet(.outputCorrection) }
+                    // 音の通る順。AirPods で広げてから、出力先の補正を掛ける。
+                    if let surroundRow {
+                        SurroundRow(oc: OutputCorrection.shared, text: surroundRow,
+                                    open: { presentSheet(.surround) })
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 5)
+                    }
+                    OutputCorrectionRow(oc: OutputCorrection.shared, detail: correctionDetail,
+                                        open: { presentSheet(.outputCorrection) })
                         .padding(.horizontal, 14)
                         .padding(.vertical, 5)
                 }
@@ -1410,7 +1430,7 @@ struct PipelineView: View {
             return items.isEmpty ? nil : (name, items)
         }
         if let name = text.dropPrefixIfPresent("preset:system:") {
-            guard let preset = ETSystemPresets.first(where: { $0.name == name }) else { return nil }
+            guard let preset = ETBundledPresets.first(where: { $0.name == name }) else { return nil }
             let items = ETShareLink.parse(preset.json, catalog: ETCatalog)
             return items.isEmpty ? nil : (name, items)
         }
@@ -2670,6 +2690,118 @@ private struct EmptyChainRow: View {
             .padding(.top, 2)
         }
         .frame(maxWidth: .infinity)
+    }
+}
+
+/// 鎖の下の 1 行（AirPods Surround と出力補正）。**エフェクトのカードの頭と同じ形にする**（左に電源、名前と小さい行、右端に印）。
+/// 前は札の枠・iOS のスイッチ・開閉の 3 つの作法が 1 行に混ざり、大事な「どの出力先にどの補正か」が
+/// 小さな灰色の字だった。鎖の札の仲間に見えるように、電源・字の大きさ・間隔・切のときの沈み方を
+/// EffectCardView の頭（header）に揃える。
+///
+/// **高さも頭と同じにする。**前は縦の余白を名前のボタンの中にだけ入れていたので、行の高さが
+/// 「34pt の印 + 20」で決まり、「44pt の電源 + 20」の頭より 10pt 低かった。余白は頭と同じく
+/// 行（HStack）の外側に付け、行ぜんぶを押し所にする（頭の onTapGesture と同じ作り）。
+///
+/// 鎖の項目ではないので、掴めず、消せず、中身もここでは変えない。電源以外のどこを押しても出力補正のシートを開く。
+/// 紐付けが無くても出す（小さい行が None）。
+private struct OutputLayerRow: View {
+    let title: String
+    let detail: String
+    let isOn: Bool
+    let setOn: (Bool) -> Void
+    /// 掛かっているか。掛かっていなければ、バイパスしたエフェクトのカードと同じだけ沈める。
+    let isLive: Bool
+    /// 右端の印の手前に置く絵。
+    var symbol: String?
+    let open: () -> Void
+    /// 大きい文字サイズでだけ、名前と要約の折り返しを許す。
+    @Environment(\.dynamicTypeSize) private var typeSize
+    /// コントラストを上げる設定のとき、切のときの薄さを弱める。
+    @Environment(\.colorSchemeContrast) private var contrast
+
+    var body: some View {
+        Card {
+            // 値はすべて EffectCardView.header の写し（間隔 6・字 16/11・行間 1・Spacer 4・
+            // 余白 左 2 / 右 4 / 上下 10）。片方だけ変えると、並んだ札で電源と名前の位置がずれる。
+            HStack(spacing: 6) {
+                // エフェクトのカードと同じ電源。切ると補正が外れる（出力先ごとではなく層ぜんぶ）。
+                Toggle(title, isOn: Binding(get: { isOn }, set: { setOn($0) }))
+                    .toggleStyle(.power)
+                    .labelsHidden()
+                    .accessibilityLabel(title)
+
+                VStack(alignment: .leading, spacing: 1) {
+                    // **大きい字は何の札か、小さい行が中身。**エフェクトのカードは名前（RS Reverb）が大きく、
+                    // 種別が小さい。ここも札の名前（Output Correction）を大きく出し、何を掛けているか
+                    // （プリセット名）とどの出力先かを小さい行に「 · 」でつなぐ（Section の札と同じ組み立て）。
+                    // 線の上に見出しは置かない（PipelineView の呼び出し側の頭を参照）。
+                    Text(title)
+                        .etFont(size: 16, weight: .semibold)
+                        .lineLimit(typeSize.isAccessibilitySize ? 3 : 1)
+                        .minimumScaleFactor(typeSize.isAccessibilitySize ? 1 : 0.8)
+                    // 絵は付けない。カードのこの行は字だけなので、絵があると高さと字の頭がずれる。
+                    Text(detail)
+                        .etFont(size: 11)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(typeSize.isAccessibilitySize ? 3 : 1)
+                }
+                // 名前と小さい行を 1 つのボタンとして読ませる。押したときの動きは下の onTapGesture と同じ。
+                .accessibilityElement(children: .combine)
+                .accessibilityAddTraits(.isButton)
+                .accessibilityAction { open() }
+
+                Spacer(minLength: 4)
+
+                if let symbol {
+                    Image(systemName: symbol)
+                        .etFont(size: 17)
+                        .foregroundStyle(.secondary)
+                        .accessibilityHidden(true)
+                }
+
+                // カードの ⋯ と同じ位置・大きさ（34pt）。**灰色にしない。**カードの開閉の印は
+                // 畳んでいる間、灰色の右向きの山形なので、同じ色だと「開くと中身が出る」と読める。
+                // こちらは別の画面へ進む印。
+                Image(systemName: "chevron.right")
+                    .etFont(size: 15, weight: .semibold)
+                    .foregroundStyle(.tint)
+                    .frame(width: 34, height: 34)
+                    .accessibilityHidden(true)
+            }
+            .padding(.leading, 2)
+            .padding(.trailing, 4)
+            .padding(.vertical, 10)
+            // 電源の外は全部、シートを開く押し所。電源は中のボタンが先に受けるので、ここへは来ない
+            // （カードの頭の電源と開閉が同じ関係で共存している）。
+            .contentShape(Rectangle())
+            .onTapGesture(perform: open)
+        }
+        .opacity(isLive ? 1 : (contrast == .increased ? 0.8 : 0.55))
+    }
+}
+
+/// 出力補正の行。入切は行が自分で観測し、小さい行の字だけを受け取る（この画面を丸ごと描き直させない）。
+private struct OutputCorrectionRow: View {
+    @ObservedObject var oc: OutputCorrection
+    /// 「プリセット名 · 出力先」（PipelineView.correctionDetail）。
+    let detail: String
+    let open: () -> Void
+
+    var body: some View {
+        OutputLayerRow(title: "Output Correction", detail: detail, isOn: oc.isOn, setOn: { oc.setOn($0) },
+                       isLive: oc.isOn, open: open)
+    }
+}
+
+/// AirPods Surround の行。AirPods が外れている間も残し、沈めて出す（選び直しておける）。
+private struct SurroundRow: View {
+    @ObservedObject var oc: OutputCorrection
+    let text: ETSurroundRowText
+    let open: () -> Void
+
+    var body: some View {
+        OutputLayerRow(title: "AirPods Surround", detail: text.detail, isOn: oc.surroundOn,
+                       setOn: { oc.setSurroundOn($0) }, isLive: text.isLive, symbol: text.symbol, open: open)
     }
 }
 

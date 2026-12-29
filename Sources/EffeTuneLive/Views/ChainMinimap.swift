@@ -50,6 +50,8 @@ struct ChainMinimap: View {
     let viewport: ETChainViewport
     /// 右の出力補正の行の身元。nilなら出さない（PCの鎖を編集している間。右も出していない）。
     let correction: UUID?
+    /// AirPods Surround の行も出すか（右と同じ）。
+    let showsSurround: Bool
     /// 画面の行番号で動かす。ListのonMoveと同じ数え方。
     let move: (IndexSet, Int) -> Void
     /// ピッカーから運ばれた文字列と、落とした先（鎖の添字）。
@@ -94,7 +96,11 @@ struct ChainMinimap: View {
                 }
                 // **ForEachの外に置く。**onMove・onInsertの数え方に入れない（動かせず、ここへは落とせない）。
                 if let correction {
-                    ETMinimapCorrectionRow(id: correction, viewport: viewport, insert: insert)
+                    // 右では 1 つのまとまりなので、どちらを押しても同じ所へ飛ぶ。
+                    if showsSurround {
+                        ETMinimapLayerRow(layer: .surround, id: correction, viewport: viewport, insert: insert)
+                    }
+                    ETMinimapLayerRow(layer: .correction, id: correction, viewport: viewport, insert: insert)
                         .id(ETMinimapID(id: correction))
                 }
                 ETMinimapTail(height: tail, insert: insert)
@@ -290,37 +296,43 @@ private struct ETMinimapTail: View {
     }
 }
 
-/// 出力先の行。電源の所に出力先の絵、名前の所に出力先の名前（右の OutputRow と同じもの）。
+/// AirPods Surround と出力補正の行。エフェクトの行と同じ形（電源と名前）。電源は右の行の電源と同じもの。
 /// 押すと右の出力補正の行へ飛ぶ（エフェクトの行と同じ。シートは右の行から開く）。
 /// 落としたものは鎖の末尾へ（右の出力補正の行と同じ。補正の中身には入れない）。
-private struct ETMinimapCorrectionRow: View {
+private struct ETMinimapLayerRow: View {
+    enum Layer { case surround, correction }
+    let layer: Layer
     let id: UUID
     let viewport: ETChainViewport
     let insert: (String, ETChainEditing.AddTarget) -> Void
 
     @ObservedObject private var oc = OutputCorrection.shared
     @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.colorSchemeContrast) private var contrast
+
+    private var title: String { layer == .surround ? "AirPods Surround" : "Output Correction" }
+    private var isOn: Bool { layer == .surround ? oc.surroundOn : oc.isOn }
 
     var body: some View {
         HStack(spacing: 2) {
-            Image(systemName: oc.device.map { ETOutputDevice.symbol(for: $0, canSurround: oc.canSurround($0.key)) }
-                ?? "headphones")
-                .etFont(size: 15)
-                .foregroundStyle(.tint)
-                .frame(width: ETMetrics.hitTarget, height: ETMinimapRow.height)
-                .accessibilityHidden(true)
+            Toggle(title, isOn: Binding(get: { isOn },
+                                        set: { layer == .surround ? oc.setSurroundOn($0) : oc.setOn($0) }))
+                .toggleStyle(.power)
+                .labelsHidden()
+                .accessibilityLabel(title)
+                // 隣の行へ飛ぶボタンと名前が同じになる。声で呼ぶ名前は電源だけ別にする。
+                .accessibilityInputLabels([title + " power"])
 
             Button {
                 viewport.request(id)
             } label: {
-                Text(oc.device?.name ?? "Output")
+                Text(title)
                     .etFont(size: 15)
                     .foregroundStyle(.primary)
                     .lineLimit(typeSize.isAccessibilitySize ? 2 : 1)
                     .frame(maxWidth: .infinity, minHeight: ETMinimapRow.height, alignment: .leading)
                     .contentShape(.rect)
             }
-            .accessibilityIdentifier("output-row-mini")
         }
         // 値はETMinimapRowの写し（字下げなしの行）。
         .padding(.leading, 6)
@@ -328,6 +340,7 @@ private struct ETMinimapCorrectionRow: View {
         // ETMinimapRow と同じ。アクセシビリティサイズだけ折り返した行どうしに余白を足す。
         .padding(.vertical, typeSize.isAccessibilitySize ? 6 : 0)
         .frame(minHeight: ETMinimapRow.height)
+        .opacity(isOn ? 1 : (contrast == .increased ? 0.8 : 0.55))
         .contentShape(.rect)
         .dropDestination(for: String.self) { items, _ in
             guard let type = items.first else { return false }

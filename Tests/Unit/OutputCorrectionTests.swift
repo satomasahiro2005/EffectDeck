@@ -232,26 +232,52 @@ final class OutputCorrectionTests: XCTestCase {
         XCTAssertFalse(core.isOn)
     }
 
-    /// 広げ方は出力先ごと。補正の紐付けとは別に持つ。
-    func testSurroundIsKeptPerDevice() {
+    /// AirPods Surround は出力先ごとではなく 1 つ。切っても選んだものは残る。
+    func testSurroundPickRoundTrip() {
         let s = ETMemoryStorage()
         let core = ETOutputCorrectionStoreCore(storage: s)
-        XCTAssertNil(core.surround(for: dev.key))
-        core.setSurround(nil, for: dev.key)
+        XCTAssertFalse(core.surroundOn)
+        XCTAssertNil(core.surround)
+        core.setSurround(nil, on: false)
         XCTAssertEqual(s.writes, 0)
-        core.setSurround("arena", for: dev.key)
-        core.setSurround("arena", for: dev.key)
-        XCTAssertEqual(s.writes, 1)
-        core.setSurround("upmix", for: "bluetooth:BB")
-        core.bind(speaker, preset: "P")
+        core.setSurround(.system("Arena Stage"), on: true)
+        let w = s.writes
+        core.setSurround(.system("Arena Stage"), on: true)
+        XCTAssertEqual(s.writes, w)
+        core.setSurround(.user("Live/My Stage"), on: false)
         let again = ETOutputCorrectionStoreCore(storage: s)
-        XCTAssertEqual(again.surround(for: dev.key), "arena")
-        XCTAssertEqual(again.surround(for: "bluetooth:BB"), "upmix")
-        XCTAssertNil(again.surround(for: speaker.key))
-        core.setSurround(nil, for: dev.key)
-        XCTAssertNil(again.surround(for: dev.key))
-        XCTAssertEqual(again.surround(for: "bluetooth:BB"), "upmix")
-        XCTAssertEqual(again.binding(for: speaker.key)?.preset, "P")
+        XCTAssertEqual(again.surround, .user("Live/My Stage"))
+        XCTAssertFalse(again.surroundOn)
+        XCTAssertTrue(s.rejected.isEmpty)
+
+        for pick in [ETSurroundPick.system("Upmix"), .user("A"), .user("F/system:B")] {
+            XCTAssertEqual(ETSurroundPick(raw: pick.raw), pick)
+        }
+        XCTAssertNil(ETSurroundPick(raw: "arena"))
+        XCTAssertEqual(ETSurroundPick.user("Live/My Stage").title, "My Stage")
+        XCTAssertEqual(ETSurroundPick.system("Upmix").title, "Upmix")
+    }
+
+    /// 自分のプリセットの名前を付け替えたら付いていき、消したら外れて切になる。同梱のものは動かない。
+    func testSurroundPickFollowsPresetNames() {
+        let x = stores(["A": form(1), "F/B": form(2)])
+        x.oc.setSurround(.user("A"), on: true)
+        x.oc.bind(dev, preset: "A")
+        x.presets.rename("A", to: "C")
+        XCTAssertEqual(x.oc.surround, .user("C"))
+        XCTAssertTrue(x.oc.surroundOn)
+        XCTAssertEqual(x.oc.binding(for: dev.key)?.preset, "C")
+        x.presets.remove("C")
+        XCTAssertNil(x.oc.surround)
+        XCTAssertFalse(x.oc.surroundOn)
+
+        x.oc.setSurround(.user("F/B"), on: true)
+        x.presets.renameFolder("F", to: "G")
+        XCTAssertEqual(x.oc.surround, .user("G/B"))
+        x.oc.setSurround(.system("Upmix"), on: true)
+        x.oc.retarget([(from: "Upmix", to: nil)])
+        XCTAssertEqual(x.oc.surround, .system("Upmix"))
+        XCTAssertTrue(x.oc.surroundOn)
     }
 
     func testSurroundOfferIsShownOnce() {
@@ -403,15 +429,13 @@ final class OutputCorrectionTests: XCTestCase {
         let core = ETOutputCorrectionStoreCore(storage: s)
         core.remember(dev, canSurround: true)
         core.bind(dev, preset: "A")
-        core.setSurround("arena", for: dev.key)
+        core.setSurround(.system("Upmix"), on: true)
         core.bind(speaker, preset: "B")
-        core.setSurround("upmix", for: "bluetooth:BB")
         core.forget(dev.key)
         XCTAssertEqual(core.known().map(\.device), [speaker])
         XCTAssertNil(core.binding(for: dev.key))
-        XCTAssertNil(core.surround(for: dev.key))
         XCTAssertEqual(core.binding(for: speaker.key)?.preset, "B")
-        XCTAssertEqual(core.surround(for: "bluetooth:BB"), "upmix")
+        XCTAssertEqual(core.surround, .system("Upmix"))
         let w = s.writes
         core.forget(dev.key)
         XCTAssertEqual(s.writes, w)
@@ -644,20 +668,26 @@ final class OutputCorrectionTests: XCTestCase {
 
     /// 広げ方。補正の入切は効かず、選び替えると入れ直す。PC の鎖を編集する間は外す。
     func testSpreadLoadsWithoutCorrection() {
-        let only = ETOutputCorrectionTarget(device: "", preset: "", stamp: Data(), spread: "upmix")
-        var both = t()
-        both.spread = "upmix"
-        var arena = both
-        arena.spread = "arena"
-        XCTAssertTrue(ETOutputCorrectionTarget(device: "", preset: "", stamp: Data()).isEmpty)
+        func spread(_ target: ETOutputCorrectionTarget, _ name: String, _ stamp: UInt8) -> ETOutputCorrectionTarget {
+            var target = target
+            target.spread = name
+            target.spreadStamp = Data([stamp])
+            return target
+        }
+        let none = ETOutputCorrectionTarget(device: "", preset: "", stamp: Data())
+        let only = spread(none, "user:A", 7), both = spread(t(), "user:A", 7)
+        XCTAssertTrue(none.isEmpty)
         XCTAssertFalse(only.isEmpty)
         XCTAssertEqual(steps(on: false, wanted: only, loaded: nil), [.load(only)])
         XCTAssertEqual(steps(on: false, wanted: both, loaded: both), [.load(only)], "補正だけ外す")
         XCTAssertEqual(steps(wanted: both, loaded: only), [.load(both)])
-        XCTAssertEqual(steps(wanted: arena, loaded: both), [.load(arena)])
+        XCTAssertEqual(steps(wanted: spread(both, "system:Upmix", 8), loaded: both), [.load(spread(both, "system:Upmix", 8))])
         XCTAssertEqual(steps(wanted: t(), loaded: both), [.load(t())])
         XCTAssertEqual(steps(remote: true, wanted: both, loaded: both), [.unload])
         XCTAssertEqual(steps(on: false, wanted: only, loaded: only), [])
+        // 上書きしたら読み直す。名前の付け替えだけなら、音は途切れさせない。
+        XCTAssertEqual(steps(wanted: spread(both, "user:A", 9), loaded: both), [.load(spread(both, "user:A", 9))])
+        XCTAssertEqual(steps(wanted: spread(both, "user:B", 7), loaded: both), [.relabel(spread(both, "user:B", 7))])
     }
 
     func testSameTargetNoSteps() {

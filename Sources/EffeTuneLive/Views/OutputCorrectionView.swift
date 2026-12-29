@@ -1,23 +1,46 @@
 //  OutputCorrectionView.swift
-//  出力補正（Output Correction）の一覧と、出力先 1 台の選ぶ画面。
+//  出力補正（Output Correction）の画面。中身は 1 つ（OutputCorrectionList）で、出し方が 2 つある。
+//    - 鎖の下の出力補正の行から: 専用のシート（OutputCorrectionView。NavigationStack と Done を足す）
+//    - Presets のシートの Output Correction の行から: Presets の NavigationStack の中へ押して進む
+//      （OutputCorrectionList をそのまま。NavigationStack を入れ子にせず、Done も付けない。戻るのは < で）
+//  鎖の下の行は紐付けが無くても出る（None）ので、最初の紐付けはどちらからでも始められる。
+//  前はツールバーの ⋯ にも口を置いていたが、「…のメニューに置くのは変」で外した。
+//  補正の中身はユーザープリセットなので、プリセットを扱うシートの中に口があるのが自然。
 //
-//  入口は 2 つで、どちらも開いた画面の NavigationStack の中へ押して進む（ここでは包まない）。
-//    - 鎖の下の行 → 出力先の画面（OutputView）。空間オーディオが効かない出力先では、この一覧が
-//      そのまま出力先の画面になる
-//    - Presets のシートの Output Correction の行
-//
-//  前は Presets のシートの中の節で直に選ばせていた。そこではプリセットの行を押すと鎖ごと
-//  読み込まれる（Presets の本来の動き）ので、補正を選ぶつもりで使う人の鎖を置き換えてしまう。
+//  前は Presets のシートの中の節で直に選ばせていた。そこではプリセットの行を押すと
+//  鎖ごと読み込まれる（Presets の本来の動き）ので、補正を選ぶつもりで使う人の鎖を置き換えてしまった。
+//  いまは Presets から入っても別の画面へ進むだけで、押した時点では何も読み込まない。
 //  **ここには main の鎖へ何かを読み込む操作を置かない。**できるのは出力先ごとの紐付けだけ。
+//  入切は鎖の下の行の電源が持つ（ここに同じスイッチを並べると、題と同じ字の行が 1 つ増えるだけになる）。
 //
-//  入切は、割り当てがあるときだけ一覧の頭に出す（前は鎖の下の行の電源が持っていた）。
-//
-//  行は「どの出力先にどの補正か」を読む場所なので、目立つ字はプリセットの名前にし、出力先は 2 行目。
+//  行は「どの出力先にどの補正か」を読む場所なので、目立つ字はプリセットの名前にし、出力先は 2 行目に置く。
+//  前は Picker の行で、出力先が見出し・プリセットが右端の小さな灰色の字になっていた。
 //
 //  **AudioIO は観測しない**（3.3Hz で publish する）。いまの出力先も紐付けも
 //  OutputCorrection が publish しているものを読む。
 
 import SwiftUI
+
+/// 専用のシートとして出す形（鎖の下の出力補正の行から）。中身に NavigationStack と Done を足すだけ。
+struct OutputCorrectionView: View {
+    @Environment(\.dismiss) private var dismiss
+
+    /// PC の鎖を編集している間（PipelineView が渡す）。OutputCorrectionList へそのまま渡す。
+    let isRemote: Bool
+
+    init(isRemote: Bool = false) {
+        self.isRemote = isRemote
+    }
+
+    var body: some View {
+        NavigationStack {
+            OutputCorrectionList(isRemote: isRemote)
+                .toolbar {
+                    ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
+                }
+        }
+    }
+}
 
 /// 出力補正の中身。**NavigationStack を持たない。**Presets のシートからはその NavigationStack の中へ
 /// 押して進む形で出すので、ここで包むと入れ子になる。題はここで付ける（どちらの出し方でも同じ）。
@@ -32,12 +55,9 @@ struct OutputCorrectionList: View {
     /// PC の鎖を編集している間（PipelineView・PresetsView が渡す）。補正は外してあるので、
     /// いまの出力先を「使っている」とは出さず、紐付けてあれば他の出力先と同じ並びに置く。
     let isRemote: Bool
-    /// AirPods の画面の Output Correction から来たとき。行からその画面へ戻さず、補正だけを選ばせる。
-    let correctionOnly: Bool
 
-    init(isRemote: Bool = false, correctionOnly: Bool = false) {
+    init(isRemote: Bool = false) {
         self.isRemote = isRemote
-        self.correctionOnly = correctionOnly
     }
 
     /// いま使っている出力先。まだ落ち着いた出力先が無い・リモート中は nil。
@@ -60,25 +80,15 @@ struct OutputCorrectionList: View {
 
     var body: some View {
         List {
-            // 切っても割り当ては覚えている。割り当てが無いうちは切るものも無いので出さない。
-            if !oc.bindings.isEmpty {
-                Section {
-                    Toggle("Output Correction", isOn: Binding(get: { oc.isOn }, set: { oc.setOn($0) }))
-                }
-            }
             Section {
                 ForEach(devices, id: \.key) { d in
                     let isCurrent = d.key == current?.key
-                    // いまの出力先と内蔵スピーカーは一覧から外せない。
+                    // いまの出力先と内蔵スピーカーは一覧から外せない。None は割り当てを外すだけで、行は残る。
                     let stays = d.key == oc.device?.key || d.key == Self.speakerKey
                     // 選ぶ画面はさらに押して進む。どちらの出し方でも、外側の NavigationStack に積まれる。
                     NavigationLink {
-                        // AirPods は、外れている間もつないでいるときと同じ画面。
-                        if !correctionOnly, !isRemote, oc.canSurround(d.key) {
-                            OutputSurroundView(device: d, fromList: true)
-                        } else {
-                            OutputCorrectionChooser(device: d, removable: !stays)
-                        }
+                        OutputCorrectionChooser(oc: oc, store: store, device: d,
+                                                removable: !stays)
                     } label: {
                         deviceRow(d, isCurrent: isCurrent)
                     }
@@ -94,15 +104,13 @@ struct OutputCorrectionList: View {
         .navigationBarTitleDisplayMode(.inline)
     }
 
-    /// 出力先 1 台の行。1 行目が広げ方とプリセット（無ければ灰色の None）、2 行目が出力先、
+    /// 出力先 1 台の行。1 行目がプリセット（無ければ灰色の None）、2 行目が出力先、
     /// 紐付けがあれば 3 行目に中身のエフェクトの名前。いまの出力先には右に In use。
     private func deviceRow(_ d: ETOutputCorrectionDevice, isCurrent: Bool) -> some View {
         let preset = oc.preset(for: d.key)
         // 中身は PresetStore の形をその場で読む。oc.bindings は名前だけなので、上書きにも付いていく
         // （PresetStore は書くたびに publish するので、この画面も読み直される）。
         let summary = preset.map { ETOutputCorrectionForm.summary(store.load($0)) } ?? ""
-        let chosen = [oc.surround(for: d.key)?.name, preset.map(ETUserPresetName.leaf)]
-            .compactMap { $0 }.joined(separator: " · ")
         return HStack(spacing: 12) {
             Image(systemName: ETOutputDevice.symbol(for: d, canSurround: oc.canSurround(d.key)))
                 .font(.title3)
@@ -111,8 +119,8 @@ struct OutputCorrectionList: View {
                 .accessibilityHidden(true)
 
             VStack(alignment: .leading, spacing: 2) {
-                if !chosen.isEmpty {
-                    Text(chosen)
+                if let preset {
+                    Text(ETUserPresetName.leaf(preset))
                         .font(.body)
                         .foregroundStyle(.primary)
                         .lineLimit(typeSize.isAccessibilitySize ? 3 : 1)
@@ -149,12 +157,12 @@ struct OutputCorrectionList: View {
 /// フォルダの束ね方で並べる（前は `フォルダ/名前` の字を 1 本の平らな一覧に並べていて、探しにくかった）。
 /// 選ぶと紐付けて戻る。選ぶのは紐付けだけで、main の鎖には触らない。切のときも選べる（鳴らすのは入のときだけ）。
 /// 戻るのは dismiss で、押して進んだ画面なので 1 段だけ戻る（Presets から入ったときも Presets のシートは閉じない）。
-struct OutputCorrectionChooser: View {
+private struct OutputCorrectionChooser: View {
     @Environment(\.dismiss) private var dismiss
-    @ObservedObject private var oc = OutputCorrection.shared
-    @ObservedObject private var store = PresetStore.shared
+    @ObservedObject var oc: OutputCorrection
+    @ObservedObject var store: PresetStore
     let device: ETOutputCorrectionDevice
-    /// 一覧から外せるか。None は割り当てを外すだけで、行は残る。
+    /// 一覧から外せるか。None は割り当てを外すだけなので、別に Remove を置く。
     let removable: Bool
 
     var body: some View {
@@ -194,8 +202,6 @@ struct OutputCorrectionChooser: View {
     /// 紐付けて（nil なら外して）戻る。
     private func pick(_ preset: String?) {
         oc.bind(device, preset: preset)
-        // 選んだのに鳴らない、を作らない。既定は切で、入切は 1 つ手前の画面にある。
-        if preset != nil, oc.device?.key == device.key { oc.setOn(true) }
         dismiss()
     }
 }

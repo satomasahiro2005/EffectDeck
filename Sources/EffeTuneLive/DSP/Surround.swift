@@ -4,7 +4,7 @@
 //
 //  多チャンネルで出すのは次の 2 つ。
 //  - 鎖が 3 本目より先へ音を送っている。鎖ごと多チャンネルで回す。
-//  - 出力先で広げ方を選んである（ETSurroundStyle）。鎖は 2 本のままで、出口の手前で広げる。
+//  - AirPods Surround が入っている。鎖は 2 本のままで、出口の手前で広げる。
 //    鎖が自分で広げているときは重ねない。
 //
 //  - AirPods など、iOS が空間オーディオで描ける出力へは、畳まずにそのまま渡す（SpatialOutput）。
@@ -72,6 +72,26 @@ enum ETSurround {
         let live = used(nodes.filter { $0.enabled && $0.sectionGate != 0 })
         if !live.isEmpty { return live == [2, 3] ? .quad : .height714 }
         return used(nodes).isEmpty ? nil : current
+    }
+
+    /// 保存してあるプリセットの並び。3 本目より先を使わないなら nil（AirPods Surround には並べない）。
+    /// JSFX が何本へ出すかは、読み込むまで分からないので 2 本とみなす。
+    static func layout(of items: [PipelineStore.Loaded]) -> ETSurroundLayout? {
+        var nodes = items.map { item in
+            var n = ETChainNode(spec: item.spec, values: item.values)
+            n.enabled = item.enabled
+            n.channelSpec = item.channelSpec
+            n.design = item.design
+            n.isRootReset = item.isRootReset
+            if !item.externalID.isEmpty { n.externalID = item.externalID }
+            return n
+        }
+        let gates = ETPipelineAnalysis.analyze(roles: nodes.map(\.role), ids: nodes.map(\.id),
+                                               enabled: nodes.map(\.enabled))
+        for i in nodes.indices where nodes[i].role == .effect {
+            nodes[i].sectionGate = gates.gate(of: nodes[i].id)
+        }
+        return layout(of: nodes, current: nil)
     }
 
     /// その段が音を送る、3 本目より先のチャンネル（0 始まり）。入切は見ない。
@@ -161,7 +181,7 @@ struct ETOutputPlan: Equatable {
     let layout: ETSurroundLayout?
     /// 畳まずに iOS へ渡し、空間オーディオで描かせる。
     let spatial: Bool
-    /// 鎖は 2 本のままで、出口の手前で広げる（ETSurroundStyle）。
+    /// 鎖は 2 本のままで、出口の手前で広げる（AirPods Surround）。
     let spreads: Bool
     /// エンジンを回す本数と、出口へ書く本数。
     let channels: Int
@@ -176,18 +196,17 @@ struct ETOutputPlan: Equatable {
     ///   - layout: 鎖が使う並び（ETSurround.layout）
     ///   - hardware: 出力が名乗る本数
     ///   - canSpatialize: その出力で空間オーディオが効くか（AudioIO.canSpatialize）
-    ///   - spreads: その出力先で広げ方を選んであるか
+    ///   - spread: AirPods Surround が入っていれば、そのプリセットの並び
     static func make(layout: ETSurroundLayout?, hardware: Int, canSpatialize: Bool,
-                     spreads: Bool = false) -> ETOutputPlan {
+                     spread: ETSurroundLayout? = nil) -> ETOutputPlan {
         let plain = ETAudioSessionRules.processingChannels(forOutputChannels: hardware)
         if plain <= 2, let layout {
             return ETOutputPlan(layout: layout, spatial: canSpatialize, spreads: false,
                                 channels: layout.channels, outputs: canSpatialize ? layout.channels : 2)
         }
-        if plain <= 2, canSpatialize, spreads {
-            let bed = ETSurroundLayout.height714
-            return ETOutputPlan(layout: bed, spatial: true, spreads: true,
-                                channels: bed.channels, outputs: bed.channels)
+        if plain <= 2, canSpatialize, let spread {
+            return ETOutputPlan(layout: spread, spatial: true, spreads: true,
+                                channels: spread.channels, outputs: spread.channels)
         }
         return ETOutputPlan(layout: nil, spatial: false, spreads: false, channels: plain, outputs: plain)
     }

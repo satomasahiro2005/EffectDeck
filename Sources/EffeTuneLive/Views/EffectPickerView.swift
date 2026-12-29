@@ -239,7 +239,7 @@ struct EffectPickerView: View {
             if let h = ETEffectSearch.nameHit(ETUserPresetName.leaf(n), q) { add(h, .user(n)); continue }
             if ETUserPresetName.folder(n).lowercased().contains(q) { add(.elsewhere, .user(n)) }
         }
-        for p in ETSystemPresets {
+        for p in ETBundledPresets {
             if let h = ETEffectSearch.nameHit(p.name, q) { add(h, .system(p)); continue }
             if p.category.lowercased().contains(q) { add(.elsewhere, .system(p)) }
         }
@@ -942,7 +942,7 @@ struct EffectPickerView: View {
                     }
                     #endif
                 } else {
-                    let inCategory = ETSystemPresets.filter { $0.category == category }
+                    let inCategory = ETBundledPresets.filter { $0.category == category }
                     ForEach(Array(inCategory.enumerated()), id: \.element.id) { offset, preset in
                         presetRow(name: preset.name,
                                   payload: "preset:system:" + preset.name) {
@@ -1044,7 +1044,7 @@ struct EffectPickerView: View {
 
     private var systemCategories: [String] {
         var seen = Set<String>()
-        let regular = ETSystemPresets.compactMap {
+        let regular = ETBundledPresets.compactMap {
             seen.insert($0.category).inserted ? $0.category : nil
         }
         #if DEBUG

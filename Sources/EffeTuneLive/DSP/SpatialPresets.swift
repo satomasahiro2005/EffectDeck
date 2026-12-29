@@ -1,8 +1,9 @@
 //  SpatialPresets.swift
-//  2ch を 7.1.4 へ広げ、AirPods の空間オーディオで聴くための段の並び。
-//  **使う人の鎖には入れない。**出力先の画面（OutputView）で 1 つ選ぶと、鎖の後ろ・出力補正の
-//  前に付く（OutputCorrection）。鎖に足す形だと、選び替えるたびに前のものを消さないと二重に
-//  掛かり、鎖を丸ごと替えると消えた。
+//  2ch を 7.1.4 へ広げ、AirPods の空間オーディオで聴くための同梱プリセット。
+//
+//  AirPods Surround の行（SurroundView）で選ぶと、鎖の後ろ・出力補正の前に付いたままになり、
+//  鎖を丸ごと替えても続く。**中身は普通のプリセット**なので System Presets にも並べる。鎖に読み込んで
+//  直し、自分の名前で保存すれば、それも AirPods Surround で選べる。
 //
 //  Spatial Mapper が帯域ごとに「はっきりした音」「響き」「残り」へ分ける。
 //  - はっきりした音と残りは前の 3 本へ。真ん中の音は C が主役になり、左右の音は左右に残る。
@@ -20,45 +21,22 @@
 
 import Foundation
 
-/// 広げ方。選んでいない（nil）ときはステレオのまま出す。rawValue は出力先ごとに保存する。
-enum ETSurroundStyle: String, CaseIterable, Identifiable {
-    case upmix, upmixWide, club, arena
-
-    var id: String { rawValue }
-    var name: String {
-        switch self {
-        case .upmix: return "Upmix"
-        case .upmixWide: return "Upmix Wide"
-        case .club: return "Club Stage"
-        case .arena: return "Arena Stage"
-        }
-    }
-    /// 段の並び。
-    var preset: ETSystemPreset { ETSpatialPresets.preset(self) }
-}
-
 enum ETSpatialPresets {
 
-    private static let category = "Surround"
+    static let category = "AirPods Surround"
 
-    static func preset(_ style: ETSurroundStyle) -> ETSystemPreset {
-        switch style {
-        case .upmix: return upmix
-        case .upmixWide: return upmixWide
-        case .club: return club
-        case .arena: return arena
-        }
-    }
+    /// 並べる順。**名前は保存に使う**（ETSurroundPick）ので、変えると選んだ人の設定が外れる。
+    static let all: [ETSystemPreset] = [upmix, upmixWide, club, arena]
 
-    private static let upmix = make(ETSurroundStyle.upmix.name, wide: false)
-    private static let upmixWide = make(ETSurroundStyle.upmixWide.name, wide: true)
-    private static let club = stage(ETSurroundStyle.club.name, stay: 0.35, cross: 0.2, send: [0.5, 0.45, 0.5, 0.4], halls: [
+    private static let upmix = make("Upmix", wide: false)
+    private static let upmixWide = make("Upmix Wide", wide: true)
+    private static let club = stage("Club Stage", stay: 0.35, cross: 0.2, send: [0.5, 0.45, 0.5, 0.4], halls: [
             Hall(time: 1.7, wait: 14, base: 13, spread: 6, damp: 4.5, lowCut: 150, wet: 48),
             Hall(time: 1.9, wait: 34, base: 17, spread: 7, damp: 5, lowCut: 160, wet: 48),
             Hall(time: 1.6, wait: 11, base: 12, spread: 5, damp: 4.5, lowCut: 220, wet: 40),
             Hall(time: 1.8, wait: 26, base: 16, spread: 6, damp: 5, lowCut: 220, wet: 40),
     ])
-    private static let arena = stage(ETSurroundStyle.arena.name, stay: 0.35, cross: 0.1, send: [0.4, 0.42, 0.32, 0.34], ambience: 1, halls: [
+    private static let arena = stage("Arena Stage", stay: 0.35, cross: 0.1, send: [0.4, 0.42, 0.32, 0.34], ambience: 1, halls: [
             Hall(time: 4.4, wait: 30, base: 29, spread: 23, damp: 4.5, lowCut: 140, wet: 38,
                  drift: 5, width: 200, scatter: 0.35),
             Hall(time: 5, wait: 84, base: 41, spread: 25, damp: 5, lowCut: 150, wet: 42,
@@ -187,3 +165,6 @@ enum ETSpatialPresets {
         return m
     }
 }
+
+/// 一覧に並べる同梱プリセットの全部。上流のものの後に、こちらで足したものを置く。
+let ETBundledPresets: [ETSystemPreset] = ETSystemPresets + ETSpatialPresets.all

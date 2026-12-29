@@ -272,8 +272,8 @@ final class AudioIO: ObservableObject {
         let factor = Double(Preferences.shared.processingRate.factor)
         EffeTuneDSP.shared.prepare(sampleRate: 48000 * factor, maxChannels: 2,
                                    maxFrames: UInt32(Double(Self.capacity) * factor))
-        // 広げ方を選んだら待たずに効かせる。広げ方どうしの選び替えは出口の形が同じなので、
-        // 段の差し替えだけで済む（OutputCorrection.setSurround）。
+        // AirPods Surround を入れたら待たずに効かせる。プリセットの選び替えは出口の形が同じなので、
+        // 段の差し替えだけで済む（OutputCorrection.changeSurround）。
         OutputCorrection.shared.onSurroundChange = { [weak self] in
             guard let self, self.running,
                   self.wantedPlan(AVAudioSession.sharedInstance()) != self.plan else { return }
@@ -305,33 +305,28 @@ final class AudioIO: ObservableObject {
         return [.bluetoothA2DP, .bluetoothLE, .headphones, .usbAudio].contains(out.portType)
     }
 
-    /// その経路で選んである広げ方。空間オーディオが効かない出力では nil。
-    private func surroundStyle(on route: AVAudioSessionRouteDescription) -> ETSurroundStyle? {
-        guard Self.canSpatialize(route) else { return nil }
-        return OutputCorrection.shared.surround(for: Self.device(on: route)?.key)
-    }
-
     /// いまの経路と鎖なら、どう出すか。`old` はいまの形。
     ///
     /// **PC の鎖を編集している間は、いまの形のまま動かさない**（鳴っているのは PC）。
-    /// 広げ方を選んであれば、鎖の段を切ったときに元の並びへ留めない（広げる側がすぐ引き継ぐ）。
+    /// AirPods Surround が入っていれば、鎖の段を切ったときに元の並びへ留めない（広げる側がすぐ引き継ぐ）。
     private func wantedPlan(_ session: AVAudioSession, from old: ETOutputPlan, running: Bool) -> ETOutputPlan {
         let route = session.currentRoute, remote = RemoteMirror.shared.isRemote
-        let spreads = remote ? old.spreads : surroundStyle(on: route) != nil
-        let kept = running && !spreads ? old.chainLayout : nil
+        let spread = remote ? (old.spreads ? old.layout : nil)
+            : Self.canSpatialize(route) ? OutputCorrection.shared.surroundLayout : nil
+        let kept = running && spread == nil ? old.chainLayout : nil
         let layout = remote ? old.chainLayout
             : ETSurround.layout(of: EffeTuneDSP.shared.chain, current: kept) {
                 ETJSFXHost.shared.outputCount(instanceID: $0.externalInstanceID)
             }
         return ETOutputPlan.make(layout: layout, hardware: session.outputNumberOfChannels,
-                                 canSpatialize: Self.canSpatialize(route), spreads: spreads)
+                                 canSpatialize: Self.canSpatialize(route), spread: spread)
     }
 
     private func wantedPlan(_ session: AVAudioSession) -> ETOutputPlan {
         wantedPlan(session, from: plan, running: running)
     }
 
-    /// いまの出力で空間オーディオが効くか。線の下の行・出力先の画面・案内が見る。
+    /// いまの出力で空間オーディオが効くか。AirPods をつないだときの案内が見る。
     @Published private(set) var canSurround = false
 
     /// いまの出口の様子。記録に出す。
@@ -639,9 +634,9 @@ final class AudioIO: ObservableObject {
         render = state
         self.plan = plan
 
-        // 段を作る前に渡す。鎖の段は鎖の本数で、広げ方と出力補正は出口の本数で組む。
+        // 段を作る前に渡す。鎖の段は鎖の本数で、AirPods Surround と出力補正は出口の本数で組む。
         EffeTuneDSP.shared.plan = plan
-        OutputCorrection.shared.willStart(spreading: plan.spreads ? surroundStyle(on: session.currentRoute) : nil)
+        OutputCorrection.shared.willStart(spreads: plan.spreads)
         EffeTuneDSP.shared.prepare(sampleRate: sr * Double(factor), maxChannels: UInt32(channels),
                                    maxFrames: UInt32(Self.capacity * factor))
         // External processors run at the same processing rate as the native
@@ -1009,7 +1004,7 @@ final class AudioIO: ObservableObject {
         // 診断の行より先に読む。背景では間引くので、先に読まないと out= が古い。
         if plan.route { refreshRoute() }
 
-        // 広げ方の段は、使う人が置いたエフェクトの数に入れない。
+        // AirPods Surround の段は、使う人が置いたエフェクトの数に入れない。
         let nowApplied = max(0, Int(render?.applied ?? 0) - EffeTuneDSP.shared.spreadCount)
         if applied != nowApplied { applied = nowApplied }
 

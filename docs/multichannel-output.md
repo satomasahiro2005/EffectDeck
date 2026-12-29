@@ -26,15 +26,16 @@ EffeTune 2.11.0.
 
 Sound goes out on more than two channels in two cases (`DSP/Surround.swift`).
 
-- **Surround is chosen for the output.** The row under the chain opens the output's screen, where
-  one of None, Upmix, Upmix Wide, Club Stage and Arena Stage is picked. The choice is kept per
-  output device, so loading a preset does not change it. Devices stay in the list after they are
-  disconnected, and the choice can be changed then too. The chain stays stereo; the spread runs
-  after it and before output correction. While it runs, effects routed to All see two channels, and
-  **Effects** off leaves the spread on.
-- **The chain itself sends sound past channel 2.** It goes out as it is, and the chosen spread is
+- **AirPods Surround is on.** The row under the chain applies one preset after the chain and before
+  output correction, and it stays on when another preset is loaded. The choices are the four
+  bundled **AirPods Surround** presets (Upmix, Upmix Wide, Club Stage, Arena Stage) and any saved
+  preset that uses channel 3 or higher. The bundled ones are ordinary presets: load one into the
+  chain, change it and save it to make your own. The chain itself stays stereo, so effects routed
+  to All see two channels, and **Effects** off leaves AirPods Surround on. The row appears once
+  headphones with Spatial Audio have been connected.
+- **The chain itself sends sound past channel 2.** It goes out as it is, and AirPods Surround is
   not added on top. Switching those effects off keeps the width, so comparing on and off does not
-  cut the sound; removing them, or having a spread chosen, returns the chain to stereo.
+  cut the sound; removing them, or having AirPods Surround on, returns the chain to stereo.
 
 - The width is 12, in 7.1.4 order (L R C LFE Ls Rs Lrs Rrs Ltf Rtf Ltr Rtr). 5.1 and 7.1
   chains use the first 6 or 8. A chain that uses only channels 3 and 4 runs on 4 channels

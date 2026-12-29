@@ -321,31 +321,20 @@ struct ETChannelReading: Equatable {
 
 // MARK: - 鎖の下の行
 
-/// 鎖の下の行の字。大きい字は音の行き先、小さい字はそこへの出し方と出力補正。
-struct ETOutputRowText: Equatable {
-    var symbol = "headphones"
-    var name = "Output"
-    var detail = "Stereo"
+/// AirPods Surround の行の小さい字と絵。
+struct ETSurroundRowText: Equatable {
+    var detail = "None"
+    /// いま掛かっているか。切・AirPods が無い・鎖が自分で広げているときは false。
+    var isLive = false
+    var symbol = "airpods.pro"
 
-    init() {}
-
-    /// - Parameter style: 選んである広げ方の名前。掛かっているとき（plan.spreads）だけ出す。
-    /// - Parameter correction: 掛かっている出力補正の名前。無ければ nil。
-    init(device: ETOutputCorrectionDevice?, plan: ETOutputPlan, style: String?, correction: String?,
-         canSurround: Bool = false) {
-        if let device {
-            if !device.name.isEmpty { name = device.name }
-            symbol = ETOutputDevice.symbol(for: device, canSurround: canSurround)
-        }
-        let how: String
-        if plan.spreads {
-            how = style ?? ETSurroundLayout.height714.name
-        } else if plan.spatial, let layout = plan.layout {
-            how = layout.name
-        } else {
-            how = plan.outputs > 2 ? "\(plan.outputs) channels" : "Stereo"
-        }
-        detail = [how, correction].compactMap { $0 }.joined(separator: " · ")
+    /// - Parameter pick: 選んであるプリセット。切ってあっても渡す。
+    init(pick: ETSurroundPick?, plan: ETOutputPlan, symbol: String) {
+        // 鎖が自分で 3 本目より先を使っていれば、選んだものは掛けず、鎖の音をそのまま出す。
+        let own = plan.spatial ? plan.chainLayout : nil
+        detail = own.map { "From Chain · \($0.name)" } ?? pick?.title ?? "None"
+        isLive = plan.spreads
+        self.symbol = symbol
     }
 }
 
