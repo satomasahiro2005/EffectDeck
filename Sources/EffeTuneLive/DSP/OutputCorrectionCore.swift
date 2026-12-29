@@ -54,6 +54,13 @@ struct ETOutputCorrectionDevice: Equatable {
     let kind: String
 }
 
+/// つないだことのある出力先。外れている間も一覧に並べる。
+struct ETKnownOutput: Equatable {
+    let device: ETOutputCorrectionDevice
+    /// 空間オーディオで鳴らせた出力先か。外れている間も広げ方を選べる。
+    let canSurround: Bool
+}
+
 /// 出力先 1 台の紐付け。`preset` は保存してある名前そのもの（`フォルダ/名前`）。
 struct ETOutputCorrectionBinding: Equatable {
     let key: String
@@ -67,8 +74,9 @@ struct ETOutputCorrectionBinding: Equatable {
 /// 持つのは3つ。
 ///   - 入切（既定は切）
 ///   - 最後に落ち着いた出力先
-///   - 出力先ごとの紐付け `{ "<鍵>": { preset, name, kind } }`
-/// 値は字だけなので plist に載る。紐付けてある出力先だけを持つ。
+///   - つないだことのある出力先 `{ "<鍵>": { name, kind, preset, surround } }`。preset は紐付けた
+///     ものだけ、surround は空間オーディオで鳴らせたものだけに付く
+/// 値は字だけなので plist に載る。
 final class ETOutputCorrectionStoreCore {
 
     static let onKey = "outputCorrection.on"
@@ -133,6 +141,40 @@ final class ETOutputCorrectionStoreCore {
         storage.set(true, forKey: Self.offeredKey)
     }
 
+    // MARK: 覚えている出力先
+
+    /// つないだ出力先を覚える。**外しても消さない**（消すのは forget だけ）。同じなら書かない。
+    func remember(_ d: ETOutputCorrectionDevice, canSurround: Bool = false) {
+        var all = stored()
+        var entry = all[d.key] ?? [:]
+        entry["name"] = d.name
+        entry["kind"] = d.kind
+        if canSurround { entry["surround"] = "1" }
+        guard all[d.key] != entry else { return }
+        all[d.key] = entry
+        write(all)
+    }
+
+    /// 名前（大文字小文字を問わない）、同じなら鍵の順。
+    func known() -> [ETKnownOutput] {
+        stored().map { key, entry in
+            ETKnownOutput(device: ETOutputCorrectionDevice(key: key, name: entry["name"] ?? "",
+                                                           kind: entry["kind"] ?? ""),
+                          canSurround: entry["surround"] != nil)
+        }.sorted {
+            let c = $0.device.name.localizedCaseInsensitiveCompare($1.device.name)
+            return c == .orderedSame ? $0.device.key < $1.device.key : c == .orderedAscending
+        }
+    }
+
+    /// 忘れる。紐付けと広げ方も消える。
+    func forget(_ key: String) {
+        setSurround(nil, for: key)
+        var all = stored()
+        guard all.removeValue(forKey: key) != nil else { return }
+        write(all)
+    }
+
     // MARK: 紐付け
 
     /// 紐付け。形の崩れたもの・preset が空のものは nil。**プリセットが在るかは見ない。**
@@ -152,27 +194,19 @@ final class ETOutputCorrectionStoreCore {
         }
     }
 
-    /// 紐付ける。nil なら外す。中身が同じなら書かない。無いものを外しても書かない。
+    /// 紐付ける。nil なら外す（出力先は残る）。中身が同じなら書かない。無いものを外しても書かない。
     func bind(_ d: ETOutputCorrectionDevice, preset: String?) {
         var all = stored()
         guard let preset, !preset.isEmpty else {
-            guard all.removeValue(forKey: d.key) != nil else { return }
+            guard all[d.key]?.removeValue(forKey: "preset") != nil else { return }
             write(all)
             return
         }
-        let entry = ["preset": preset, "name": d.name, "kind": d.kind]
-        guard all[d.key] != entry else { return }
-        all[d.key] = entry
-        write(all)
-    }
-
-    /// 紐付けてある出力先だけ、名前・種類が違えば直す（見出しに最後に見た名前を出す）。
-    func noteName(_ d: ETOutputCorrectionDevice) {
-        var all = stored()
-        guard var entry = all[d.key], Self.binding(d.key, entry) != nil,
-              entry["name"] != d.name || entry["kind"] != d.kind else { return }
+        var entry = all[d.key] ?? [:]
+        entry["preset"] = preset
         entry["name"] = d.name
         entry["kind"] = d.kind
+        guard all[d.key] != entry else { return }
         all[d.key] = entry
         write(all)
     }
@@ -188,13 +222,9 @@ final class ETOutputCorrectionStoreCore {
         for (key, entry) in all {
             guard let preset = entry["preset"], let move = map[preset] else { continue }
             changed = true
-            if let to = move {
-                var e = entry
-                e["preset"] = to
-                all[key] = e
-            } else {
-                all.removeValue(forKey: key)
-            }
+            var e = entry
+            e["preset"] = move   // nil なら外れるだけで、出力先は残る
+            all[key] = e
         }
         guard changed else { return }
         write(all)

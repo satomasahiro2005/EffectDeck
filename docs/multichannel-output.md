@@ -28,7 +28,8 @@ Sound goes out on more than two channels in two cases (`DSP/Surround.swift`).
 
 - **Surround is chosen for the output.** The row under the chain opens the output's screen, where
   one of None, Upmix, Upmix Wide, Club Stage and Arena Stage is picked. The choice is kept per
-  output device, so loading a preset does not change it. The chain stays stereo; the spread runs
+  output device, so loading a preset does not change it. Devices stay in the list after they are
+  disconnected, and the choice can be changed then too. The chain stays stereo; the spread runs
   after it and before output correction. While it runs, effects routed to All see two channels, and
   **Effects** off leaves the spread on.
 - **The chain itself sends sound past channel 2.** It goes out as it is, and the chosen spread is

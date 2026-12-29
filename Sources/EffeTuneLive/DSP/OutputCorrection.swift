@@ -41,6 +41,8 @@ final class OutputCorrection: ObservableObject {
     @Published private(set) var surround: ETSurroundStyle?
     /// AirPods をつないだときの案内を、もう出さないか。
     @Published private(set) var surroundOffered: Bool
+    /// つないだことのある出力先。外しても残る。
+    @Published private(set) var known: [ETKnownOutput] = []
     /// 広げ方が変わった。AudioIO が出口を組み直すのに使う。
     var onSurroundChange: (() -> Void)?
     /// いま出口で掛けている広げ方。経路が替わった直後は、落ち着いた出力先（surround）より先に替わる。
@@ -64,6 +66,9 @@ final class OutputCorrection: ObservableObject {
         presets = PresetStoreCore(storage: UserDefaults.standard, patch: { _, _ in })
         isOn = core.isOn
         device = core.currentDevice
+        // 前の版は、紐付けていない出力先を最後の 1 台しか覚えていなかった。
+        if let last = core.currentDevice { core.remember(last) }
+        known = core.known()
         bindings = core.bindings(existing: Set(presets.names))
         surroundOffered = core.surroundOffered
         surround = core.currentDevice.flatMap { core.surround(for: $0.key) }.flatMap(ETSurroundStyle.init(rawValue:))
@@ -73,6 +78,9 @@ final class OutputCorrection: ObservableObject {
     func surround(for key: String?) -> ETSurroundStyle? {
         key.flatMap { core.surround(for: $0) }.flatMap(ETSurroundStyle.init(rawValue:))
     }
+
+    /// 空間オーディオで鳴らせた出力先か。外れている間も同じ。
+    func canSurround(_ key: String) -> Bool { known.first { $0.device.key == key }?.canSurround ?? false }
 
     /// その出力先に紐付けたプリセットの名前（保存してあるまま。`フォルダ/名前`）。無ければ nil。
     func preset(for key: String) -> String? { bindings.first { $0.key == key }?.preset }
@@ -101,6 +109,27 @@ final class OutputCorrection: ObservableObject {
         onSurroundChange?()
     }
 
+    /// その出力先の広げ方を選ぶ。外れていれば覚えるだけで、次につないだときに効く。
+    func setSurround(_ style: ETSurroundStyle?, for d: ETOutputCorrectionDevice) {
+        guard d.key != device?.key else { return setSurround(style) }
+        objectWillChange.send()
+        core.setSurround(style?.rawValue, for: d.key)
+    }
+
+    /// いまの出力先で空間オーディオが効いた（AudioIO）。
+    func noteCanSurround() {
+        guard let device, !canSurround(device.key) else { return }
+        core.remember(device, canSurround: true)
+        refreshBindings()
+    }
+
+    /// つないだことのある出力先を一覧から外す。割り当ても広げ方も消える。いまの出力先は外さない。
+    func forget(_ d: ETOutputCorrectionDevice) {
+        guard d.key != device?.key else { return }
+        core.forget(d.key)
+        refreshBindings()
+    }
+
     /// AirPods の案内を閉じた。もう出さない。
     func dismissSurroundOffer() {
         guard !surroundOffered else { return }
@@ -118,7 +147,7 @@ final class OutputCorrection: ObservableObject {
     func deviceSettled(_ d: ETOutputDevice) {
         guard let next = Self.entryDevice(d) else { return }
         core.setCurrentDevice(next)
-        core.noteName(next)
+        core.remember(next)
         if device != next { device = next }
         let style = surround(for: next.key)
         if surround != style { surround = style }
@@ -133,7 +162,7 @@ final class OutputCorrection: ObservableObject {
     func deviceSeen(_ d: ETOutputDevice) {
         guard let next = Self.entryDevice(d), device?.key == next.key, device != next else { return }
         core.setCurrentDevice(next)
-        core.noteName(next)
+        core.remember(next)
         device = next
         refreshBindings()
     }
@@ -169,7 +198,7 @@ final class OutputCorrection: ObservableObject {
         spreading = nil
         if let device {
             core.setCurrentDevice(device)
-            core.noteName(device)
+            core.remember(device, canSurround: canSurround(device.key))
         }
         refreshBindings()
         reconcile(cause: "reset", always: true)
@@ -184,8 +213,10 @@ final class OutputCorrection: ObservableObject {
 
     // MARK: - 段取り
 
-    /// 紐付けを読み直す。変わったときだけ出し直す。
+    /// 覚えている出力先と紐付けを読み直す。変わったときだけ出し直す。
     private func refreshBindings() {
+        let all = core.known()
+        if all != known { known = all }
         let next = core.bindings(existing: Set(presets.names))
         if next != bindings { bindings = next }
     }

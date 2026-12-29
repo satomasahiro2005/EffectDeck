@@ -342,22 +342,79 @@ final class OutputCorrectionTests: XCTestCase {
         XCTAssertEqual(core.binding(for: "k0")?.preset, "Gone")
     }
 
-    func testNoteNameUpdatesOnlyBound() {
+    /// つないだ出力先は、何も割り当てなくても、割り当てを外しても一覧に残る。
+    func testRememberedDeviceStays() {
         let s = ETMemoryStorage()
         let core = ETOutputCorrectionStoreCore(storage: s)
-        core.noteName(dev)
-        XCTAssertEqual(s.writes, 0)
+        XCTAssertEqual(core.known(), [])
+        core.remember(dev, canSurround: true)
+        core.remember(speaker)
+        let w = s.writes
+        core.remember(speaker)
+        // 空間オーディオで鳴らせた印は、あとの読みで外れない（切ってある間につないだときなど）。
+        core.remember(dev)
+        XCTAssertEqual(s.writes, w)
+        let both = [ETKnownOutput(device: dev, canSurround: true), ETKnownOutput(device: speaker, canSurround: false)]
+        XCTAssertEqual(ETOutputCorrectionStoreCore(storage: s).known(), both)
+        // 覚えているだけのものは、紐付けには出ない。
         XCTAssertNil(core.binding(for: dev.key))
+        XCTAssertEqual(core.bindings(existing: ["A"]), [])
 
+        core.bind(dev, preset: "A")
+        XCTAssertEqual(core.binding(for: dev.key)?.preset, "A")
+        core.bind(dev, preset: nil)
+        XCTAssertEqual(core.known(), both)
+        core.bind(dev, preset: "A")
+        core.retarget([(from: "A", to: nil)])
+        XCTAssertNil(core.binding(for: dev.key))
+        XCTAssertEqual(core.known(), both)
+        XCTAssertTrue(s.rejected.isEmpty)
+    }
+
+    /// 名前を付け直したら、割り当てを残したまま名前だけ替わる。
+    func testRememberUpdatesName() {
+        let s = ETMemoryStorage()
+        let core = ETOutputCorrectionStoreCore(storage: s)
         core.bind(dev, preset: "A")
         let w = s.writes
         let renamed = ETOutputCorrectionDevice(key: dev.key, name: "AirPods Pro", kind: dev.kind)
-        core.noteName(renamed)
+        core.remember(renamed)
         XCTAssertEqual(s.writes, w + 1)
         XCTAssertEqual(core.binding(for: dev.key)?.name, "AirPods Pro")
         XCTAssertEqual(core.binding(for: dev.key)?.preset, "A")
-        core.noteName(renamed)
+        XCTAssertEqual(core.known().map(\.device), [renamed])
+        core.remember(renamed)
         XCTAssertEqual(s.writes, w + 1)
+    }
+
+    /// 前の版で紐付けたものも、そのまま並ぶ。
+    func testBoundDevicesFromEarlierVersionAreKnown() {
+        let core = ETOutputCorrectionStoreCore(storage: ETMemoryStorage([
+            ETOutputCorrectionStoreCore.devicesKey: [
+                "g": ["preset": "G", "name": "Good", "kind": "wired"],
+            ] as [String: Any],
+        ]))
+        XCTAssertEqual(core.known(), [ETKnownOutput(
+            device: ETOutputCorrectionDevice(key: "g", name: "Good", kind: "wired"), canSurround: false)])
+    }
+
+    func testForgetDropsEverythingAboutTheDevice() {
+        let s = ETMemoryStorage()
+        let core = ETOutputCorrectionStoreCore(storage: s)
+        core.remember(dev, canSurround: true)
+        core.bind(dev, preset: "A")
+        core.setSurround("arena", for: dev.key)
+        core.bind(speaker, preset: "B")
+        core.setSurround("upmix", for: "bluetooth:BB")
+        core.forget(dev.key)
+        XCTAssertEqual(core.known().map(\.device), [speaker])
+        XCTAssertNil(core.binding(for: dev.key))
+        XCTAssertNil(core.surround(for: dev.key))
+        XCTAssertEqual(core.binding(for: speaker.key)?.preset, "B")
+        XCTAssertEqual(core.surround(for: "bluetooth:BB"), "upmix")
+        let w = s.writes
+        core.forget(dev.key)
+        XCTAssertEqual(s.writes, w)
     }
 
     func testRetargetRenames() {

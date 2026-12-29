@@ -18,16 +18,20 @@ struct OutputView: View {
     let isRemote: Bool
 
     @Environment(\.dismiss) private var dismiss
-    @ObservedObject private var oc = OutputCorrection.shared
-    /// AudioIO は丸ごと観測しない（3.3Hz で publish する）。要る値だけ写す。
-    @State private var plan = AudioIO.shared.plan
-    @State private var canSurround = AudioIO.shared.canSurround
+    /// 広げ方を選べる出力先なら、一覧でなくその画面から始める。開いている間は、外れても替えない。
+    @State private var device: ETOutputCorrectionDevice?
+
+    init(isRemote: Bool) {
+        self.isRemote = isRemote
+        let oc = OutputCorrection.shared
+        _device = State(initialValue: oc.device.flatMap { oc.canSurround($0.key) ? $0 : nil })
+    }
 
     var body: some View {
         NavigationStack {
             Group {
-                if canSurround, !isRemote, let device = oc.device {
-                    surround(device)
+                if let device, !isRemote {
+                    OutputSurroundView(device: device, fromList: false)
                 } else {
                     OutputCorrectionList(isRemote: isRemote)
                 }
@@ -36,43 +40,63 @@ struct OutputView: View {
                 ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
             }
         }
-        .onReceive(AudioIO.shared.$plan) { plan = $0 }
-        .onReceive(AudioIO.shared.$canSurround) { canSurround = $0 }
     }
+}
 
-    private func surround(_ device: ETOutputCorrectionDevice) -> some View {
+/// 広げ方を選べる出力先（AirPods）の画面。**外れている間も同じ画面**で、選んだものは次につないだときに効く。
+struct OutputSurroundView: View {
+    let device: ETOutputCorrectionDevice
+    /// 出力先の一覧から来たか。
+    let fromList: Bool
+
+    @ObservedObject private var oc = OutputCorrection.shared
+    /// AudioIO は丸ごと観測しない（3.3Hz で publish する）。要る値だけ写す。
+    @State private var plan = AudioIO.shared.plan
+    @State private var canSurround = AudioIO.shared.canSurround
+
+    var body: some View {
         // 鎖が自分で 3 本目より先を使っている。選んだものは覚えたまま、鎖の音をそのまま出す。
         let own = plan.chainLayout
-        return List {
+        let style = oc.surround(for: device.key)
+        // つないでいるのに、iOS の空間オーディオが切ってある。選んでも効かない。
+        let flat = oc.device?.key == device.key && !canSurround
+        List {
             Section("Surround") {
                 if let own {
                     ETPickRow(title: "From Chain · \(own.name)", isSelected: true) {}
                 }
                 Group {
-                    ETPickRow(title: "None", isSelected: own == nil && oc.surround == nil) {
-                        oc.setSurround(nil)
+                    ETPickRow(title: "None", isSelected: own == nil && style == nil) {
+                        oc.setSurround(nil, for: device)
                     }
-                    ForEach(ETSurroundStyle.allCases) { style in
-                        ETPickRow(title: style.name, isSelected: own == nil && oc.surround == style) {
-                            oc.setSurround(style)
+                    ForEach(ETSurroundStyle.allCases) { s in
+                        ETPickRow(title: s.name, isSelected: own == nil && style == s) {
+                            oc.setSurround(s, for: device)
                         }
                     }
                 }
-                .disabled(own != nil)
+                .disabled(own != nil || flat)
             }
             Section {
                 NavigationLink {
-                    OutputCorrectionList(isRemote: isRemote)
+                    // 一覧から来たときは、一覧へ戻さずにこの 1 台のプリセットを選ばせる。
+                    if fromList {
+                        OutputCorrectionChooser(device: device, removable: false)
+                    } else {
+                        OutputCorrectionList(correctionOnly: true)
+                    }
                 } label: {
-                    LabeledContent("Output Correction", value: correction(device))
+                    LabeledContent("Output Correction", value: correction)
                 }
             }
         }
         .etNavigationTitle(device.name)
         .navigationBarTitleDisplayMode(.inline)
+        .onReceive(AudioIO.shared.$plan) { plan = $0 }
+        .onReceive(AudioIO.shared.$canSurround) { canSurround = $0 }
     }
 
-    private func correction(_ device: ETOutputCorrectionDevice) -> String {
+    private var correction: String {
         guard let preset = oc.preset(for: device.key) else { return "None" }
         return oc.isOn ? ETUserPresetName.leaf(preset) : "Off"
     }

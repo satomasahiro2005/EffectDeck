@@ -32,9 +32,12 @@ struct OutputCorrectionList: View {
     /// PC の鎖を編集している間（PipelineView・PresetsView が渡す）。補正は外してあるので、
     /// いまの出力先を「使っている」とは出さず、紐付けてあれば他の出力先と同じ並びに置く。
     let isRemote: Bool
+    /// AirPods の画面の Output Correction から来たとき。行からその画面へ戻さず、補正だけを選ばせる。
+    let correctionOnly: Bool
 
-    init(isRemote: Bool = false) {
+    init(isRemote: Bool = false, correctionOnly: Bool = false) {
         self.isRemote = isRemote
+        self.correctionOnly = correctionOnly
     }
 
     /// いま使っている出力先。まだ落ち着いた出力先が無い・リモート中は nil。
@@ -44,15 +47,14 @@ struct OutputCorrectionList: View {
     /// 「スピーカーはつながないと設定できないのか」と読まれないように。名前は紐付けに残った名前があればそれ。
     private static let speakerKey = "speaker"
 
-    /// 並べる出力先。いまの出力先を先頭に（紐付けが無くても出す。選ぶのはたいていここ）、
-    /// 次に内蔵スピーカー（いまの出力先でなければ）、続けて紐付けてある他の出力先
-    /// （紐付けの無い他の出力先は覚えていないので出せない）。
+    /// 並べる出力先。いまの出力先を先頭に、次に内蔵スピーカー（いまの出力先でなければ）、続けて
+    /// つないだことのある他の出力先。**外れても消さない**（本人、2026-12-29）。
     private var devices: [ETOutputCorrectionDevice] {
         let key = current?.key
-        let bound = oc.bindings.map { ETOutputCorrectionDevice(key: $0.key, name: $0.name, kind: $0.kind) }
-        let speaker = bound.first { $0.key == Self.speakerKey }
+        let known = oc.known.map(\.device)
+        let speaker = known.first { $0.key == Self.speakerKey }
             ?? ETOutputCorrectionDevice(key: Self.speakerKey, name: "Speaker", kind: "speaker")
-        let others = bound.filter { $0.key != key && $0.key != Self.speakerKey }
+        let others = known.filter { $0.key != key && $0.key != Self.speakerKey }
         return (current.map { [$0] } ?? []) + (key == Self.speakerKey ? [] : [speaker]) + others
     }
 
@@ -67,20 +69,22 @@ struct OutputCorrectionList: View {
             Section {
                 ForEach(devices, id: \.key) { d in
                     let isCurrent = d.key == current?.key
-                    // 外しても行が残るもの（いまの出力先・内蔵スピーカー）は Remove を出さない。None で選び直す。
-                    let stays = isCurrent || d.key == Self.speakerKey
+                    // いまの出力先と内蔵スピーカーは一覧から外せない。
+                    let stays = d.key == oc.device?.key || d.key == Self.speakerKey
                     // 選ぶ画面はさらに押して進む。どちらの出し方でも、外側の NavigationStack に積まれる。
                     NavigationLink {
-                        OutputCorrectionChooser(oc: oc, store: store, device: d,
-                                                removable: !stays)
+                        // AirPods は、外れている間もつないでいるときと同じ画面。
+                        if !correctionOnly, !isRemote, oc.canSurround(d.key) {
+                            OutputSurroundView(device: d, fromList: true)
+                        } else {
+                            OutputCorrectionChooser(device: d, removable: !stays)
+                        }
                     } label: {
                         deviceRow(d, isCurrent: isCurrent)
                     }
-                    // いまの出力先以外は紐付けがあるから並んでいる。外すと行ごと無くなる
-                    // （選ぶ画面の Remove・None と同じ）。いまの出力先は外しても行が残るので、None で選び直す。
                     .swipeActions(edge: .trailing, allowsFullSwipe: true) {
                         if !stays {
-                            Button("Remove", role: .destructive) { oc.bind(d, preset: nil) }
+                            Button("Remove", role: .destructive) { oc.forget(d) }
                         }
                     }
                 }
@@ -90,13 +94,15 @@ struct OutputCorrectionList: View {
         .navigationBarTitleDisplayMode(.inline)
     }
 
-    /// 出力先 1 台の行。1 行目がプリセット（無ければ灰色の None）、2 行目が出力先、
+    /// 出力先 1 台の行。1 行目が広げ方とプリセット（無ければ灰色の None）、2 行目が出力先、
     /// 紐付けがあれば 3 行目に中身のエフェクトの名前。いまの出力先には右に In use。
     private func deviceRow(_ d: ETOutputCorrectionDevice, isCurrent: Bool) -> some View {
         let preset = oc.preset(for: d.key)
         // 中身は PresetStore の形をその場で読む。oc.bindings は名前だけなので、上書きにも付いていく
         // （PresetStore は書くたびに publish するので、この画面も読み直される）。
         let summary = preset.map { ETOutputCorrectionForm.summary(store.load($0)) } ?? ""
+        let chosen = [oc.surround(for: d.key)?.name, preset.map(ETUserPresetName.leaf)]
+            .compactMap { $0 }.joined(separator: " · ")
         return HStack(spacing: 12) {
             Image(systemName: ETOutputDevice.Kind(rawValue: d.kind)?.symbol ?? "speaker")
                 .font(.title3)
@@ -105,8 +111,8 @@ struct OutputCorrectionList: View {
                 .accessibilityHidden(true)
 
             VStack(alignment: .leading, spacing: 2) {
-                if let preset {
-                    Text(ETUserPresetName.leaf(preset))
+                if !chosen.isEmpty {
+                    Text(chosen)
                         .font(.body)
                         .foregroundStyle(.primary)
                         .lineLimit(typeSize.isAccessibilitySize ? 3 : 1)
@@ -143,12 +149,12 @@ struct OutputCorrectionList: View {
 /// フォルダの束ね方で並べる（前は `フォルダ/名前` の字を 1 本の平らな一覧に並べていて、探しにくかった）。
 /// 選ぶと紐付けて戻る。選ぶのは紐付けだけで、main の鎖には触らない。切のときも選べる（鳴らすのは入のときだけ）。
 /// 戻るのは dismiss で、押して進んだ画面なので 1 段だけ戻る（Presets から入ったときも Presets のシートは閉じない）。
-private struct OutputCorrectionChooser: View {
+struct OutputCorrectionChooser: View {
     @Environment(\.dismiss) private var dismiss
-    @ObservedObject var oc: OutputCorrection
-    @ObservedObject var store: PresetStore
+    @ObservedObject private var oc = OutputCorrection.shared
+    @ObservedObject private var store = PresetStore.shared
     let device: ETOutputCorrectionDevice
-    /// いまの出力先でないとき。外すと一覧から行ごと消えるので、None とは別に Remove を置く。
+    /// 一覧から外せるか。None は割り当てを外すだけで、行は残る。
     let removable: Bool
 
     var body: some View {
@@ -167,10 +173,13 @@ private struct OutputCorrectionChooser: View {
                     if !folder.name.isEmpty { Text(folder.name) }
                 }
             }
-            if removable && selected != nil {
+            if removable {
                 Section {
-                    Button("Remove", role: .destructive) { pick(nil) }
-                        .font(.body)
+                    Button("Remove", role: .destructive) {
+                        oc.forget(device)
+                        dismiss()
+                    }
+                    .font(.body)
                 }
             }
         }

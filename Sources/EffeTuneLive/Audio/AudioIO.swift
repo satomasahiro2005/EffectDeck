@@ -1394,8 +1394,6 @@ final class AudioIO: ObservableObject {
     private func followOutputDevice(_ route: AVAudioSessionRouteDescription) {
         let now = ProcessInfo.processInfo.systemUptime
         let device = Self.device(on: route)
-        let able = Self.canSpatialize(route)
-        if canSurround != able { canSurround = able }
         let step = deviceSwitch.observe(device,
                                         active: running && !overriding && EffeTuneDSP.shared.ready
                                             && !RemoteMirror.shared.isRemote,
@@ -1418,6 +1416,12 @@ final class AudioIO: ObservableObject {
             OutputCorrection.shared.deviceSettled(d)
             // 音量も落ち着いた出力先のものを読み直す（音量に追従するカード）。
             ETVolumeFollower.shared.deviceSettled()
+        }
+        // 出力先が落ち着いている間だけ見る。揺れている間に出すと、案内の Turn On が前の出力先に付く。
+        if let device, device.key == deviceSwitch.settled {
+            let able = Self.canSpatialize(route)
+            if canSurround != able { canSurround = able }
+            if able { OutputCorrection.shared.noteCanSurround() }
         }
     }
 
