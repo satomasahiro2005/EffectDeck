@@ -371,16 +371,15 @@ final class SurroundTests: XCTestCase {
 
     /// 2ch の出力で 3 本目より先を使う鎖を鳴らしているときだけ、Settings に出す。
     func testSkippedSurroundIsReported() {
-        func reported(_ own: ETSurroundLayout?, _ hw: Int, _ ok: Bool) -> Bool {
+        func issues(_ own: ETSurroundLayout?, _ hw: Int, _ ok: Bool) -> [String] {
             var s = snapshot(own, hw, ok)
-            s.hasPeer = true
             s.chainSurround = own != nil
-            return ETIssue.current(s).contains { $0.id == "surround" }
+            return ETIssue.current(s).map(\.id)
         }
-        XCTAssertTrue(reported(.height714, 2, false))
-        XCTAssertFalse(reported(.height714, 2, true))
-        XCTAssertFalse(reported(.height714, 8, false))
-        XCTAssertFalse(reported(nil, 2, false))
+        XCTAssertEqual(issues(.height714, 2, false), ["surround"])
+        XCTAssertEqual(issues(.height714, 2, true), [])
+        XCTAssertEqual(issues(.height714, 8, false), [])
+        XCTAssertEqual(issues(nil, 2, false), [])
     }
 
     func testDelayCountsTheSurroundFeed() {
@@ -389,14 +388,8 @@ final class SurroundTests: XCTestCase {
         XCTAssertEqual(d?.totalMs, 224)
         XCTAssertEqual(d?.summary, "Total delay 224 ms · input 64.0 · surround 160.0")
         XCTAssertEqual(ETStripReading(s).ioMs, 224)
-        // 畳むときは、ふつうの出口と同じ。
+        // 2ch で出しているときは、ふつうの出口と同じ。
         XCTAssertEqual(ETDelayReading(snapshot(.height714, 2, false))?.summary,
                        "Total delay 69 ms · input 64.0 · buffer 5.0")
-    }
-
-    func testFoldIsReported() {
-        XCTAssertEqual(ETIssue.current(snapshot(.height714, 2, false)).map(\.id), ["surround"])
-        XCTAssertEqual(ETIssue.current(snapshot(.height714, 2, true)).map(\.id), [])
-        XCTAssertEqual(ETIssue.current(snapshot(nil, 2, false)).map(\.id), [])
     }
 }

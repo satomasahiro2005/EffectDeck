@@ -1188,7 +1188,7 @@ final class AudioIO: ObservableObject {
             return
         }
 
-        let own = plan.chainLayout ?? ETSurround.layout(of: EffeTuneDSP.shared.chain, current: nil) {
+        let own = self.plan.chainLayout ?? ETSurround.layout(of: EffeTuneDSP.shared.chain, current: nil) {
             ETJSFXHost.shared.outputCount(instanceID: $0.externalInstanceID)
         }
         if chainSurround != own { chainSurround = own }
