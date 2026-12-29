@@ -333,7 +333,7 @@ struct ETChannelReading: Equatable {
 
 /// AirPods Spatial Audio の行の小さい字と絵。
 ///
-/// **掛かっていないときも沈めない。**灰色にすると、押せないように見える（本人、2026-12-29）。
+/// **掛かっていないときも沈めない。**灰色にすると、押せないように見える。
 /// 入れてあるのに聞こえないわけは、字で言う。
 struct ETSurroundRowText: Equatable {
     var title: String

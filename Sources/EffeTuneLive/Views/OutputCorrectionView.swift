@@ -68,7 +68,7 @@ struct OutputCorrectionList: View {
     private static let speakerKey = "speaker"
 
     /// 並べる出力先。いまの出力先を先頭に、次に内蔵スピーカー（いまの出力先でなければ）、続けて
-    /// つないだことのある他の出力先。**外れても消さない**（本人、2026-12-29）。
+    /// つないだことのある他の出力先。**外れても消さない。**
     private var devices: [ETOutputCorrectionDevice] {
         let key = current?.key
         let known = oc.known.map(\.device)
