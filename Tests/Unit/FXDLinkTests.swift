@@ -1,5 +1,5 @@
 //  FXDLinkTests.swift
-//  共有リンク（ETFXDLink）。作るのは effectdeck.nemut.ai だけで、別名の fxd.nemut.ai は読むだけ。
+//  共有リンク（ETFXDLink）。JSFX は effectdeck.nemut.ai/j#…、鎖は fxd.nemut.ai/c/… で作る。
 //
 //  **約束は site/test-vector.json。**サイトの復号（site/test.mjs）も同じファイルを読む。
 //  ここで戻せてサイトで戻せない、またはその逆が起きたら、アプリの無い人に見える
@@ -102,6 +102,32 @@ final class FXDLinkTests: XCTestCase {
         XCTAssertThrowsError(try ETFXDLink.decode(bomb))
 
         XCTAssertThrowsError(try ETFXDLink.decode(String(repeating: "A", count: ETFXDLink.payloadLimit + 4)))
+    }
+
+    // MARK: - 鎖の短いリンク
+
+    /// サイト（site/src/short.js）が node の zlib で作った payload を、アプリも読む。
+    func testReadsAShortChainLinkMadeByTheSite() throws {
+        let link = "https://fxd.nemut.ai/c/i65WSs5VslJ6smfW0wVbFD7M75v9fke_ko5Sap6SVUlRaaqOUh5IPjg1uSQzP0-pVqcaXSosP6c0N1VJR6ksR8lK17g2FgA"
+        XCTAssertEqual(ETFXDLink.route(try XCTUnwrap(URL(string: link))), .chain(link))
+        let back = ETShareLink.parse(link, catalog: ETCatalog)
+        XCTAssertEqual(back.map(\.spec.type), [ETSection.type, "VolumePlugin"])
+        XCTAssertEqual(back.first?.sectionName, "会場 🎛️")
+    }
+
+    func testShortChainLinkShape() throws {
+        let json = Data(#"[{"en":true,"nm":"Volume","vl":-3}]"#.utf8)
+        let url = try XCTUnwrap(ETFXDLink.chainURL(json: json))
+        XCTAssertEqual(url.host, "fxd.nemut.ai")
+        XCTAssertTrue(url.path.hasPrefix("/c/"))
+        XCTAssertEqual(try ETFXDLink.decode(String(url.path.dropFirst(3))), String(decoding: json, as: UTF8.self))
+        XCTAssertNil(ETFXDLink.chainURL(json: Data()))
+        XCTAssertNil(ETFXDLink.chainURL(json: Data(count: ETFXDLink.sourceLimit + 1)))
+        // 壊れたものは鎖として届き、読む側が「鎖が無い」と言う。ほかの宛先の /c/ は読まない。
+        let broken = "https://fxd.nemut.ai/c/AAAA"
+        XCTAssertEqual(ETFXDLink.route(try XCTUnwrap(URL(string: broken))), .chain(broken))
+        XCTAssertTrue(ETShareLink.parse(broken, catalog: ETCatalog).isEmpty)
+        XCTAssertEqual(ETFXDLink.route(try XCTUnwrap(URL(string: "https://effetune.frieve.com/c/AAAA"))), .ignored)
     }
 
     // MARK: - 行き先

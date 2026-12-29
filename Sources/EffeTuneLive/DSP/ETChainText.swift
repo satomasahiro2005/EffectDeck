@@ -181,8 +181,8 @@ enum ETChainText {
         return try? JSONSerialization.jsonObject(with: data)
     }
 
-    /// `?p=`の付いたリンク。httpで始まるものは、途中の改行や空白（折り返して貼られたもの）を
-    /// 詰めてからも読む。URLComponentsは空白があると読まない。
+    /// `?p=`の付いたリンクと、短いリンク（ETFXDLink.chainURL）。httpで始まるものは、途中の改行や
+    /// 空白（折り返して貼られたもの）を詰めてからも読む。URLComponentsは空白があると読まない。
     private static func linkJSON(_ text: String) -> Any? {
         var candidates = [text]
         let lower = text.lowercased()
@@ -190,9 +190,12 @@ enum ETChainText {
             candidates.append(String(text.filter { !$0.isWhitespace }))
         }
         for candidate in candidates {
-            if let comps = URLComponents(string: candidate),
-               let p = comps.queryItems?.first(where: { $0.name == "p" })?.value,
-               let json = base64JSON(p) {
+            guard let comps = URLComponents(string: candidate) else { continue }
+            if let p = comps.queryItems?.first(where: { $0.name == "p" })?.value, let json = base64JSON(p) {
+                return json
+            }
+            if let payload = ETFXDLink.shortPayload(comps), let text = try? ETFXDLink.decode(payload),
+               let json = object(text) {
                 return json
             }
         }

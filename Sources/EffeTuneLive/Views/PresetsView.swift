@@ -710,8 +710,8 @@ struct PresetsView: View {
                 }
                 .foregroundStyle(externalCount == 0 ? Color.green : Color.orange)
             }
-            // **共有はいつも effectdeck.nemut.ai のリンク。**アプリが入っていれば Universal Link で
-            // そのまま開き、入っていなければ鎖の中身と App Store へのページになる。
+            // **共有はいつもこちらのサイトの短いリンク**（ETFXDLink.chainURL）。開くとサイトが長いリンクへ
+            // 転送し、アプリが入っていれば Universal Link で開く。入っていなければ鎖の中身と App Store へのページになる。
             // PC の EffeTune で開く人には、そのページが AU と JSFX を落とした EffeTune のリンクを出す
             // （site/src/parse.js の effeTuneLink。落とし方は ETShareLink.effeTuneForm と同じ）。
             // 以前は内蔵だけの鎖を effetune.frieve.com のリンクで出していたので、iPhone で押すと

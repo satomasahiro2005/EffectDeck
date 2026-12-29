@@ -28,9 +28,9 @@ enum ETShareLink {
     /// 落とす理由は無い。**中身の形も `?p=<base64>` も上流と同じにしてあるので、
     /// 読む側（`parse`）は同じ道で受けられる。違うのは宛先だけ。
     ///
-    /// **effectdeck.nemut.ai で作る。**associated domain はここだけで、アプリの無い人には
-    /// 同じ URL が公式ページになる。fxd.nemut.ai は人が打つための別名（effectdeck へ 301）で、
-    /// こちらからは作らない。受けるのはどちらでもよい（ETFXDLink.route）。
+    /// **ふだん作るのは、これを縮めた短いリンク**（ETFXDLink.chainURL）。長いままにするのは、
+    /// 大きすぎてサイトが戻せない鎖（AU の状態を抱えたものなど）だけ。アプリの無い人には、どちらも
+    /// 鎖の中身と App Store へのページになる。
     static let deckBase = "https://effectdeck.nemut.ai/"
 
     // MARK: - 書く
@@ -65,16 +65,18 @@ enum ETShareLink {
     }
 
     static func deckURL(for items: [PipelineStore.Loaded]) -> URL? {
-        link(base: deckBase, form: PipelineStore.shortForm(items))
+        let form = PipelineStore.shortForm(items)
+        return json(form).flatMap(ETFXDLink.chainURL) ?? link(base: deckBase, form: form)
+    }
+
+    private static func json(_ form: [[String: Any]]) -> Data? {
+        guard !form.isEmpty else { return nil }
+        return try? JSONSerialization.data(withJSONObject: form, options: [.withoutEscapingSlashes, .sortedKeys])
     }
 
     /// ショート形式を`<base>?p=<base64>`にする。
     private static func link(base: String, form: [[String: Any]]) -> URL? {
-        guard !form.isEmpty,
-              let data = try? JSONSerialization.data(withJSONObject: form,
-                                                     options: [.withoutEscapingSlashes,
-                                                               .sortedKeys]),
-              var comps = URLComponents(string: base) else { return nil }
+        guard let data = json(form), var comps = URLComponents(string: base) else { return nil }
 
         // **`+` は自分で %2B にする。**
         // URLComponents は `+` をクエリの正しい文字と見て素通しするが、

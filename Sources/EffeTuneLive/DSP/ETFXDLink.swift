@@ -1,12 +1,14 @@
 //  ETFXDLink.swift
 //  EffectDeck の共有リンク（effectdeck.nemut.ai）を読み書きする。
 //
-//  **作るのも associated domain も effectdeck.nemut.ai だけ。**
-//  fxd.nemut.ai は人がプロフィールや投稿に打つための短い別名で、AASA も含めて
-//  全部を effectdeck の同じパスとクエリへ 301 する（site/src/worker.js）。
-//  アプリは fxd を作らないが、来たら読む（コピペやバナー経由で届くことがある）。
+//  鎖は `https://fxd.nemut.ai/c/<payload>`。payload は ETShareLink の `?p=` と同じ JSON を
+//  raw DEFLATE で縮めて base64url にしたもの。`?p=` のままだと 4,000 字を超えることがあり、
+//  Discord（1 通 2,000 字）などに貼れなかった。
+//  開くとサイトが `https://effectdeck.nemut.ai/?p=<base64>` へ転送し、そこで Universal Link が立つ
+//  （site/src/short.js）。だから短いリンクを知らない版のアプリでも開く。別のドメインへ飛ぶときにしか
+//  立たないので、短いほうは fxd に置く。
+//  `?p=` のリンクも今までどおり読む。読むのはどちらも ETShareLink.parse。
 //
-//  鎖は `/?p=<base64>`。形は ETShareLink と同じで、読むのも ETShareLink.parse。
 //  JSFX 1 本は `/j#<payload>`。payload は UTF-8 のソースを raw DEFLATE（RFC 1951）に
 //  かけて base64url（`=` なし）にしたもの。
 //
@@ -25,17 +27,17 @@ import Foundation
 
 enum ETFXDLink {
 
-    /// 送る側の宛先。**リンクは必ずこちらで作る。**associated domain はここ 1 つ。
-    /// fxd.nemut.ai は作らない。fxd は 301 しか返さず AASA も持たないので、
-    /// fxd のリンクは Universal Link にならずブラウザで effectdeck へ転送される。
+    /// JSFX と、長いままの鎖の宛先。
     static let host = "effectdeck.nemut.ai"
+    /// 鎖の短いリンクの宛先（頭の説明）。
+    static let shortHost = "fxd.nemut.ai"
 
     /// 鎖を受ける宛先。Universal Link で来るのは effectdeck だけ。
     /// fxd と effetune.frieve.com は Universal Link では来ないが、
     /// ほかの口（コピペなど）から来たら同じ道で読む。
     static let chainHosts: Set<String> = ["fxd.nemut.ai", "effectdeck.nemut.ai", "effetune.frieve.com"]
 
-    /// JSFX を受ける宛先。こちらの 2 つだけ（fxd は受けるだけで作らない）。
+    /// JSFX と、鎖の短いリンクを受ける宛先。こちらの 2 つだけ。
     static let jsfxHosts: Set<String> = ["fxd.nemut.ai", "effectdeck.nemut.ai"]
 
     /// 共有するソースの上限。**64 KB。**
@@ -69,6 +71,12 @@ enum ETFXDLink {
         let payload = try encode(source)
         guard let url = URL(string: "https://\(host)/j#\(payload)") else { throw Failure.unreadableSource }
         return url
+    }
+
+    /// `https://fxd.nemut.ai/c/<payload>`。長すぎてサイトが戻せないものは nil（長いリンクのまま渡す）。
+    static func chainURL(json: Data) -> URL? {
+        guard !json.isEmpty, json.count <= sourceLimit, let packed = deflate(json) else { return nil }
+        return URL(string: "https://\(shortHost)/c/\(base64url(packed))")
     }
 
     static func encode(_ source: String) throws -> String {
@@ -107,7 +115,15 @@ enum ETFXDLink {
         if chainHosts.contains(host), comps.queryItems?.contains(where: { $0.name == "p" }) == true {
             return .chain(url.absoluteString)
         }
+        // 中身を戻すのは読む側（ETChainText）。壊れていれば「鎖が無い」になる。
+        if shortPayload(comps) != nil { return .chain(url.absoluteString) }
         return .ignored
+    }
+
+    /// 鎖の短いリンクの payload。そうでなければ nil。
+    static func shortPayload(_ comps: URLComponents) -> String? {
+        guard let host = comps.host?.lowercased(), jsfxHosts.contains(host), comps.path.hasPrefix("/c/") else { return nil }
+        return String(comps.path.dropFirst(3))
     }
 
     static func decode(_ payload: String) throws -> String {

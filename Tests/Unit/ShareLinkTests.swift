@@ -7,7 +7,7 @@
 //      読めてしまうので、送った側では気付けない。ここでは URLSearchParams と同じ読み方で読む
 //    - effetune.frieve.com へのリンクから外部の段（AU / JSFX）を外す。同じバスの中の段は消し、
 //      バスを渡る段は 0 dB の Volume に替えて ib / ob / ch と入切を残す
-//    - effectdeck.nemut.ai へのリンクは外部の段をそのまま運ぶ
+//    - こちらどうしのリンクは外部の段をそのまま運び、Discord（1 通 2,000 字）に貼れる長さに収まる
 
 import XCTest
 
@@ -123,8 +123,7 @@ final class ShareLinkTests: XCTestCase {
     func testPlusEncodedAsPercent2B() throws {
         let name = try nameWhoseLinkHasPlus()
         let chain = [section(name), try effect("VolumePlugin")]
-        for (label, url) in [("effetune", ETShareLink.url(for: chain)),
-                             ("deck", ETShareLink.deckURL(for: chain))] {
+        for (label, url) in [("effetune", ETShareLink.url(for: chain))] {
             let link = try XCTUnwrap(url, label)
             let query = try XCTUnwrap(rawQuery(link), label)
             XCTAssertFalse(query.contains("+"), "\(label): 素の + が残っている: \(query)")
@@ -221,7 +220,7 @@ final class ShareLinkTests: XCTestCase {
     func testDeckLinkKeepsExternals() throws {
         let chain = [try effect("VolumePlugin"), external(inputBus: 0, outputBus: 0, channelSpec: 17)]
         let link = try XCTUnwrap(ETShareLink.deckURL(for: chain))
-        XCTAssertTrue(link.absoluteString.hasPrefix(ETShareLink.deckBase + "?p="))
+        XCTAssertTrue(link.absoluteString.hasPrefix("https://fxd.nemut.ai/c/"))
         let back = ETShareLink.parse(link.absoluteString, catalog: ETCatalog)
         XCTAssertEqual(back.count, 2)
         XCTAssertEqual(back[1].externalID, "au:aufx-dely-abcd")
@@ -248,5 +247,37 @@ final class ShareLinkTests: XCTestCase {
         XCTAssertEqual(ETShareLink.deckURL(for: nodes), ETShareLink.deckURL(for: loaded))
         XCTAssertEqual(ETShareLink.effeTuneForm(nodes).map { $0 as NSDictionary },
                        ETShareLink.effeTuneForm(loaded).map { $0 as NSDictionary })
+    }
+
+    // MARK: - 短いリンク
+
+    /// 同梱のプリセットは、どれも Discord の 1 通に、文を添えて貼れる。
+    func testBundledPresetsFitInOneMessage() throws {
+        for preset in ETBundledPresets {
+            let items = ETShareLink.parse(preset.json, catalog: ETCatalog)
+            let link = try XCTUnwrap(ETShareLink.deckURL(for: items), preset.name)
+            XCTAssertLessThan(link.absoluteString.count, 1000, preset.name)
+            let back = ETShareLink.parse(link.absoluteString, catalog: ETCatalog)
+            XCTAssertEqual(PipelineStore.shortForm(back).map { $0 as NSDictionary },
+                           PipelineStore.shortForm(items).map { $0 as NSDictionary }, preset.name)
+        }
+    }
+
+    /// サイトが戻せない大きさ（64 KB 超）の鎖は、長いリンクのまま渡す。
+    func testHugeChainKeepsTheLongLink() throws {
+        var big = external(inputBus: 0, outputBus: 0, channelSpec: 17)
+        big.externalState = Data((0..<60_000).map { UInt8(truncatingIfNeeded: $0 &* 7919 >> 3) })
+        let link = try XCTUnwrap(ETShareLink.deckURL(for: [big]))
+        XCTAssertTrue(link.absoluteString.hasPrefix(ETShareLink.deckBase + "?p="))
+        XCTAssertEqual(ETShareLink.parse(link.absoluteString, catalog: ETCatalog).first?.externalState, big.externalState)
+    }
+
+    /// 返事や投稿の中に混じった短いリンクも、折り返されたものも読む。
+    func testShortLinkInsideText() throws {
+        let link = try XCTUnwrap(ETShareLink.deckURL(for: [try effect("VolumePlugin"), try effect("DelayPlugin")])).absoluteString
+        let folded = link.prefix(40) + "\n" + link.dropFirst(40)
+        for text in ["Try this one! \(link).", "<\(link)>", String(folded)] {
+            XCTAssertEqual(ETShareLink.parse(text, catalog: ETCatalog).map(\.spec.type), ["VolumePlugin", "DelayPlugin"], text)
+        }
     }
 }
