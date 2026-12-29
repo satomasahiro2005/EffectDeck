@@ -45,7 +45,11 @@ struct ETAudioSnapshot: Equatable {
     var applied: Int = 0
     /// 鎖を回す本数・出す本数と、多チャンネルの出口が足す遅れ（ms）。
     var plan = ETOutputPlan.make(layout: nil, hardware: 2, canSpatialize: false)
+    var spatialState = ETSpatialState.on
     var surroundMs: Double = 0
+
+    /// 多チャンネルで出しているのに、iOS が 2 本へ畳んでいる（コントロールセンターで切ってある）。
+    var flattened: Bool { plan.spatial && spatialState == .off }
 
     // ETLinkReceiver（拡張と本体のあいだ）
     /// 再同期で置き直す狙いの値（設定の Extension link）。その瞬間の溜まりではない。
@@ -291,6 +295,8 @@ struct ETChannelReading: Equatable {
     let spatial: Bool
     /// 鎖は 2 本のままで、出口で広げている。
     let spreads: Bool
+    /// 耳に届く本数。空間オーディオなら出口の本数、畳まれていれば 2。
+    let heard: Int
 
     /// 鳴らしていない間は作らない。
     init?(_ s: ETAudioSnapshot) {
@@ -299,23 +305,24 @@ struct ETChannelReading: Equatable {
         outputs = s.plan.outputs
         spreads = s.plan.spreads
         layout = s.plan.layout?.name
-        spatial = s.plan.spatial
+        spatial = s.plan.spatial && !s.flattened
+        heard = s.flattened ? 2 : s.plan.outputs
     }
 
     /// "2"、"8"、"12 (7.1.4)"、畳んでいるときは "12 (7.1.4) → 2"、出口で広げているときは "2 → 12 (7.1.4)"。
     var value: String {
         guard let layout else { return "\(channels)" }
-        if spreads { return "\(channels) → \(outputs) (\(layout))" }
-        return "\(channels) (\(layout))" + (spatial ? "" : " → \(outputs)")
+        let run = spreads ? "\(channels) → \(outputs) (\(layout))" : "\(channels) (\(layout))"
+        return run + (spatial ? "" : " → \(heard)")
     }
 
     /// 帯の下の段。空間オーディオへ渡しているなら並びの名前、そうでなければ出している本数。
-    var outText: String { spatial ? (layout ?? "\(outputs)") : "\(outputs)" }
+    var outText: String { spatial ? (layout ?? "\(heard)") : "\(heard)" }
 
     var voice: String {
         let run = "Effects run on \(channels) channels"
         if spatial, let layout { return run + ", playing \(layout) in Spatial Audio" }
-        return outputs == channels ? run : run + ", mixed down to \(outputs)"
+        return heard == channels ? run : run + ", mixed down to \(heard)"
     }
 }
 
@@ -329,11 +336,13 @@ struct ETSurroundRowText: Equatable {
     var symbol = "airpods.pro"
 
     /// - Parameter pick: 選んであるプリセット。切ってあっても渡す。
-    init(pick: ETSurroundPick?, plan: ETOutputPlan, symbol: String) {
+    init(pick: ETSurroundPick?, plan: ETOutputPlan, state: ETSpatialState, symbol: String) {
         // 鎖が自分で 3 本目より先を使っていれば、選んだものは掛けず、鎖の音をそのまま出す。
         let own = plan.spatial ? plan.chainLayout : nil
         detail = own.map { "From Chain · \($0.name)" } ?? pick?.title ?? "None"
-        isLive = plan.spreads
+        // どこで切ってあるかを書く。灰色になるだけだと、この行の電源で戻せるように見える。
+        if plan.spatial, state == .off { detail += " · Off in Control Center" }
+        isLive = plan.spreads && state == .on
         self.symbol = symbol
     }
 }
@@ -559,7 +568,7 @@ struct ETIssue: Identifiable {
         }
 
         // 4. サラウンドの鎖を 2ch へ畳んでいる。広がりは聞こえない。
-        if s.running, s.plan.folds {
+        if s.running, s.plan.folds || s.flattened {
             out.append(ETIssue(
                 id: "surround",
                 tone: .normal,

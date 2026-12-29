@@ -472,18 +472,20 @@ struct PipelineView: View {
             if correctionDetail != next { correctionDetail = next }
         }
         .onReceive(OutputCorrection.shared.$surround
-            .combineLatest(OutputCorrection.shared.$known, OutputCorrection.shared.$device, io.$plan)) {
-            pick, known, device, plan in
+            .combineLatest(OutputCorrection.shared.$known, OutputCorrection.shared.$device)
+            .combineLatest(io.$plan, io.$spatialState)) { parts, plan, state in
+            let (pick, known, device) = parts
             // 絵はいまの AirPods のもの。外れている間は、つないだことのあるもの。
             let pods = known.filter(\.canSurround).map(\.device)
             let next = (pods.first { $0.key == device?.key } ?? pods.first).map {
-                ETSurroundRowText(pick: pick, plan: plan, symbol: ETOutputDevice.symbol(for: $0, canSurround: true))
+                ETSurroundRowText(pick: pick, plan: plan, state: state,
+                                  symbol: ETOutputDevice.symbol(for: $0, canSurround: true))
             }
             if surroundRow != next { surroundRow = next }
         }
-        .onReceive(io.$canSurround
+        .onReceive(io.$spatialState
             .combineLatest(OutputCorrection.shared.$surroundOffered, OutputCorrection.shared.$surroundOn, io.$plan)) {
-            let next = $0 && !$1 && !$2 && $3.chainLayout == nil
+            let next = $0 != .away && !$1 && !$2 && $3.chainLayout == nil
             if offersSurround != next { offersSurround = next }
         }
         // 並べ方を切り替える。片付けは前の並べ方が出ているうちに済ませる。

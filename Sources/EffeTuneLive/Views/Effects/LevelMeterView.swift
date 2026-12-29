@@ -77,15 +77,7 @@ struct LevelMeterView: View {
 
     @ViewBuilder private var meter: some View {
         if let r = reading {
-            MeterView(channels: channels(r),
-                      range: Self.floorDB...0,
-                      ticks: Self.ticks,
-                      holdsPeak: true,
-                      holdTime: Self.holdTime,
-                      fallRate: Self.fallRate,
-                      rowHeight: rowHeight(count: r.peaks.count),
-                      showsReadout: true,
-                      badge: overloadBadge)
+            Self.meter(channels(r), rowHeight: rowHeight(count: r.peaks.count), badge: overloadBadge)
         } else {
             // 枠が来ていない。値が無いことと -inf は違うので、棒は描かない。
             MeterView(channels: [],
@@ -95,9 +87,25 @@ struct LevelMeterView: View {
         }
     }
 
+    /// 棒の出し方。AirPods Spatial Audio の画面（SurroundLevels）も、これをそのまま使う。
+    static func meter(_ channels: [ETMeterChannel], rowHeight: CGFloat, badge: String? = nil) -> MeterView {
+        MeterView(channels: channels,
+                  range: floorDB...0,
+                  ticks: ticks,
+                  holdsPeak: true,
+                  holdTime: holdTime,
+                  fallRate: fallRate,
+                  rowHeight: rowHeight,
+                  showsReadout: true,
+                  badge: badge)
+    }
+
+    /// 段が多いとき（8 段より多い）の棒の高さ。
+    static let denseRowHeight: CGFloat = 9
+
     /// 棒の高さ。畳んだら少し細くするが、読める太さは保つ。
     private func rowHeight(count: Int) -> CGFloat {
-        if count > 8 { return 9 }
+        if count > 8 { return Self.denseRowHeight }
         if graphOnly { return count > 2 ? 9 : 13 }
         return count > 2 ? 12 : 18
     }
@@ -124,7 +132,7 @@ struct LevelMeterView: View {
     }
 
     /// 描くたび（1 秒に 60 回）に組み立てないよう、先に作っておく。
-    private static let placeLabels: [ETSurroundLayout: [String]] = {
+    static let placeLabels: [ETSurroundLayout: [String]] = {
         var out: [ETSurroundLayout: [String]] = [:]
         for layout in ETSurroundLayout.allCases {
             let places = layout.places, width = places.map(\.count).max() ?? 0

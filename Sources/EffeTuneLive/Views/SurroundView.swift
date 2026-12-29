@@ -18,15 +18,16 @@ struct SurroundView: View {
     @ObservedObject private var store = PresetStore.shared
     /// AudioIO は丸ごと観測しない（3.3Hz で publish する）。要る値だけ写す。
     @State private var plan = AudioIO.shared.plan
+    @State private var state = AudioIO.shared.spatialState
+    @State private var showsHelp = false
     /// 自分のもののうち、ここで使えるもの。中身を読んで調べるので、描くたびには作らない。
     @State private var mine: [String] = []
 
     var body: some View {
         NavigationStack {
             List {
-                Section {
-                    SurroundLevels(plan: plan)
-                }
+                Section { status }
+                Section { SurroundLevels(plan: plan) }
                 Section {
                     // 鎖が自分で 3 本目より先を使っている間は、その音が出ている。**選ぶのは止めない。**
                     // 鎖で直して保存したものを、そのまま続けて選べるように（鎖をステレオに替えると効く）。
@@ -52,10 +53,42 @@ struct SurroundView: View {
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
             }
+            .navigationDestination(isPresented: $showsHelp) { SpatialTipsView() }
         }
         .onReceive(AudioIO.shared.$plan) { plan = $0 }
+        .onReceive(AudioIO.shared.$spatialState) { state = $0 }
         .onChange(of: store.names, initial: true) { _, names in
             mine = names.filter { oc.canSurround(preset: $0) }
+        }
+    }
+
+    /// いまの様子と、次にすること。ホームの ConnectBanner と同じ並び。
+    /// **いつも出し、高さも変えない。**切り替えて聴き比べている間に下の一覧をずらさない。
+    private var status: some View {
+        let (title, instruction) = switch state {
+        case .away: ("AirPods not connected", "Connect AirPods to hear it.")
+        case _ where !plan.spatial: ("Spatial Audio is off", "Choose a preset below to turn it on.")
+        case .off: ("Spatial Audio is off", "Turn it on in Control Center while EffectDeck is open.")
+        case .on: ("Spatial Audio is on", "Choose Fixed or Head Tracked in Control Center while EffectDeck is open.")
+        }
+        return HStack(alignment: .top, spacing: 12) {
+            Image(systemName: "airpods.pro")
+                .etFont(size: 20)
+                .foregroundStyle(.tint)
+                .frame(width: 26)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(title)
+                    .etFont(size: 15, weight: .semibold)
+                Text(instruction)
+                    .etFont(size: 12)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(2, reservesSpace: true)
+            }
+            Spacer(minLength: 4)
+            Button("Help") { showsHelp = true }
+                .etFont(size: 13, weight: .semibold)
+                .buttonStyle(.bordered)
         }
     }
 
@@ -66,10 +99,9 @@ struct SurroundView: View {
     }
 }
 
-/// 出口のチャンネルごとの音量。棒の色はレベルメーター（MeterView）と同じ。
+/// 出口のチャンネルごとの音量。**レベルメーター（LevelMeterView）と同じ部品を、同じ設定で使う。**
 ///
-/// **棒はいつも 7.1.4 の 12 本ぶん並べる。**本数に合わせて増減させると、切り替えて聴き比べるたびに
-/// 下の一覧がずれる。使っていない所は名前を薄くし、番号を付けない。
+/// ステレオのときも 7.1.4 の 12 段のまま出す。段が増減すると、切り替えて聴き比べるたびに下の一覧がずれる。
 struct SurroundLevels: View {
     let plan: ETOutputPlan
 
@@ -77,68 +109,35 @@ struct SurroundLevels: View {
 
     /// 前のコマの値。描くたびに書くので、画面を作り直させない入れ物に置く。
     private final class Meter {
-        var raw = [Float](repeating: 0, count: 16)
-        var shown = [Double](repeating: -60, count: 16)   // floorDB
+        var peaks = [Float](repeating: 0, count: 16)
+        var bars = [Double](repeating: -200, count: 16)
         var last = 0.0
     }
 
-    private static let columns = ETSurroundLayout.height714.places
-    private static let floorDB = -60.0
-    private static let barHeight: CGFloat = 72
-
     var body: some View {
-        // チャンネルの番号（0 始まり）→ どの棒か。4.0 は 3・4 本目が Ls・Rs に当たる。
-        let used: [Int] = plan.spatial
-            ? (plan.layout?.places ?? []).compactMap { Self.columns.firstIndex(of: $0) }
-            : Array(0..<min(plan.outputs, Self.columns.count))
+        let layout = (plan.spatial ? plan.layout : nil) ?? .height714
         TimelineView(.animation(minimumInterval: 1.0 / 30)) { _ in
-            let levels = advance()
-            Canvas { context, size in
-                let step = size.width / CGFloat(Self.columns.count), width = min(14, step - 6)
-                for (column, name) in Self.columns.enumerated() {
-                    let channel = used.firstIndex(of: column)
-                    let mid = step * (CGFloat(column) + 0.5)
-                    let track = CGRect(x: mid - width / 2, y: 0, width: width, height: Self.barHeight)
-                    context.fill(Path(roundedRect: track, cornerRadius: 2), with: ETGraphShading.grid)
-                    if let channel {
-                        let height = Self.barHeight * (1 - levels[channel] / Self.floorDB)
-                        if height > 0.5 {
-                            let bar = CGRect(x: track.minX, y: track.maxY - height, width: width, height: height)
-                            context.fill(Path(roundedRect: bar, cornerRadius: 2), with: ETGraphShading.curve)
-                        }
-                        context.draw(label("\(channel + 1)"), at: CGPoint(x: mid, y: Self.barHeight + 9))
-                    }
-                    context.draw(label(name).foregroundStyle(channel == nil ? .quaternary : .secondary),
-                                 at: CGPoint(x: mid, y: Self.barHeight + 21))
-                }
-            }
+            LevelMeterView.meter(channels(layout), rowHeight: LevelMeterView.denseRowHeight)
         }
-        .frame(height: Self.barHeight + 28)
         .onAppear { ETOutputLevels.shared.setActive(true) }
         .onDisappear { ETOutputLevels.shared.setActive(false) }
-        .accessibilityElement()
-        .accessibilityLabel("Channel levels")
-        .accessibilityValue("\(used.count) channels")
     }
 
-    private func label(_ text: String) -> Text {
-        Text(text).font(.system(size: 9, weight: .semibold, design: .monospaced)).foregroundStyle(.secondary)
-    }
-
-    /// いま耳に届いている音の大きさ（dB）。落ちる速さはレベルメーターと同じ。
-    private func advance() -> [Double] {
+    /// いま耳に届いている音の大きさ。棒の落ち方はレベルメーターと同じ。
+    private func channels(_ layout: ETSurroundLayout) -> [ETMeterChannel] {
         let now = CACurrentMediaTime() - AudioIO.shared.displayDelay
         // 初めて描くときと、遅れの見積もりが変わって時刻が飛んだときは、1 コマぶんだけ見る。
         let elapsed = now - meter.last
         let span = elapsed > 0 && elapsed < 0.5 ? elapsed : 0.04
         meter.last = now
-        ETOutputLevels.shared.read(after: now - span, upTo: now, into: &meter.raw)
-        for i in meter.raw.indices {
-            let db = ETdB.fromAmplitude(meter.raw[i], floor: Self.floorDB)
-            let fallen = meter.shown[i] - LevelMeterView.fallRate * span
-            meter.shown[i] = min(0, max(db, fallen, Self.floorDB))
+        ETOutputLevels.shared.read(after: now - span, upTo: now, into: &meter.peaks)
+        let labels = LevelMeterView.placeLabels[layout] ?? []
+        return labels.indices.map { ch in
+            let db = ETdB.fromAmplitude(meter.peaks[ch], floor: LevelMeterView.floorDB)
+            meter.bars[ch] = max(db, meter.bars[ch] - LevelMeterView.fallRate * span, LevelMeterView.floorDB)
+            return ETMeterChannel(id: ch, label: labels[ch], levelDB: meter.bars[ch], peakDB: db,
+                                  clipped: meter.peaks[ch] > 1)
         }
-        return meter.shown
     }
 }
 

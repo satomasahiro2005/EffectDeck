@@ -334,14 +334,28 @@ final class SurroundTests: XCTestCase {
         XCTAssertEqual(spread?.value, "2 → 12 (7.1.4)")
         XCTAssertEqual(spread?.outText, "7.1.4")
         XCTAssertEqual(spread?.voice, "Effects run on 2 channels, playing 7.1.4 in Spatial Audio")
+        // コントロールセンターで切ってある間は、12 本で出していても耳に届くのは 2 本。
+        var off = snapshot(nil, 2, true, spread: .height714)
+        off.spatialState = .off
+        XCTAssertEqual(ETChannelReading(off)?.value, "2 → 12 (7.1.4) → 2")
+        XCTAssertEqual(ETChannelReading(off)?.outText, "2")
+        XCTAssertEqual(ETChannelReading(off)?.voice, "Effects run on 2 channels")
+        off = snapshot(.height714, 2, true)
+        off.spatialState = .off
+        XCTAssertEqual(ETChannelReading(off)?.value, "12 (7.1.4) → 2")
+        XCTAssertEqual(ETChannelReading(off)?.voice, "Effects run on 12 channels, mixed down to 2")
+        // ステレオで出しているときは関係ない。
+        off = snapshot(nil, 2, true)
+        off.spatialState = .off
+        XCTAssertEqual(ETChannelReading(off), stereo)
     }
 
     /// AirPods Spatial Audio の行。選んだ名前を出し、掛かっている間だけ明るくする。
     func testSurroundRowText() {
         func row(_ pick: ETSurroundPick?, _ layout: ETSurroundLayout? = nil, _ ok: Bool = true,
-                 spread: ETSurroundLayout? = nil) -> ETSurroundRowText {
+                 spread: ETSurroundLayout? = nil, state: ETSpatialState = .on) -> ETSurroundRowText {
             ETSurroundRowText(pick: pick, plan: ETOutputPlan.make(layout: layout, hardware: 2, canSpatialize: ok,
-                                                                 spread: spread), symbol: "airpods")
+                                                                 spread: spread), state: state, symbol: "airpods")
         }
         let arena = ETSurroundPick.system("Arena Stage")
         XCTAssertEqual(row(nil).detail, "None")
@@ -357,6 +371,12 @@ final class SurroundTests: XCTestCase {
         XCTAssertEqual(row(arena, .height714, spread: .height714).detail, "From Chain · 7.1.4")
         XCTAssertFalse(row(arena, .height714, spread: .height714).isLive)
         XCTAssertEqual(row(arena, .height714, false).detail, "Arena Stage")
+        // コントロールセンターで切ってある。どこで戻すかを書く。
+        XCTAssertEqual(row(arena, spread: .height714, state: .off).detail, "Arena Stage · Off in Control Center")
+        XCTAssertFalse(row(arena, spread: .height714, state: .off).isLive)
+        XCTAssertEqual(row(arena, .height714, state: .off).detail, "From Chain · 7.1.4 · Off in Control Center")
+        XCTAssertEqual(row(arena, state: .off).detail, "Arena Stage", "ステレオで出している間は言わない")
+        XCTAssertEqual(row(arena, nil, false, spread: .height714, state: .away).detail, "Arena Stage")
     }
 
     func testDelayCountsTheSurroundFeed() {

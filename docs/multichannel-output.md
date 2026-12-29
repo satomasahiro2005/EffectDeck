@@ -40,9 +40,12 @@ Sound goes out on more than two channels in two cases (`DSP/Surround.swift`).
 - The width is 12, in 7.1.4 order (L R C LFE Ls Rs Lrs Rrs Ltf Rtf Ltr Rtr). 5.1 and 7.1
   chains use the first 6 or 8. A chain that uses only channels 3 and 4 runs on 4 channels
   as front and rear pairs, because the bundled **4 Channel** presets are built that way.
-- On headphones where iOS reports Spatial Audio as on (AirPods), the channels go to iOS
-  unmixed through `AVSampleBufferAudioRenderer` (`Audio/SpatialOutput.swift`). This adds
-  160 ms on top of the usual delay.
+- On headphones that support Spatial Audio (AirPods), the channels go to iOS unmixed through
+  `AVSampleBufferAudioRenderer` (`Audio/SpatialOutput.swift`). This adds 160 ms on top of the
+  usual delay. They keep going there while Spatial Audio is off in Control Center, and iOS mixes
+  them down to stereo: going back to the stereo output removes the only place it can be turned on
+  again. iOS reports whether Spatial Audio is on, not whether it is supported, so headphones count
+  as supported once it has been on, or when their name contains AirPods or Beats.
 - On any other two-channel output they are mixed down to stereo. Settings says so.
 - Output correction, and effects added while surround is running, are routed to All when the
   effect treats every channel alike. The list of effects that do not was measured by running

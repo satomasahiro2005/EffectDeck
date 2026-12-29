@@ -295,14 +295,22 @@ final class AudioIO: ObservableObject {
         start()     // 頭で止めてから組む
     }
 
-    /// その経路で、iOS が多チャンネルを空間オーディオとして描けるか。
+    /// その経路へ、多チャンネルのまま渡すか。耳に着けるものに限る（本体のスピーカーも
+    /// `isSpatialAudioEnabled` は true を返すが、この出口からは鳴らない）。
     ///
-    /// `isSpatialAudioEnabled` は「出力が対応していて、入になっている」ときだけ true。耳に着ける
-    /// ものに限る（本体のスピーカーも true を返すが、この出口からは鳴らない）。
+    /// **コントロールセンターで空間オーディオが切ってあっても、対応した出力なら渡し続ける。**
+    /// 前は切られるとステレオの口（.playAndRecord）へ戻していた。すると、そのアプリの空間オーディオを
+    /// 入れ直す場所ごと無くなり、二度と戻せなかった（2026-12-29、本人の実機。起動し直しても同じ）。
+    /// 切ってある間は iOS が 2 本へ畳んで鳴らす。
+    ///
+    /// `isSpatialAudioEnabled` は「対応していて、入になっている」ときだけ true で、対応しているかだけを
+    /// 答える API は無い。一度でも入だったか（覚えてある）と、名前で決める。
     private static func canSpatialize(_ route: AVAudioSessionRouteDescription) -> Bool {
-        guard route.outputs.count == 1, let out = route.outputs.first, out.isSpatialAudioEnabled,
-              !ETAudioSessionRules.isOwnDevice(portName: out.portName) else { return false }
-        return [.bluetoothA2DP, .bluetoothLE, .headphones, .usbAudio].contains(out.portType)
+        guard route.outputs.count == 1, let out = route.outputs.first,
+              !ETAudioSessionRules.isOwnDevice(portName: out.portName),
+              [.bluetoothA2DP, .bluetoothLE, .headphones, .usbAudio].contains(out.portType) else { return false }
+        return out.isSpatialAudioEnabled || ETOutputDevice.namesAirPods(out.portName)
+            || device(on: route)?.key.map { OutputCorrection.shared.canSurround($0) } == true
     }
 
     /// いまの経路と鎖なら、どう出すか。`old` はいまの形。
@@ -326,8 +334,8 @@ final class AudioIO: ObservableObject {
         wantedPlan(session, from: plan, running: running)
     }
 
-    /// いまの出力で空間オーディオが効くか。AirPods をつないだときの案内が見る。
-    @Published private(set) var canSurround = false
+    /// いまの出力で空間オーディオがどうなっているか。行・選ぶ画面・案内・数字が見る。
+    @Published private(set) var spatialState = ETSpatialState.away
 
     /// いまの出口の様子。記録に出す。
     private var surroundLine: String {
@@ -1419,9 +1427,10 @@ final class AudioIO: ObservableObject {
         }
         // 出力先が落ち着いている間だけ見る。揺れている間に出すと、案内の Turn On が前の出力先に付く。
         if let device, device.key == deviceSwitch.settled {
-            let able = Self.canSpatialize(route)
-            if canSurround != able { canSurround = able }
-            if able { OutputCorrection.shared.noteCanSurround() }
+            let next: ETSpatialState = !Self.canSpatialize(route) ? .away
+                : route.outputs.first?.isSpatialAudioEnabled == true ? .on : .off
+            if spatialState != next { spatialState = next }
+            if next != .away { OutputCorrection.shared.noteCanSurround() }
         }
     }
 

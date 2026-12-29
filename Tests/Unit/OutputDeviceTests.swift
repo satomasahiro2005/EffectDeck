@@ -119,6 +119,10 @@ final class OutputDeviceTests: XCTestCase {
         XCTAssertEqual(symbol("AirPods Max", "wired"), "headphones")
         XCTAssertEqual(symbol("Speaker", "speaker", surround: false), "speaker.wave.2")
         XCTAssertEqual(symbol("?", ""), "speaker")
+
+        XCTAssertTrue(ETOutputDevice.namesAirPods("My airpods"))
+        XCTAssertTrue(ETOutputDevice.namesAirPods("Beats Fit Pro"))
+        XCTAssertFalse(ETOutputDevice.namesAirPods("WH-1000XM5"))
     }
 
     func testKindRawValuesRoundTrip() {

@@ -59,6 +59,11 @@ struct ETOutputDevice: Equatable {
         return canSurround && !has("Beats") ? "airpods.pro" : kind.symbol
     }
 
+    /// 名前から、空間オーディオに対応したものと分かるか。
+    static func namesAirPods(_ name: String) -> Bool {
+        ["AirPods", "Beats"].contains { name.range(of: $0, options: .caseInsensitive) != nil }
+    }
+
     /// 出力一覧の1回の読み。nil は「情報なし」で、決まっている出力先は動かさない。
     ///
     /// 自分の仮想デバイスが1つでも混じる読み（逃がしている最中の途中経過）と、
@@ -70,6 +75,15 @@ struct ETOutputDevice: Equatable {
               first.key != nil else { return nil }
         return first
     }
+}
+
+/// いまの出力で、空間オーディオがどうなっているか。
+enum ETSpatialState: Equatable {
+    /// 対応した出力（AirPods など）につながっていない。
+    case away
+    /// 対応しているが、コントロールセンターで切ってある。
+    case off
+    case on
 }
 
 // MARK: - 切り替えの時機
