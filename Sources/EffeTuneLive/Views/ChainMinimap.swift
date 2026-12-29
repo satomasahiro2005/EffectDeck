@@ -340,7 +340,8 @@ private struct ETMinimapLayerRow: View {
         // ETMinimapRow と同じ。アクセシビリティサイズだけ折り返した行どうしに余白を足す。
         .padding(.vertical, typeSize.isAccessibilitySize ? 6 : 0)
         .frame(minHeight: ETMinimapRow.height)
-        .opacity(isOn ? 1 : (contrast == .increased ? 0.8 : 0.55))
+        // 右の行と同じ。AirPods Spatial Audio は切っても沈めない。
+        .opacity(isOn || layer == .surround ? 1 : (contrast == .increased ? 0.8 : 0.55))
         .contentShape(.rect)
         .dropDestination(for: String.self) { items, _ in
             guard let type = items.first else { return false }

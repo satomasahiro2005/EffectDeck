@@ -77,7 +77,7 @@ struct LevelMeterView: View {
 
     @ViewBuilder private var meter: some View {
         if let r = reading {
-            Self.meter(channels(r), rowHeight: rowHeight(count: r.peaks.count), badge: overloadBadge)
+            Self.meter(channels(r), compact: graphOnly, badge: overloadBadge)
         } else {
             // 枠が来ていない。値が無いことと -inf は違うので、棒は描かない。
             MeterView(channels: [],
@@ -88,25 +88,22 @@ struct LevelMeterView: View {
     }
 
     /// 棒の出し方。AirPods Spatial Audio の画面（SurroundLevels）も、これをそのまま使う。
-    static func meter(_ channels: [ETMeterChannel], rowHeight: CGFloat, badge: String? = nil) -> MeterView {
+    static func meter(_ channels: [ETMeterChannel], compact: Bool = false, badge: String? = nil) -> MeterView {
         MeterView(channels: channels,
                   range: floorDB...0,
                   ticks: ticks,
                   holdsPeak: true,
                   holdTime: holdTime,
                   fallRate: fallRate,
-                  rowHeight: rowHeight,
+                  rowHeight: rowHeight(count: channels.count, compact: compact),
                   showsReadout: true,
                   badge: badge)
     }
 
-    /// 段が多いとき（8 段より多い）の棒の高さ。
-    static let denseRowHeight: CGFloat = 9
-
     /// 棒の高さ。畳んだら少し細くするが、読める太さは保つ。
-    private func rowHeight(count: Int) -> CGFloat {
-        if count > 8 { return Self.denseRowHeight }
-        if graphOnly { return count > 2 ? 9 : 13 }
+    private static func rowHeight(count: Int, compact: Bool) -> CGFloat {
+        if count > 8 { return 9 }
+        if compact { return count > 2 ? 9 : 13 }
         return count > 2 ? 12 : 18
     }
 
@@ -115,7 +112,7 @@ struct LevelMeterView: View {
         return (0..<count).map { ch in
             let db = ETdB.fromAmplitude(r.peaks[ch], floor: Self.floorDB)
             return ETMeterChannel(id: ch,
-                                  label: label(ch, of: count),
+                                  label: Self.label(ch, of: count, layout: dsp.surround),
                                   levelDB: bars[ch] ?? db,
                                   peakDB: db,
                                   clipped: r.clipped[ch])
@@ -124,15 +121,15 @@ struct LevelMeterView: View {
 
     /// 番号と、サラウンドで回しているときは場所の名前（"1 L"・"4 LFE"。Matrix の見出しと同じ形）。
     /// 等幅の字なので、桁をそろえれば縦に並ぶ。
-    private func label(_ channel: Int, of count: Int) -> String {
+    static func label(_ channel: Int, of count: Int, layout: ETSurroundLayout?) -> String {
         if count == 2 { return channel == 0 ? "L" : "R" }
-        guard let layout = dsp.surround, layout.channels == count,
-              let names = Self.placeLabels[layout] else { return "\(channel + 1)" }
+        guard let layout, layout.channels == count,
+              let names = placeLabels[layout] else { return "\(channel + 1)" }
         return names[channel]
     }
 
     /// 描くたび（1 秒に 60 回）に組み立てないよう、先に作っておく。
-    static let placeLabels: [ETSurroundLayout: [String]] = {
+    private static let placeLabels: [ETSurroundLayout: [String]] = {
         var out: [ETSurroundLayout: [String]] = [:]
         for layout in ETSurroundLayout.allCases {
             let places = layout.places, width = places.map(\.count).max() ?? 0

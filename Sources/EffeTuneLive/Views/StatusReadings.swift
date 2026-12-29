@@ -329,20 +329,23 @@ struct ETChannelReading: Equatable {
 // MARK: - 鎖の下の行
 
 /// AirPods Spatial Audio の行の小さい字と絵。
+///
+/// **掛かっていないときも沈めない。**灰色にすると、押せないように見える（本人、2026-12-29）。
+/// 入れてあるのに聞こえないわけは、字で言う。
 struct ETSurroundRowText: Equatable {
     var detail = "None"
-    /// いま掛かっているか。切・AirPods が無い・鎖が自分で広げているときは false。
-    var isLive = false
     var symbol = "airpods.pro"
 
     /// - Parameter pick: 選んであるプリセット。切ってあっても渡す。
-    init(pick: ETSurroundPick?, plan: ETOutputPlan, state: ETSpatialState, symbol: String) {
+    init(pick: ETSurroundPick?, isOn: Bool, plan: ETOutputPlan, state: ETSpatialState, symbol: String) {
         // 鎖が自分で 3 本目より先を使っていれば、選んだものは掛けず、鎖の音をそのまま出す。
         let own = plan.spatial ? plan.chainLayout : nil
         detail = own.map { "From Chain · \($0.name)" } ?? pick?.title ?? "None"
-        // どこで切ってあるかを書く。灰色になるだけだと、この行の電源で戻せるように見える。
-        if plan.spatial, state == .off { detail += " · Off in Control Center" }
-        isLive = plan.spreads && state == .on
+        switch state {
+        case .off where plan.spatial: detail += " · Off in Control Center"
+        case .away where isOn: detail += " · AirPods not connected"
+        default: break
+        }
         self.symbol = symbol
     }
 }

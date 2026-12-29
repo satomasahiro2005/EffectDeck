@@ -472,13 +472,14 @@ struct PipelineView: View {
             if correctionDetail != next { correctionDetail = next }
         }
         .onReceive(OutputCorrection.shared.$surround
-            .combineLatest(OutputCorrection.shared.$known, OutputCorrection.shared.$device)
+            .combineLatest(OutputCorrection.shared.$surroundOn, OutputCorrection.shared.$known,
+                           OutputCorrection.shared.$device)
             .combineLatest(io.$plan, io.$spatialState)) { parts, plan, state in
-            let (pick, known, device) = parts
+            let (pick, isOn, known, device) = parts
             // 絵はいまの AirPods のもの。外れている間は、つないだことのあるもの。
             let pods = known.filter(\.canSurround).map(\.device)
             let next = (pods.first { $0.key == device?.key } ?? pods.first).map {
-                ETSurroundRowText(pick: pick, plan: plan, state: state,
+                ETSurroundRowText(pick: pick, isOn: isOn, plan: plan, state: state,
                                   symbol: ETOutputDevice.symbol(for: $0, canSurround: true))
             }
             if surroundRow != next { surroundRow = next }
@@ -2711,8 +2712,8 @@ private struct OutputLayerRow: View {
     let detail: String
     let isOn: Bool
     let setOn: (Bool) -> Void
-    /// 掛かっているか。掛かっていなければ、バイパスしたエフェクトのカードと同じだけ沈める。
-    let isLive: Bool
+    /// バイパスしたエフェクトのカードと同じだけ沈めるか。
+    var dimmed = false
     /// 右端の印の手前に置く絵。
     var symbol: String?
     let open: () -> Void
@@ -2778,7 +2779,7 @@ private struct OutputLayerRow: View {
             .contentShape(Rectangle())
             .onTapGesture(perform: open)
         }
-        .opacity(isLive ? 1 : (contrast == .increased ? 0.8 : 0.55))
+        .opacity(dimmed ? (contrast == .increased ? 0.8 : 0.55) : 1)
     }
 }
 
@@ -2791,11 +2792,11 @@ private struct OutputCorrectionRow: View {
 
     var body: some View {
         OutputLayerRow(title: "Output Correction", detail: detail, isOn: oc.isOn, setOn: { oc.setOn($0) },
-                       isLive: oc.isOn, open: open)
+                       dimmed: !oc.isOn, open: open)
     }
 }
 
-/// AirPods Spatial Audio の行。AirPods が外れている間も残し、沈めて出す（選び直しておける）。
+/// AirPods Spatial Audio の行。AirPods が外れている間も残す（選び直しておける）。
 private struct SurroundRow: View {
     @ObservedObject var oc: OutputCorrection
     let text: ETSurroundRowText
@@ -2803,7 +2804,7 @@ private struct SurroundRow: View {
 
     var body: some View {
         OutputLayerRow(title: ETSpatialPresets.title, detail: text.detail, isOn: oc.surroundOn,
-                       setOn: { oc.setSurroundOn($0) }, isLive: text.isLive, symbol: text.symbol, open: open)
+                       setOn: { oc.setSurroundOn($0) }, symbol: text.symbol, open: open)
     }
 }
 

@@ -67,7 +67,30 @@ struct ConnectionTipsView: View {
             }
             // **最後に共通の手順。**どの節にも当てはまらないときに上から順に試す。
             // Canvas の曲はこの手順では直らないので、節より先に置かない。
-            Section { ETTipSteps(procedure: ja ? ETTips.procedure.ja : ETTips.procedure.en) }
+            Section {
+                let p = ja ? ETTips.procedure.ja : ETTips.procedure.en
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(verbatim: p.title)
+                        .font(.headline)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityAddTraits(.isHeader)
+                    Text(verbatim: p.intro)
+                        .font(.body)
+                        .fixedSize(horizontal: false, vertical: true)
+                    ForEach(Array(p.steps.enumerated()), id: \.offset) { i, step in
+                        HStack(alignment: .firstTextBaseline, spacing: 6) {
+                            Text(verbatim: "\(i + 1).")
+                                .monospacedDigit()
+                            Text(verbatim: step)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        .font(.body)
+                        // 番号と本文を 1 回で読ませる。
+                        .accessibilityElement(children: .combine)
+                    }
+                }
+                .padding(.vertical, 4)
+            }
         }
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
@@ -76,66 +99,16 @@ struct ConnectionTipsView: View {
             // principal は題の場所なので題は持たない。Settings も持っていない。
             // Done はシートを出す側（PipelineView）が足す。Settings から押したときは戻るだけ。
             // セグメントは UISegmentedControl で Menu ではない（SettingsRows.swift の頭）。
-            ToolbarItem(placement: .principal) { ETTipsLanguagePicker(chosen: $chosen) }
-        }
-    }
-}
-
-/// コントロールセンターで空間オーディオを入れる手順。AirPods Spatial Audio の画面の Help から。
-struct SpatialTipsView: View {
-    @AppStorage("tips.language") private var chosen: ETTips.Language?
-    private var ja: Bool { (chosen ?? ETTips.defaultLanguage) == .ja }
-
-    var body: some View {
-        List {
-            Section { ETTipSteps(procedure: ja ? ETTips.spatial.ja : ETTips.spatial.en) }
-        }
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar {
-            ToolbarItem(placement: .principal) { ETTipsLanguagePicker(chosen: $chosen) }
-        }
-    }
-}
-
-private struct ETTipsLanguagePicker: View {
-    @Binding var chosen: ETTips.Language?
-
-    var body: some View {
-        Picker("", selection: Binding(get: { chosen ?? ETTips.defaultLanguage }, set: { chosen = $0 })) {
-            Text(verbatim: "English").tag(ETTips.Language.en)
-            Text(verbatim: "日本語").tag(ETTips.Language.ja)
-        }
-        .pickerStyle(.segmented)
-        .labelsHidden()
-    }
-}
-
-/// 題・前置き・番号の付いた手順。
-private struct ETTipSteps: View {
-    let procedure: (title: String, intro: String, steps: [String])
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text(verbatim: procedure.title)
-                .font(.headline)
-                .fixedSize(horizontal: false, vertical: true)
-                .accessibilityAddTraits(.isHeader)
-            Text(verbatim: procedure.intro)
-                .font(.body)
-                .fixedSize(horizontal: false, vertical: true)
-            ForEach(Array(procedure.steps.enumerated()), id: \.offset) { i, step in
-                HStack(alignment: .firstTextBaseline, spacing: 6) {
-                    Text(verbatim: "\(i + 1).")
-                        .monospacedDigit()
-                    Text(verbatim: step)
-                        .fixedSize(horizontal: false, vertical: true)
+            ToolbarItem(placement: .principal) {
+                Picker("", selection: Binding(get: { chosen ?? ETTips.defaultLanguage },
+                                              set: { chosen = $0 })) {
+                    Text(verbatim: "English").tag(ETTips.Language.en)
+                    Text(verbatim: "日本語").tag(ETTips.Language.ja)
                 }
-                .font(.body)
-                // 番号と本文を 1 回で読ませる。
-                .accessibilityElement(children: .combine)
+                .pickerStyle(.segmented)
+                .labelsHidden()
             }
         }
-        .padding(.vertical, 4)
     }
 }
 
@@ -188,27 +161,6 @@ private enum ETTips {
              steps: ["プレイヤーアプリを再起動する",
                      "EffectDeckを再起動する",
                      "iPhoneを再起動する"])
-    )
-
-    /// 空間オーディオの入れ方。**EffectDeck を画面に出したまま開かせる。**ほかのアプリの上で開くと、
-    /// そのアプリのものが出て、EffectDeck のものは選べない。
-    static let spatial = (
-        en: (title: "Turn on Spatial Audio",
-             intro: "Control Center changes Spatial Audio for the app on screen, so keep EffectDeck open.",
-             steps: ["Open EffectDeck and turn on AirPods Spatial Audio.",
-                     "Swipe down from the top right corner to open Control Center.",
-                     "Touch and hold the volume slider.",
-                     "Tap Spatial Audio at the bottom right.",
-                     "Choose Head Tracked to keep the sound in place when you turn your head, "
-                         + "or Fixed to make it move with you."]),
-        ja: (title: "空間オーディオをオンにする",
-             intro: "コントロールセンターの空間オーディオは、画面に出ているアプリのものが切り替わります。"
-                 + "EffectDeckを開いたまま操作してください。",
-             steps: ["EffectDeckを開き、AirPods Spatial Audioをオンにする",
-                     "画面の右上から下にスワイプして、コントロールセンターを開く",
-                     "音量のスライダーを長押しする",
-                     "右下の「空間オーディオ」をタップする",
-                     "頭を動かしても音の位置を保つには「ヘッドトラッキング」、頭と一緒に動かすには「固定」を選ぶ"])
     )
 
     /// **よく当たる順。**Canvas の 2 件は続けて置く。

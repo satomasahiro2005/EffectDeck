@@ -19,15 +19,16 @@ struct SurroundView: View {
     /// AudioIO は丸ごと観測しない（3.3Hz で publish する）。要る値だけ写す。
     @State private var plan = AudioIO.shared.plan
     @State private var state = AudioIO.shared.spatialState
-    @State private var showsHelp = false
     /// 自分のもののうち、ここで使えるもの。中身を読んで調べるので、描くたびには作らない。
     @State private var mine: [String] = []
 
     var body: some View {
         NavigationStack {
             List {
-                Section { status }
-                Section { SurroundLevels(plan: plan) }
+                // 選んだものが聞こえない間だけ、どうすればよいかを 1 行で出す。
+                if let hint {
+                    Section { Label(hint, systemImage: "airpods.pro").font(.footnote) }
+                }
                 Section {
                     // 鎖が自分で 3 本目より先を使っている間は、その音が出ている。**選ぶのは止めない。**
                     // 鎖で直して保存したものを、そのまま続けて選べるように（鎖をステレオに替えると効く）。
@@ -42,18 +43,26 @@ struct SurroundView: View {
                 Section("System Presets") {
                     ForEach(ETSpatialPresets.all) { row(.system($0.name), about: $0.about) }
                 }
+                // **まだ無くても見出しは出す。**自分で作ったものも並ぶと分かるように。
+                if mine.isEmpty {
+                    Section("User Presets") {
+                        Text("No user presets with 3 or more channels")
+                            .etFont(size: 13)
+                            .foregroundStyle(.secondary)
+                    }
+                }
                 ForEach(ETOutputCorrectionForm.presetFolders(mine), id: \.name) { folder in
-                    Section(folder.name.isEmpty ? "User Presets" : folder.name) {
+                    Section(folder.name.isEmpty ? "User Presets" : "User Presets · " + folder.name) {
                         ForEach(folder.items, id: \.self) { row(.user($0)) }
                     }
                 }
+                Section { SurroundLevels(plan: plan) }
             }
             .etNavigationTitle(ETSpatialPresets.title)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
             }
-            .navigationDestination(isPresented: $showsHelp) { SpatialTipsView() }
         }
         .onReceive(AudioIO.shared.$plan) { plan = $0 }
         .onReceive(AudioIO.shared.$spatialState) { state = $0 }
@@ -62,33 +71,11 @@ struct SurroundView: View {
         }
     }
 
-    /// いまの様子と、次にすること。ホームの ConnectBanner と同じ並び。
-    /// **いつも出し、高さも変えない。**切り替えて聴き比べている間に下の一覧をずらさない。
-    private var status: some View {
-        let (title, instruction) = switch state {
-        case .away: ("AirPods not connected", "Connect AirPods to hear it.")
-        case _ where !plan.spatial: ("Spatial Audio is off", "Choose a preset below to turn it on.")
-        case .off: ("Spatial Audio is off", "Turn it on in Control Center while EffectDeck is open.")
-        case .on: ("Spatial Audio is on", "Choose Fixed or Head Tracked in Control Center while EffectDeck is open.")
-        }
-        return HStack(alignment: .top, spacing: 12) {
-            Image(systemName: "airpods.pro")
-                .etFont(size: 20)
-                .foregroundStyle(.tint)
-                .frame(width: 26)
-                .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 3) {
-                Text(title)
-                    .etFont(size: 15, weight: .semibold)
-                Text(instruction)
-                    .etFont(size: 12)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(2, reservesSpace: true)
-            }
-            Spacer(minLength: 4)
-            Button("Help") { showsHelp = true }
-                .etFont(size: 13, weight: .semibold)
-                .buttonStyle(.bordered)
+    private var hint: String? {
+        switch state {
+        case .off where plan.spatial: return "Turn on Spatial Audio in Control Center while EffectDeck is open"
+        case .away: return "Connect AirPods to hear it"
+        default: return nil
         }
     }
 
@@ -100,8 +87,7 @@ struct SurroundView: View {
 }
 
 /// 出口のチャンネルごとの音量。**レベルメーター（LevelMeterView）と同じ部品を、同じ設定で使う。**
-///
-/// ステレオのときも 7.1.4 の 12 段のまま出す。段が増減すると、切り替えて聴き比べるたびに下の一覧がずれる。
+/// 一覧の下に置く。段の数が替わっても、選んでいる途中の行がずれない。
 struct SurroundLevels: View {
     let plan: ETOutputPlan
 
@@ -115,27 +101,27 @@ struct SurroundLevels: View {
     }
 
     var body: some View {
-        let layout = (plan.spatial ? plan.layout : nil) ?? .height714
         TimelineView(.animation(minimumInterval: 1.0 / 30)) { _ in
-            LevelMeterView.meter(channels(layout), rowHeight: LevelMeterView.denseRowHeight)
+            LevelMeterView.meter(channels())
         }
         .onAppear { ETOutputLevels.shared.setActive(true) }
         .onDisappear { ETOutputLevels.shared.setActive(false) }
     }
 
     /// いま耳に届いている音の大きさ。棒の落ち方はレベルメーターと同じ。
-    private func channels(_ layout: ETSurroundLayout) -> [ETMeterChannel] {
+    private func channels() -> [ETMeterChannel] {
         let now = CACurrentMediaTime() - AudioIO.shared.displayDelay
         // 初めて描くときと、遅れの見積もりが変わって時刻が飛んだときは、1 コマぶんだけ見る。
         let elapsed = now - meter.last
         let span = elapsed > 0 && elapsed < 0.5 ? elapsed : 0.04
         meter.last = now
         ETOutputLevels.shared.read(after: now - span, upTo: now, into: &meter.peaks)
-        let labels = LevelMeterView.placeLabels[layout] ?? []
-        return labels.indices.map { ch in
+        let count = min(plan.outputs, meter.peaks.count)
+        return (0..<count).map { ch in
             let db = ETdB.fromAmplitude(meter.peaks[ch], floor: LevelMeterView.floorDB)
             meter.bars[ch] = max(db, meter.bars[ch] - LevelMeterView.fallRate * span, LevelMeterView.floorDB)
-            return ETMeterChannel(id: ch, label: labels[ch], levelDB: meter.bars[ch], peakDB: db,
+            return ETMeterChannel(id: ch, label: LevelMeterView.label(ch, of: count, layout: plan.layout),
+                                  levelDB: meter.bars[ch], peakDB: db,
                                   clipped: meter.peaks[ch] > 1)
         }
     }
