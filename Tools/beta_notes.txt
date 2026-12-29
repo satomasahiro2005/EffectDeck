@@ -8,6 +8,7 @@ New
 - Any chain or preset now plays as 7.1.4 Spatial Audio on AirPods. Turn on AirPods Spatial Audio below the effects and choose Upmix, Upmix Wide, Club Stage or Arena Stage. It stays on when you change presets.
 - You can make your own. Load one of these from Presets → System Presets → AirPods Spatial Audio, change it and save it, and it appears in AirPods Spatial Audio.
 - Club Stage and Arena Stage sound like a live venue.
+- The AirPods Spatial Audio screen shows the level of all 12 channels.
 - The numbers at the top of the screen show how many channels are playing. Tap them to switch what they show.
 
 How to use it
@@ -46,6 +47,7 @@ If anything looks or sounds wrong, please use Settings → About → Report a pr
 ・どのエフェクトやプリセットの音も、AirPodsでは7.1.4chの空間オーディオで聴けるようになりました。エフェクトの下にあるAirPods Spatial Audioをオンにして、Upmix、Upmix Wide、Club Stage、Arena Stageから選んでください。プリセットを替えてもそのまま続きます。
 ・自分でも作れます。Presets → System Presets → AirPods Spatial Audioから読み込んで、直して保存すると、AirPods Spatial Audioで選べるようになります。
 ・Club StageとArena Stageは、ライブ会場で聴いているように響きます。
+・AirPods Spatial Audioの画面に、12チャンネルそれぞれの音量が出ます。
 ・いま何チャンネルで鳴っているかを、画面の上の数字で確認できます。タップすると表示が切り替わります。
 
 【使用方法】

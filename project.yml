@@ -504,6 +504,7 @@ targets:
       # 鎖が 3 本目より先を使うときの本数と出し方、同梱のサラウンド。Foundationだけ（SurroundTests）。
       - path: Sources/EffeTuneLive/DSP/Surround.swift
       - path: Sources/EffeTuneLive/DSP/SpatialPresets.swift
+      - path: Sources/EffeTuneLive/DSP/SystemPresetAbout.swift
       # プロトコル名を替えた版へ上げた人にだけ再起動の案内を出し、音が続いたら消す（#12）。
       # Foundationだけ（ProtocolMigrationTests）。入れ物はETKeyValueStorage（上で入れてある）。
       - path: Sources/EffeTuneLive/Audio/ProtocolMigration.swift
