@@ -244,7 +244,7 @@ await test("chain page: EffeTune link drops external effects like ETShareLink.ef
 // プライバシーポリシーのLinksは、アプリが取りに行く先と開く先を全部言う（text.jsのPRIVACYの頭）。
 await test("privacy: Links covers every download and every page the app opens", async () => {
   const body = PRIVACY.body.replace(/\s+/g, " ");
-  assert.equal(PRIVACY.updated, "Last updated 2026-10-12");
+  assert.equal(PRIVACY.updated, "Last updated 2026-12-29");
   for (const s of [
     "From Link</strong> downloads the JSFX script or impulse response",
     "the EffectDeck share extension downloads it the same way",
