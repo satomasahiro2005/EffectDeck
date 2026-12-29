@@ -67,6 +67,12 @@ app                                  ← runs EffeTune's DSP
 the output you had before (speaker / headphones / AirPods)
 ```
 
+## If EffectDeck is missing from the output list
+
+Restart the iPhone. This can happen when EffectDeck is updated while it is the current
+output, so choose another output before you update
+([#22](https://github.com/satomasahiro2005/EffectDeck/issues/22)).
+
 ## If it says Unable to Connect
 
 Almost always **Spotify with Canvas on.** Canvas is the short looping video behind some

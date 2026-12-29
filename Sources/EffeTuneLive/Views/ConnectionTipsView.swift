@@ -196,5 +196,14 @@ private enum ETTips {
               ja: .init(title: "YouTubeの動画を再生するとEffectDeckとの接続が切れることがある",
                         act: "YouTubeを再起動してから、もう一度EffectDeckに接続してください。同じ動画でも接続できることが多いです。",
                         why: "YouTubeの再生状態によっては、iOSがEffectDeckとの接続を解除することがあります。")),
+        // 使用中に入れ替わると、iOS の中で古い版の立て直しと新しい版の登録がぶつかる。拡張の側からは戻せない。
+        ETTip(issue: 22,
+              en: .init(title: "EffectDeck is missing from the output list after an update",
+                        act: "Restart the iPhone.",
+                        why: "If EffectDeck is updated while it is the current output, "
+                           + "iOS may fail to list it again."),
+              ja: .init(title: "アップデート後、出力先の一覧にEffectDeckが表示されない",
+                        act: "iPhoneを再起動してください。",
+                        why: "出力先がEffectDeckのままアップデートすると、iOSがEffectDeckを一覧に表示できなくなることがあります。")),
     ]
 }
