@@ -146,6 +146,10 @@ try {
     const long = (await get(FXD, "/arena-stage")).headers.get("location");
     const short = new URL(await shortenLink(`Try this: ${long} !`));
     assert.equal(short.host, FXD);
+    // 書き添えた文や Markdown の中にあっても、同じリンクになる。
+    for (const text of [long, `[Preset](${long})`, `<${long}>`, `**${long}**, enjoy`, long.replace(/(.{76})/g, "$1\n")]) {
+      assert.equal(await shortenLink(text), short.href, text.slice(0, 20));
+    }
     assert.ok(short.href.length < 1000, `${short.href.length}`);
     for (const host of [FXD, DECK]) {
       const r = await get(host, short.pathname);

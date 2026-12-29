@@ -31,7 +31,7 @@ export async function shortenLink(text) {
   for (const s of [text, text.replace(/\s+/g, "")]) {
     const short = /https:\/\/fxd\.nemut\.ai\/c\/[A-Za-z0-9_-]+/.exec(s);
     if (short) return short[0];
-    const found = /[?&]p=([^&#\s<>]+)/.exec(s);
+    const found = /[?&]p=([A-Za-z0-9+/=_%-]+)/.exec(s);
     if (!found) continue;
     try {
       const b64 = decodeURIComponent(found[1]).replace(/-/g, "+").replace(/_/g, "/");
