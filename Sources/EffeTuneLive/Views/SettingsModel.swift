@@ -83,6 +83,7 @@ extension ETAudioSnapshot {
             applied: io.applied,
             plan: io.plan,
             spatialState: io.spatialState,
+            chainSurround: io.chainSurround != nil,
             surroundMs: io.surroundMs,
             linkTargetFrames: ETLinkReceiver.targetFrames,
             starveCount: ETLinkReceiver.starveCount,

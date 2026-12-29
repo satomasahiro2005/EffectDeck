@@ -2,15 +2,14 @@
 //  鎖が 3 本目より先を使っているとき、何本で回し、どう出すかの決まり。**Foundation だけ。**
 //  AVAudioSession にも CoreAudio にも触らない（SurroundTests）。使うのは AudioIO と SpatialOutput。
 //
-//  多チャンネルで出すのは次の 2 つ。
-//  - 鎖が 3 本目より先へ音を送っている。鎖ごと多チャンネルで回す。
-//  - AirPods Spatial Audio が入っている。鎖は 2 本のままで、出口の手前で広げる。
-//    鎖が自分で広げているときは重ねない。
+//  **出力先の本数に合わせる**（本人、2026-12-29）。
+//  - 本物の多チャンネル出力（USB・HDMI など、3 本以上）には、その本数で出す。これが本筋。
+//  - AirPods の空間オーディオは、多チャンネル出力を似せるもの。鎖が 3 本目より先を使っているか、
+//    広げるプリセットを選んであるときだけ、多チャンネルで iOS へ渡す（SpatialOutput）。
+//  - 2ch の出力には 2ch で出す。12 本を作って畳むことはしない。無いチャンネルを使う段は外れる。
 //
-//  - AirPods など、iOS が空間オーディオで描ける出力へは、畳まずにそのまま渡す（SpatialOutput）。
-//  - それ以外の 2ch の出力（スピーカーなど）では、前の 2 本へ畳む。捨てると、センターへ回した
-//    歌や、横・後ろへ配った響きが消える。
-//  - 出力そのものが 3ch 以上ある機器では何もしない（これまでどおり本数を合わせて素通しする）。
+//  広げるプリセット（鎖の下の行。AirPods Spatial Audio / Surround）は、鎖が 2 本で足りているときに
+//  出口の手前で掛ける。鎖が自分で広げているときは重ねない。
 
 import Foundation
 
@@ -32,22 +31,6 @@ enum ETSurroundLayout: String, CaseIterable {
         switch self {
         case .quad:      return ["L", "R", "Ls", "Rs"]
         case .height714: return ["L", "R", "C", "LFE", "Ls", "Rs", "Lrs", "Rrs", "Ltf", "Rtf", "Ltr", "Rtr"]
-        }
-    }
-
-    /// 2 本へ畳むときの係数。チャンネルごとに L へ・R へ の順。
-    ///
-    /// 前の左右に対して、センターと周りを -3dB で足し、全体を -3dB 下げる（ITU-R BS.775 の
-    /// 足し方）。真ん中の歌は元と同じ大きさになる。LFE も捨てずに足す。
-    var fold: [Float] {
-        let front: Float = 0.7071, other: Float = 0.5
-        return places.flatMap { place -> [Float] in
-            switch place {
-            case "L": return [front, 0]
-            case "R": return [0, front]
-            case "C", "LFE": return [other, other]
-            default: return place.hasPrefix("L") ? [other, 0] : [0, other]
-            }
         }
     }
 }
@@ -92,6 +75,12 @@ enum ETSurround {
             nodes[i].sectionGate = gates.gate(of: nodes[i].id)
         }
         return layout(of: nodes, current: nil)
+    }
+
+    /// 2ch の出力では外す段か。3 本目より先へ配る Spatial Mapper は、前の 2 本だけ鳴らすと
+    /// 真ん中の音が小さくなり、響きが抜ける。ほかの段は、無いチャンネルをエンジンが飛ばす。
+    static func needsMoreChannels(_ node: ETChainNode, than channels: Int) -> Bool {
+        channels <= 2 && node.spec.type == spatialMapper && !Self.channels(of: node).isEmpty
     }
 
     /// その段が音を送る、3 本目より先のチャンネル（0 始まり）。入切は見ない。
@@ -177,18 +166,16 @@ enum ETSurround {
 
 /// 鎖を何本で回し、何本で出すか。
 struct ETOutputPlan: Equatable {
-    /// 多チャンネルの並び。nil は、これまでどおり出力の本数で回す。
+    /// 空間オーディオで似せている並び。nil は、出力の本数のまま。
     let layout: ETSurroundLayout?
-    /// 畳まずに iOS へ渡し、空間オーディオで描かせる。
+    /// 多チャンネルのまま iOS へ渡し、空間オーディオで描かせる。
     let spatial: Bool
-    /// 鎖は 2 本のままで、出口の手前で広げる（AirPods Spatial Audio）。
+    /// 鎖は 2 本のままで、出口の手前で広げる。
     let spreads: Bool
     /// エンジンを回す本数と、出口へ書く本数。
     let channels: Int
     let outputs: Int
 
-    /// 2 本へ畳むか。
-    var folds: Bool { layout != nil && !spatial }
     /// 鎖の段が使う並び。出口だけで広げているなら、鎖はステレオのつもりで動く。
     var chainLayout: ETSurroundLayout? { spreads ? nil : layout }
 
@@ -196,17 +183,24 @@ struct ETOutputPlan: Equatable {
     ///   - layout: 鎖が使う並び（ETSurround.layout）
     ///   - hardware: 出力が名乗る本数
     ///   - canSpatialize: その出力で空間オーディオが効くか（AudioIO.canSpatialize）
-    ///   - spread: AirPods Spatial Audio が入っていれば、そのプリセットの並び
+    ///   - spread: 広げるプリセットが入っていれば、その並び
     static func make(layout: ETSurroundLayout?, hardware: Int, canSpatialize: Bool,
                      spread: ETSurroundLayout? = nil) -> ETOutputPlan {
         let plain = ETAudioSessionRules.processingChannels(forOutputChannels: hardware)
-        if plain <= 2, let layout {
-            return ETOutputPlan(layout: layout, spatial: canSpatialize, spreads: false,
-                                channels: layout.channels, outputs: canSpatialize ? layout.channels : 2)
+        if plain > 2 {
+            // 4 本の並びは 4・5 本の機器だけ、7.1.4 は 5.1 が収まる 6 本から。合わないものを掛けると、
+            // 後ろのつもりの音がセンターから鳴る。
+            let fits = switch spread {
+            case nil: false
+            case .quad?: plain < 6
+            case .height714?: plain >= 6
+            }
+            return ETOutputPlan(layout: nil, spatial: false, spreads: fits && layout == nil,
+                                channels: plain, outputs: plain)
         }
-        if plain <= 2, canSpatialize, let spread {
-            return ETOutputPlan(layout: spread, spatial: true, spreads: true,
-                                channels: spread.channels, outputs: spread.channels)
+        if canSpatialize, let bed = layout ?? spread {
+            return ETOutputPlan(layout: bed, spatial: true, spreads: layout == nil,
+                                channels: bed.channels, outputs: bed.channels)
         }
         return ETOutputPlan(layout: nil, spatial: false, spreads: false, channels: plain, outputs: plain)
     }

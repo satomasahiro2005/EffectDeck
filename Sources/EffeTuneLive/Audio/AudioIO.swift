@@ -35,8 +35,6 @@ private final class RenderState {
     let sampleRate: Double     // 出力（＝入力）レート
     let channels: Int          // 鎖を回す本数。入力リンクだけは常に stereo
     let outputs: Int           // 出口へ書く本数。畳むときだけ channels より少ない
-    /// 2 本へ畳むときの係数（ETSurroundLayout.fold）。畳まないなら nil。
-    let fold: UnsafeMutablePointer<Float>?
 
     let interleaved: UnsafeMutablePointer<Float>   // capacity * 2
     let planar: UnsafeMutablePointer<Float>        // capacity * channels
@@ -82,14 +80,6 @@ private final class RenderState {
         self.factor = factor
         self.channels = channels
         outputs = plan.outputs
-        if plan.folds, let gains = plan.layout?.fold {
-            let copy = UnsafeMutablePointer<Float>.allocate(capacity: gains.count)
-            copy.initialize(from: gains, count: gains.count)
-            fold = copy
-        } else {
-            fold = nil
-        }
-
         interleaved = .allocate(capacity: capacity * 2)
         planar      = .allocate(capacity: capacity * channels)
         hi          = .allocate(capacity: capacity * factor * channels)
@@ -112,7 +102,6 @@ private final class RenderState {
     }
 
     deinit {
-        fold?.deallocate()
         interleaved.deallocate()
         planar.deallocate()
         hi.deallocate()
@@ -351,14 +340,21 @@ final class AudioIO: ObservableObject {
     /// AirPods Spatial Audio が入っていれば、鎖の段を切ったときに元の並びへ留めない（広げる側がすぐ引き継ぐ）。
     private func wantedPlan(_ session: AVAudioSession, from old: ETOutputPlan, running: Bool) -> ETOutputPlan {
         let route = session.currentRoute, remote = RemoteMirror.shared.isRemote
-        let spread = remote ? (old.spreads ? old.layout : nil)
-            : canSpatialize(route) ? OutputCorrection.shared.surroundLayout ?? unlockingLayout(route) : nil
+        let hardware = session.outputNumberOfChannels
+        let spread: ETSurroundLayout?
+        if remote {
+            spread = old.spreads ? old.layout ?? (old.outputs < 6 ? .quad : .height714) : nil
+        } else if hardware > 2 {
+            spread = OutputCorrection.shared.surroundLayout
+        } else {
+            spread = canSpatialize(route) ? OutputCorrection.shared.surroundLayout ?? unlockingLayout(route) : nil
+        }
         let kept = running && spread == nil ? old.chainLayout : nil
         let layout = remote ? old.chainLayout
             : ETSurround.layout(of: EffeTuneDSP.shared.chain, current: kept) {
                 ETJSFXHost.shared.outputCount(instanceID: $0.externalInstanceID)
             }
-        return ETOutputPlan.make(layout: layout, hardware: session.outputNumberOfChannels,
+        return ETOutputPlan.make(layout: layout, hardware: hardware,
                                  canSpatialize: canSpatialize(route), spread: spread)
     }
 
@@ -368,6 +364,8 @@ final class AudioIO: ObservableObject {
 
     /// いまの出力で空間オーディオがどうなっているか。行・選ぶ画面・案内・数字が見る。
     @Published private(set) var spatialState = ETSpatialState.away
+    /// 鎖が自分で 3 本目より先を使っていれば、その並び。いまの出力で鳴らせるかは見ない。
+    @Published private(set) var chainSurround: ETSurroundLayout?
 
     /// いまの出口の様子。記録に出す。
     private var surroundLine: String {
@@ -648,7 +646,7 @@ final class AudioIO: ObservableObject {
         }
 
         let want = wantedPlan(session, from: old, running: wasRunning)
-        // .playback になっていなければ iOS は空間化しない。畳んで出す。
+        // .playback になっていなければ iOS は空間化しない。2ch で出す。
         let plan = session.category == .playback ? want
             : ETOutputPlan.make(layout: want.chainLayout, hardware: session.outputNumberOfChannels,
                                 canSpatialize: false)
@@ -926,9 +924,6 @@ final class AudioIO: ObservableObject {
         }
         state.elapsed += Double(n) / state.sampleRate
 
-        // 2ch の出力へは畳んで出す。
-        if let gains = state.fold { ETAudioBufferOps.fold(p, frames: n, channels: channels, gains: gains) }
-
         // Mini Meters（PiP）の鎖の出口。
         ETMeterTap_Write(Int32(ET_METER_TAP_OUTPUT), p, UInt32(channels), UInt32(n))
         // AirPods Spatial Audio の画面の棒。出ていなければ比べて戻るだけ。
@@ -1192,6 +1187,11 @@ final class AudioIO: ObservableObject {
             rebuild()
             return
         }
+
+        let own = plan.chainLayout ?? ETSurround.layout(of: EffeTuneDSP.shared.chain, current: nil) {
+            ETJSFXHost.shared.outputCount(instanceID: $0.externalInstanceID)
+        }
+        if chainSurround != own { chainSurround = own }
 
         let want = wantedPlan(session)
         // 鎖が 3 本目より先を使い始めた（使わなくなった）ときは待たない。足した効果が
@@ -1460,10 +1460,16 @@ final class AudioIO: ObservableObject {
         }
         // 出力先が落ち着いている間だけ見る。揺れている間に出すと、案内の Turn On が前の出力先に付く。
         if let device, device.key == deviceSwitch.settled {
-            let next: ETSpatialState = !Self.supportsSpatial(route) ? .away
-                : route.outputs.first?.isSpatialAudioEnabled == true ? .on : .off
+            let next: ETSpatialState
+            if AVAudioSession.sharedInstance().outputNumberOfChannels > 2 {
+                next = .speakers
+            } else if !Self.supportsSpatial(route) {
+                next = .away
+            } else {
+                next = route.outputs.first?.isSpatialAudioEnabled == true ? .on : .off
+            }
             if spatialState != next { spatialState = next }
-            if next != .away { OutputCorrection.shared.noteCanSurround() }
+            if next == .on || next == .off { OutputCorrection.shared.noteCanSurround() }
         }
     }
 

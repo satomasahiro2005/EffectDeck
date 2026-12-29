@@ -25,6 +25,8 @@ enum ETSpatialPresets {
 
     /// 行・選ぶ画面・案内・System Presets の見出しに出す名前。
     static let title = "AirPods Spatial Audio"
+    /// 本物の多チャンネル出力につないでいる間の、行と選ぶ画面の名前。
+    static let speakersTitle = "Surround"
 
     /// 並べる順。**名前は保存に使う**（ETSurroundPick）ので、変えると選んだ人の設定が外れる。
     static let all: [ETSystemPreset] = [upmix, upmixWide, club, arena]

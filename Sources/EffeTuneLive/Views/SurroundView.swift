@@ -19,6 +19,7 @@ struct SurroundView: View {
     /// AudioIO は丸ごと観測しない（3.3Hz で publish する）。要る値だけ写す。
     @State private var plan = AudioIO.shared.plan
     @State private var state = AudioIO.shared.spatialState
+    @State private var own = AudioIO.shared.chainSurround
     /// 自分のもののうち、ここで使えるもの。中身を読んで調べるので、描くたびには作らない。
     @State private var mine: [String] = []
 
@@ -32,7 +33,7 @@ struct SurroundView: View {
                 Section {
                     // 鎖が自分で 3 本目より先を使っている間は、その音が出ている。**選ぶのは止めない。**
                     // 鎖で直して保存したものを、そのまま続けて選べるように（鎖をステレオに替えると効く）。
-                    if plan.spatial, let own = plan.chainLayout {
+                    if state != .away, let own {
                         LabeledContent("From Chain · \(own.name)") {
                             Image(systemName: "speaker.wave.2.fill").foregroundStyle(.tint)
                                 .accessibilityLabel("Playing")
@@ -58,7 +59,7 @@ struct SurroundView: View {
                 }
                 Section { SurroundLevels(plan: plan) }
             }
-            .etNavigationTitle(ETSpatialPresets.title)
+            .etNavigationTitle(state == .speakers ? ETSpatialPresets.speakersTitle : ETSpatialPresets.title)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
@@ -69,6 +70,7 @@ struct SurroundView: View {
         .onDisappear { AudioIO.shared.setSpatialScreen(open: false) }
         .onReceive(AudioIO.shared.$plan) { plan = $0 }
         .onReceive(AudioIO.shared.$spatialState) { state = $0 }
+        .onReceive(AudioIO.shared.$chainSurround) { own = $0 }
         .onChange(of: store.names, initial: true) { _, names in
             mine = names.filter { oc.canSurround(preset: $0) }
         }
@@ -77,8 +79,8 @@ struct SurroundView: View {
     private var hint: String? {
         switch state {
         case .off: return "Turn on Spatial Audio in Control Center while this screen is open"
-        case .away: return "Connect AirPods to hear it"
-        case .on: return nil
+        case .away: return "Connect AirPods or a multichannel output to hear it"
+        case .on, .speakers: return nil
         }
     }
 

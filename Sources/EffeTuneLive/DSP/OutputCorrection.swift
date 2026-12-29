@@ -283,7 +283,7 @@ final class OutputCorrection: ObservableObject {
             t.device = d.key
             t.preset = name
             t.stamp = ETOutputCorrectionTarget.stamp(form)
-            t.wide = EffeTuneDSP.shared.plan.layout != nil
+            t.wide = EffeTuneDSP.shared.plan.layout != nil || EffeTuneDSP.shared.plan.spreads
         }
         return t.isEmpty ? nil : t
     }

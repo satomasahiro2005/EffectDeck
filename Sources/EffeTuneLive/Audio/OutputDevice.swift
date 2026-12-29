@@ -77,9 +77,11 @@ struct ETOutputDevice: Equatable {
     }
 }
 
-/// いまの出力で、空間オーディオがどうなっているか。
+/// いまの出力が、多チャンネルをどう鳴らせるか。
 enum ETSpatialState: Equatable {
-    /// 対応した出力（AirPods など）につながっていない。
+    /// 本物の多チャンネル出力（3 本以上）。
+    case speakers
+    /// 2ch の出力。空間オーディオにも対応していない。
     case away
     /// 対応しているが、コントロールセンターで切ってある。
     case off

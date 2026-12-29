@@ -9,6 +9,7 @@ New
 - You can make your own. Load one of these from Presets → System Presets → AirPods Spatial Audio, change it and save it, and it appears in AirPods Spatial Audio.
 - Club Stage and Arena Stage sound like a live venue.
 - The AirPods Spatial Audio screen shows the level of all 12 channels.
+- The same presets also play through a real multichannel output with 6 or more channels, such as a USB interface or an HDMI receiver. The row is named Surround there.
 - The numbers at the top of the screen show how many channels are playing. Tap them to switch what they show.
 
 How to use it
@@ -48,6 +49,7 @@ If anything looks or sounds wrong, please use Settings → About → Report a pr
 ・自分でも作れます。Presets → System Presets → AirPods Spatial Audioから読み込んで、直して保存すると、AirPods Spatial Audioで選べるようになります。
 ・Club StageとArena Stageは、ライブ会場で聴いているように響きます。
 ・AirPods Spatial Audioの画面に、12チャンネルそれぞれの音量が出ます。
+・同じプリセットは、6チャンネル以上の出力（USBオーディオ機器やHDMI接続のアンプなど）でも使えます。その場合、行の名前はSurroundになります。
 ・いま何チャンネルで鳴っているかを、画面の上の数字で確認できます。タップすると表示が切り替わります。
 
 【使用方法】

@@ -46,6 +46,8 @@ struct ETAudioSnapshot: Equatable {
     /// 鎖を回す本数・出す本数と、多チャンネルの出口が足す遅れ（ms）。
     var plan = ETOutputPlan.make(layout: nil, hardware: 2, canSpatialize: false)
     var spatialState = ETSpatialState.on
+    /// 鎖が自分で 3 本目より先を使っているか。
+    var chainSurround = false
     var surroundMs: Double = 0
 
     /// 多チャンネルで出しているのに、iOS が 2 本へ畳んでいる（コントロールセンターで切ってある）。
@@ -309,11 +311,11 @@ struct ETChannelReading: Equatable {
         heard = s.flattened ? 2 : s.plan.outputs
     }
 
-    /// "2"、"8"、"12 (7.1.4)"、畳んでいるときは "12 (7.1.4) → 2"、出口で広げているときは "2 → 12 (7.1.4)"。
+    /// "2"、"8"、"12 (7.1.4)"。出口で広げているときは "2 → 12 (7.1.4)"、"2 → 8"。
+    /// iOS が 2 本へ畳んでいる間は、後ろに " → 2"。
     var value: String {
-        guard let layout else { return "\(channels)" }
-        let run = spreads ? "\(channels) → \(outputs) (\(layout))" : "\(channels) (\(layout))"
-        return run + (spatial ? "" : " → \(heard)")
+        let out = layout.map { "\(outputs) (\($0))" } ?? "\(outputs)"
+        return (spreads ? "\(channels) → " : "") + out + (heard < outputs ? " → \(heard)" : "")
     }
 
     /// 帯の下の段。空間オーディオへ渡しているなら並びの名前、そうでなければ出している本数。
@@ -322,7 +324,8 @@ struct ETChannelReading: Equatable {
     var voice: String {
         let run = "Effects run on \(channels) channels"
         if spatial, let layout { return run + ", playing \(layout) in Spatial Audio" }
-        return heard == channels ? run : run + ", mixed down to \(heard)"
+        if heard == channels { return run }
+        return run + (heard > channels ? ", playing \(heard) channels" : ", mixed down to \(heard)")
     }
 }
 
@@ -333,20 +336,25 @@ struct ETChannelReading: Equatable {
 /// **掛かっていないときも沈めない。**灰色にすると、押せないように見える（本人、2026-12-29）。
 /// 入れてあるのに聞こえないわけは、字で言う。
 struct ETSurroundRowText: Equatable {
-    var detail = "None"
-    var symbol = "airpods.pro"
+    var title: String
+    var detail: String
+    var symbol: String
 
-    /// - Parameter pick: 選んであるプリセット。切ってあっても渡す。
-    init(pick: ETSurroundPick?, isOn: Bool, plan: ETOutputPlan, state: ETSpatialState, symbol: String) {
+    /// - Parameters:
+    ///   - pick: 選んであるプリセット。切ってあっても渡す。
+    ///   - own: 鎖が自分で使っている並び（AudioIO.chainSurround）
+    init(pick: ETSurroundPick?, isOn: Bool, own: ETSurroundLayout?, state: ETSpatialState, symbol: String) {
+        let speakers = state == .speakers
+        title = speakers ? ETSpatialPresets.speakersTitle : ETSpatialPresets.title
+        self.symbol = speakers ? "hifispeaker.2" : symbol
         // 鎖が自分で 3 本目より先を使っていれば、選んだものは掛けず、鎖の音をそのまま出す。
-        let own = state == .away ? nil : plan.chainLayout
+        let own = state == .away ? nil : own
         detail = own.map { "From Chain · \($0.name)" } ?? pick?.title ?? "None"
         switch state {
         case .off where isOn || own != nil: detail += " · Off in Control Center"
         case .away where isOn: detail += " · AirPods not connected"
         default: break
         }
-        self.symbol = symbol
     }
 }
 
@@ -570,15 +578,15 @@ struct ETIssue: Identifiable {
                       + "raise the latency, or remove an effect."))
         }
 
-        // 4. サラウンドの鎖を 2ch へ畳んでいる。広がりは聞こえない。
-        if s.running, s.plan.folds || s.flattened {
+        // 4. 3 本目より先を使う鎖を 2ch の出力で鳴らしている。無いチャンネルを使う段は外れている。
+        if s.running, s.chainSurround, s.plan.outputs == 2 {
             out.append(ETIssue(
                 id: "surround",
                 tone: .normal,
-                systemImage: "airpodspro",
-                title: "Surround is mixed down to stereo",
-                detail: "Connect AirPods, open AirPods Spatial Audio below the effects, and turn on "
-                      + "Spatial Audio in Control Center."))
+                systemImage: "hifispeaker.2",
+                title: "Surround effects are skipped",
+                detail: "This output has 2 channels. Connect a multichannel output, or AirPods with "
+                      + "Spatial Audio on."))
         }
 
         // 5. 鎖が切ってある。警告ではなく事実の確認なので色を付けない。

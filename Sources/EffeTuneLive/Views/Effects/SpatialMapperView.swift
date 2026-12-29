@@ -21,6 +21,12 @@ struct SpatialMapperView: View {
                     dsp.setRouting(at: index, channelSpec: -2)
                 }
             }
+            // 無いチャンネルへ配っているので外してある（ETSurround.needsMoreChannels）。
+            if dsp.needsMoreChannels(node) {
+                Text("Bypassed on a 2-channel output")
+                    .etFont(size: 12, weight: .semibold)
+                    .foregroundStyle(.secondary)
+            }
             ForEach(node.spec.params.filter { !$0.isArray }) { param in
                 ParameterRow(param: param, nodeIndex: index, values: node.values, dsp: dsp)
             }

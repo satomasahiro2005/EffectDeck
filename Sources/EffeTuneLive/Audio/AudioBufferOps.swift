@@ -47,23 +47,6 @@ enum ETAudioBufferOps {
 
     // MARK: - 出口
 
-    /// 多チャンネルのプレーナを、1 行目と 2 行目へ畳む（その場で書く。3 行目以降は触らない）。
-    /// `gains` はチャンネルごとに L へ・R への順で `channels * 2` 個（ETSurroundLayout.fold）。
-    static func fold(_ planar: UnsafeMutablePointer<Float>, frames: Int, channels: Int,
-                     gains: UnsafePointer<Float>) {
-        guard frames > 0, channels > 2 else { return }
-        for i in 0..<frames {
-            var left: Float = 0, right: Float = 0
-            for ch in 0..<channels {
-                let value = planar[ch * frames + i]
-                left += value * gains[ch * 2]
-                right += value * gains[ch * 2 + 1]
-            }
-            planar[i] = left
-            planar[frames + i] = right
-        }
-    }
-
     /// プレーナ（行の幅 = frames）を出力のバッファ群へ書く。
     ///
     /// - Parameters:

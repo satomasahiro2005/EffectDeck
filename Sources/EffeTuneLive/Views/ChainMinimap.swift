@@ -50,8 +50,8 @@ struct ChainMinimap: View {
     let viewport: ETChainViewport
     /// 右の出力補正の行の身元。nilなら出さない（PCの鎖を編集している間。右も出していない）。
     let correction: UUID?
-    /// AirPods Spatial Audio の行も出すか（右と同じ）。
-    let showsSurround: Bool
+    /// AirPods Spatial Audio（Surround）の行の名前。nil なら出さない（右と同じ）。
+    let surroundTitle: String?
     /// 画面の行番号で動かす。ListのonMoveと同じ数え方。
     let move: (IndexSet, Int) -> Void
     /// ピッカーから運ばれた文字列と、落とした先（鎖の添字）。
@@ -97,10 +97,12 @@ struct ChainMinimap: View {
                 // **ForEachの外に置く。**onMove・onInsertの数え方に入れない（動かせず、ここへは落とせない）。
                 if let correction {
                     // 右では 1 つのまとまりなので、どちらを押しても同じ所へ飛ぶ。
-                    if showsSurround {
-                        ETMinimapLayerRow(layer: .surround, id: correction, viewport: viewport, insert: insert)
+                    if let surroundTitle {
+                        ETMinimapLayerRow(layer: .surround, title: surroundTitle, id: correction,
+                                          viewport: viewport, insert: insert)
                     }
-                    ETMinimapLayerRow(layer: .correction, id: correction, viewport: viewport, insert: insert)
+                    ETMinimapLayerRow(layer: .correction, title: "Output Correction", id: correction,
+                                      viewport: viewport, insert: insert)
                         .id(ETMinimapID(id: correction))
                 }
                 ETMinimapTail(height: tail, insert: insert)
@@ -302,6 +304,7 @@ private struct ETMinimapTail: View {
 private struct ETMinimapLayerRow: View {
     enum Layer { case surround, correction }
     let layer: Layer
+    let title: String
     let id: UUID
     let viewport: ETChainViewport
     let insert: (String, ETChainEditing.AddTarget) -> Void
@@ -310,7 +313,6 @@ private struct ETMinimapLayerRow: View {
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.colorSchemeContrast) private var contrast
 
-    private var title: String { layer == .surround ? ETSpatialPresets.title : "Output Correction" }
     private var isOn: Bool { layer == .surround ? oc.surroundOn : oc.isOn }
 
     var body: some View {

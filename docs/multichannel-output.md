@@ -22,37 +22,48 @@ EffeTune 2.11.0.
   connecting and disconnecting a USB audio interface while the app is running.
 - Settings diagnostics show the width currently used by the DSP/output path.
 
-## Surround on two-channel outputs
+## Surround
 
-Sound goes out on more than two channels in two cases (`DSP/Surround.swift`).
+The output decides how many channels are played (`DSP/Surround.swift`).
 
-- **AirPods Spatial Audio is on.** The row under the chain applies one preset after the chain and before
-  output correction, and it stays on when another preset is loaded. The choices are the four
-  bundled **AirPods Spatial Audio** presets (Upmix, Upmix Wide, Club Stage, Arena Stage) and any saved
-  preset that uses channel 3 or higher. The bundled ones are ordinary presets: load one into the
-  chain, change it and save it to make your own. The chain itself stays stereo, so effects routed
-  to All see two channels, and **Effects** off leaves AirPods Spatial Audio on. The row appears once
-  headphones with Spatial Audio have been connected.
-- **The chain itself sends sound past channel 2.** It goes out as it is, and AirPods Spatial Audio is
-  not added on top. Switching those effects off keeps the width, so comparing on and off does not
-  cut the sound; removing them, or having AirPods Spatial Audio on, returns the chain to stereo.
+- **An output with three or more channels** plays that many. This is the real thing.
+- **AirPods** stand in for one through Spatial Audio, when there is something to play on it.
+- **Any other two-channel output** plays two channels. Nothing is mixed down: effects that use
+  channels the output does not have are skipped, and so is a Spatial Mapper that sends sound past
+  channel 2, because its front pair alone loses the center. Settings says so.
+
+There are two ways to send sound past channel 2.
+
+- **The row under the chain**, named **Surround** on a multichannel output and **AirPods Spatial
+  Audio** otherwise. It applies one preset after the chain and before output correction, and it
+  stays on when another preset is loaded. The choices are the four bundled presets (Upmix, Upmix
+  Wide, Club Stage, Arena Stage) and any saved preset that uses channel 3 or higher. The bundled
+  ones are ordinary presets, listed under **AirPods Spatial Audio**: load one into the chain,
+  change it and save it to make your own. The chain itself stays stereo, so effects routed to All
+  see two channels, and **Effects** off leaves this row on. The row appears on a multichannel
+  output, and once headphones with Spatial Audio have been connected. A 7.1.4 preset needs at
+  least 6 output channels, and a 4-channel one plays only on 4 or 5.
+- **The chain itself.** It goes out as it is, and the row is not added on top. Switching those
+  effects off keeps the width, so comparing on and off does not cut the sound; removing them
+  returns the chain to stereo.
+
+On AirPods:
 
 - The width is 12, in 7.1.4 order (L R C LFE Ls Rs Lrs Rrs Ltf Rtf Ltr Rtr). 5.1 and 7.1
   chains use the first 6 or 8. A chain that uses only channels 3 and 4 runs on 4 channels
   as front and rear pairs, because the bundled **4 Channel** presets are built that way.
-- On headphones that support Spatial Audio (AirPods), the channels go to iOS unmixed through
-  `AVSampleBufferAudioRenderer` (`Audio/SpatialOutput.swift`). This adds 160 ms on top of the
-  usual delay. While Spatial Audio is off in Control Center the app plays stereo instead, except
-  while the AirPods Spatial Audio screen is open: Control Center offers the switch only for an app
-  that is sending more than two channels, so that screen is where it can be turned back on. iOS
-  reports whether Spatial Audio is on, not whether it is supported, so headphones count as
-  supported once it has been on, or when their name contains AirPods or Beats.
-- On any other two-channel output they are mixed down to stereo. Settings says so.
+- The channels go to iOS unmixed through `AVSampleBufferAudioRenderer`
+  (`Audio/SpatialOutput.swift`). This adds 160 ms on top of the usual delay.
+- While Spatial Audio is off in Control Center the app plays stereo instead, except while the
+  AirPods Spatial Audio screen is open: Control Center offers the switch only for an app that is
+  sending more than two channels, so that screen is where it can be turned back on. iOS reports
+  whether Spatial Audio is on, not whether it is supported, so headphones count as supported once
+  it has been on, or when their name contains AirPods or Beats.
 - Output correction, and effects added while surround is running, are routed to All when the
   effect treats every channel alike. The list of effects that do not was measured by running
   every kernel at 2 and 12 channels.
 
-An output with three or more channels of its own is not affected by any of this.
+The Surround row on a real multichannel output has not been checked on a device.
 
 ## Delay reported to other apps
 

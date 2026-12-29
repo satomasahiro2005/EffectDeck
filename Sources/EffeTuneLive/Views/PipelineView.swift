@@ -135,7 +135,8 @@ struct PipelineView: View {
     /// **OutputCorrection を丸ごと観測しない。**この画面は大きいので、行の字に要る値だけを写す
     /// （io と同じやり方）。入切は行が自分で観測する。
     @State private var correctionDetail = "None"
-    /// AirPods Spatial Audio の行。AirPods をつないだことが無ければ nil で、行ごと出さない。
+    /// AirPods Spatial Audio（本物の多チャンネル出力なら Surround）の行。どちらもつないだことが無ければ nil で、
+    /// 行ごと出さない。
     @State private var surroundRow: ETSurroundRowText?
     /// AirPods を初めてつないだときの案内を出すか。
     @State private var offersSurround = false
@@ -474,19 +475,20 @@ struct PipelineView: View {
         .onReceive(OutputCorrection.shared.$surround
             .combineLatest(OutputCorrection.shared.$surroundOn, OutputCorrection.shared.$known,
                            OutputCorrection.shared.$device)
-            .combineLatest(io.$plan, io.$spatialState)) { parts, plan, state in
+            .combineLatest(io.$chainSurround, io.$spatialState)) { parts, own, state in
             let (pick, isOn, known, device) = parts
             // 絵はいまの AirPods のもの。外れている間は、つないだことのあるもの。
             let pods = known.filter(\.canSurround).map(\.device)
-            let next = (pods.first { $0.key == device?.key } ?? pods.first).map {
-                ETSurroundRowText(pick: pick, isOn: isOn, plan: plan, state: state,
-                                  symbol: ETOutputDevice.symbol(for: $0, canSurround: true))
-            }
+            let pod = pods.first { $0.key == device?.key } ?? pods.first
+            let next = pod == nil && state != .speakers ? nil
+                : ETSurroundRowText(pick: pick, isOn: isOn, own: own, state: state,
+                                    symbol: pod.map { ETOutputDevice.symbol(for: $0, canSurround: true) } ?? "airpods.pro")
             if surroundRow != next { surroundRow = next }
         }
         .onReceive(io.$spatialState
-            .combineLatest(OutputCorrection.shared.$surroundOffered, OutputCorrection.shared.$surroundOn, io.$plan)) {
-            let next = $0 != .away && !$1 && !$2 && $3.chainLayout == nil
+            .combineLatest(OutputCorrection.shared.$surroundOffered, OutputCorrection.shared.$surroundOn,
+                           io.$chainSurround)) {
+            let next = ($0 == .on || $0 == .off) && !$1 && !$2 && $3 == nil
             if offersSurround != next { offersSurround = next }
         }
         // 並べ方を切り替える。片付けは前の並べ方が出ているうちに済ませる。
@@ -589,7 +591,7 @@ struct PipelineView: View {
         NavigationSplitView(columnVisibility: $columns) {
             ChainMinimap(items: minimapItems(visible), dsp: dsp, viewport: viewport,
                          correction: isRemote ? nil : Self.correctionRowID,
-                         showsSurround: surroundRow != nil,
+                         surroundTitle: surroundRow?.title,
                          move: { move($0, to: $1) },
                          insert: { _ = addDropped($0, to: $1) },
                          focusCard: { focusedCard = $0 })
@@ -2803,7 +2805,7 @@ private struct SurroundRow: View {
     let open: () -> Void
 
     var body: some View {
-        OutputLayerRow(title: ETSpatialPresets.title, detail: text.detail, isOn: oc.surroundOn,
+        OutputLayerRow(title: text.title, detail: text.detail, isOn: oc.surroundOn,
                        setOn: { oc.setSurroundOn($0) }, symbol: text.symbol, open: open)
     }
 }
