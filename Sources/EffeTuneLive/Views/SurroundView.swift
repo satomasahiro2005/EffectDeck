@@ -64,6 +64,9 @@ struct SurroundView: View {
                 ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
             }
         }
+        // 開いている間は、コントロールセンターで空間オーディオを入れられる形で出す（AudioIO.unlocksSpatial）。
+        .onAppear { AudioIO.shared.setSpatialScreen(open: true) }
+        .onDisappear { AudioIO.shared.setSpatialScreen(open: false) }
         .onReceive(AudioIO.shared.$plan) { plan = $0 }
         .onReceive(AudioIO.shared.$spatialState) { state = $0 }
         .onChange(of: store.names, initial: true) { _, names in
@@ -73,7 +76,8 @@ struct SurroundView: View {
 
     private var hint: String? {
         switch state {
-        case .off where plan.spatial: return "Turn on Spatial Audio in Control Center while EffectDeck is open"
+        case .off where oc.surroundOn || plan.chainLayout != nil:
+            return "Turn on Spatial Audio in Control Center while this screen is open"
         case .away: return "Connect AirPods to hear it"
         default: return nil
         }

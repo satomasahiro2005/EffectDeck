@@ -339,10 +339,10 @@ struct ETSurroundRowText: Equatable {
     /// - Parameter pick: 選んであるプリセット。切ってあっても渡す。
     init(pick: ETSurroundPick?, isOn: Bool, plan: ETOutputPlan, state: ETSpatialState, symbol: String) {
         // 鎖が自分で 3 本目より先を使っていれば、選んだものは掛けず、鎖の音をそのまま出す。
-        let own = plan.spatial ? plan.chainLayout : nil
+        let own = state == .away ? nil : plan.chainLayout
         detail = own.map { "From Chain · \($0.name)" } ?? pick?.title ?? "None"
         switch state {
-        case .off where plan.spatial: detail += " · Off in Control Center"
+        case .off where isOn || own != nil: detail += " · Off in Control Center"
         case .away where isOn: detail += " · AirPods not connected"
         default: break
         }
@@ -577,8 +577,8 @@ struct ETIssue: Identifiable {
                 tone: .normal,
                 systemImage: "airpodspro",
                 title: "Surround is mixed down to stereo",
-                detail: "Connect AirPods and turn on Spatial Audio in Control Center while "
-                      + "EffectDeck is open."))
+                detail: "Connect AirPods, open AirPods Spatial Audio below the effects, and turn on "
+                      + "Spatial Audio in Control Center."))
         }
 
         // 5. 鎖が切ってある。警告ではなく事実の確認なので色を付けない。

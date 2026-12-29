@@ -219,6 +219,10 @@ final class AudioIO: ObservableObject {
     private var ticks = 0
     /// 画面が背景か（PipelineView が scenePhase == .background で教える。.inactive は前面扱い）。
     private var background = false
+    /// 画面の上に何か（コントロールセンターなど）がかぶさっているか（scenePhase == .inactive）。
+    private var covered = false
+    /// AirPods Spatial Audio の画面を開いているか。
+    private var spatialScreenOpen = false
     /// ここまでの間は、背景でも経路とレートを毎回見る。start() と、経路・engine の
     /// 通知のあとに延ばす。何を毎回見るかは ETTickPlan。
     private var watchUntil: TimeInterval = 0
@@ -274,11 +278,7 @@ final class AudioIO: ObservableObject {
                                    maxFrames: UInt32(Double(Self.capacity) * factor))
         // AirPods Spatial Audio を入れたら待たずに効かせる。プリセットの選び替えは出口の形が同じなので、
         // 段の差し替えだけで済む（OutputCorrection.changeSurround）。
-        OutputCorrection.shared.onSurroundChange = { [weak self] in
-            guard let self, self.running,
-                  self.wantedPlan(AVAudioSession.sharedInstance()) != self.plan else { return }
-            self.rebuild()
-        }
+        OutputCorrection.shared.onSurroundChange = { [weak self] in self?.replan() }
         // ロック画面の再生/一時停止は、曲ではなく鎖の入切に割り当てる。
         NowPlaying.start { on in EffeTuneDSP.shared.bypass = !on }
         // 測るためだけ。`-ETNowPlaying first` のときだけ、start()（setCategory）より
@@ -295,22 +295,48 @@ final class AudioIO: ObservableObject {
         start()     // 頭で止めてから組む
     }
 
-    /// その経路へ、多チャンネルのまま渡すか。耳に着けるものに限る（本体のスピーカーも
-    /// `isSpatialAudioEnabled` は true を返すが、この出口からは鳴らない）。
-    ///
-    /// **コントロールセンターで空間オーディオが切ってあっても、対応した出力なら渡し続ける。**
-    /// 前は切られるとステレオの口（.playAndRecord）へ戻していた。すると、そのアプリの空間オーディオを
-    /// 入れ直す場所ごと無くなり、二度と戻せなかった（2026-12-29、本人の実機。起動し直しても同じ）。
-    /// 切ってある間は iOS が 2 本へ畳んで鳴らす。
+    /// 空間オーディオに対応した出力か。耳に着けるものに限る（本体のスピーカーも `isSpatialAudioEnabled` は
+    /// true を返すが、この出口からは鳴らない）。
     ///
     /// `isSpatialAudioEnabled` は「対応していて、入になっている」ときだけ true で、対応しているかだけを
     /// 答える API は無い。一度でも入だったか（覚えてある）と、名前で決める。
-    private static func canSpatialize(_ route: AVAudioSessionRouteDescription) -> Bool {
+    private static func supportsSpatial(_ route: AVAudioSessionRouteDescription) -> Bool {
         guard route.outputs.count == 1, let out = route.outputs.first,
               !ETAudioSessionRules.isOwnDevice(portName: out.portName),
               [.bluetoothA2DP, .bluetoothLE, .headphones, .usbAudio].contains(out.portType) else { return false }
         return out.isSpatialAudioEnabled || ETOutputDevice.namesAirPods(out.portName)
             || device(on: route)?.key.map { OutputCorrection.shared.canSurround($0) } == true
+    }
+
+    /// その経路へ、多チャンネルのまま渡すか。
+    private func canSpatialize(_ route: AVAudioSessionRouteDescription) -> Bool {
+        Self.supportsSpatial(route)
+            && (route.outputs.first?.isSpatialAudioEnabled == true || unlocksSpatial)
+    }
+
+    /// コントロールセンターで空間オーディオが切ってあっても、多チャンネルで出すか。
+    ///
+    /// あの切り替えは、アプリが多チャンネルを出している間しか選べない。切られたらすぐステレオへ戻していた
+    /// ころは、入れ直す場所ごと無くなって二度と戻せなかった（2026-12-29、本人の実機）。だからといって
+    /// 出し続けると、iOS が 2 本へ畳むだけなのに遅れが増える。**選ぶ画面（SurroundView）を開いている間だけ
+    /// 出して、入れ直せるようにする**（本人の案）。
+    ///
+    /// コントロールセンターを開いている間は、いま出している形を変えない。切った直後にその場で戻せる。
+    private var unlocksSpatial: Bool {
+        !background && (spatialScreenOpen || covered && plan.spatial)
+    }
+
+    /// AirPods Spatial Audio の画面を開いた・閉じた（SurroundView）。
+    func setSpatialScreen(open: Bool) {
+        guard spatialScreenOpen != open else { return }
+        spatialScreenOpen = open
+        replan()
+    }
+
+    /// 出し方が変わるなら、待たずに組み直す。
+    private func replan() {
+        guard running, wantedPlan(AVAudioSession.sharedInstance()) != plan else { return }
+        rebuild()
     }
 
     /// いまの経路と鎖なら、どう出すか。`old` はいまの形。
@@ -320,14 +346,14 @@ final class AudioIO: ObservableObject {
     private func wantedPlan(_ session: AVAudioSession, from old: ETOutputPlan, running: Bool) -> ETOutputPlan {
         let route = session.currentRoute, remote = RemoteMirror.shared.isRemote
         let spread = remote ? (old.spreads ? old.layout : nil)
-            : Self.canSpatialize(route) ? OutputCorrection.shared.surroundLayout : nil
+            : canSpatialize(route) ? OutputCorrection.shared.surroundLayout : nil
         let kept = running && spread == nil ? old.chainLayout : nil
         let layout = remote ? old.chainLayout
             : ETSurround.layout(of: EffeTuneDSP.shared.chain, current: kept) {
                 ETJSFXHost.shared.outputCount(instanceID: $0.externalInstanceID)
             }
         return ETOutputPlan.make(layout: layout, hardware: session.outputNumberOfChannels,
-                                 canSpatialize: Self.canSpatialize(route), spread: spread)
+                                 canSpatialize: canSpatialize(route), spread: spread)
     }
 
     private func wantedPlan(_ session: AVAudioSession) -> ETOutputPlan {
@@ -427,7 +453,8 @@ final class AudioIO: ObservableObject {
 
     /// 画面が背景に回った・戻った。背景の間は tick が重い問い合わせを減らす。
     /// 戻ったときは、止めていた値を一度に読み直す。
-    func setBackground(_ bg: Bool) {
+    func setBackground(_ bg: Bool, covered: Bool) {
+        self.covered = covered
         guard background != bg else { return }
         background = bg
         if !bg { tick() }
@@ -1427,7 +1454,7 @@ final class AudioIO: ObservableObject {
         }
         // 出力先が落ち着いている間だけ見る。揺れている間に出すと、案内の Turn On が前の出力先に付く。
         if let device, device.key == deviceSwitch.settled {
-            let next: ETSpatialState = !Self.canSpatialize(route) ? .away
+            let next: ETSpatialState = !Self.supportsSpatial(route) ? .away
                 : route.outputs.first?.isSpatialAudioEnabled == true ? .on : .off
             if spatialState != next { spatialState = next }
             if next != .away { OutputCorrection.shared.noteCanSurround() }
