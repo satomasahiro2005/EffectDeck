@@ -5,7 +5,7 @@
 // fxd.nemut.ai と effectdeck.nemut.ai のどちらの名前で来たかがそのまま Worker に届く。
 //
 // 見ているのは振り分けの約束。
-//   fxd は AASA と名前の付いた鎖のほかは全部 301
+//   fxd は AASA・鎖の短いリンク・名前の付いた鎖のほかは全部 301
 //   AASA は effectdeck と fxd が同じものを返す
 //   バナーの app-argument と、/j のインライン script と CSP のハッシュの一致
 //   鎖のページだけが「アプリで開く」を fxd へ向けて置く（ほかのページは fxd を指さない）
@@ -19,6 +19,7 @@ import { Miniflare } from "miniflare";
 import { CHATGPT, CHATGPT_Q } from "./src/links.js";
 import { GUIDE } from "./src/guide.js";
 import { GUIDE_SHOTS } from "./src/shots.js";
+import { shortenLink } from "./src/short.js";
 import { existsSync } from "node:fs";
 
 // 公式のページ（トップとプライバシーと /write 以外）。ガイドは 1 ページずつ。
@@ -138,6 +139,67 @@ try {
       }
     }
     assert.equal((await get(DECK, "/constructor")).status, 404);
+  });
+
+  // 短いリンクは、長いリンクと同じ鎖へ戻る。
+  await test("/c/: short chain links 302 to the same chain as the long link, on both hosts", async () => {
+    const long = (await get(FXD, "/arena-stage")).headers.get("location");
+    const short = new URL(await shortenLink(`Try this: ${long} !`));
+    assert.equal(short.host, FXD);
+    assert.ok(short.href.length < 1000, `${short.href.length}`);
+    for (const host of [FXD, DECK]) {
+      const r = await get(host, short.pathname);
+      assert.equal(r.status, 302);
+      assert.equal(r.headers.get("location"), long);
+    }
+    // 16 KB を超えるものは転送せず、その場で鎖のページを出す。
+    const many = Array.from({ length: 900 }, (_, i) => ({ nm: "Volume", en: true, vl: i / 7 }));
+    const big = `https://${DECK}/?p=${encodeURIComponent(btoa(JSON.stringify(many)))}`;
+    const page = await get(FXD, new URL(await shortenLink(big)).pathname);
+    assert.equal(page.status, 200);
+    assert.ok(page.body.includes("<li>Volume</li>"));
+    assert.ok(page.body.includes(`href="https://${FXD}/?p=`));
+    // 壊れたもの、鎖でないもの。
+    for (const bad of ["AAAA", "!!!!", new URL(await shortenLink(long)).pathname.slice(3, -9)]) {
+      const r = await get(FXD, `/c/${bad}`);
+      assert.equal(r.status, 200, bad);
+      assert.ok(r.body.includes("This link could not be read."), bad);
+    }
+    assert.equal((await get(DECK, "/c/")).status, 404);
+  });
+
+  await test("/short: turns a pasted long link into a short one inside the page", async () => {
+    const r = await get(DECK, "/short");
+    assert.equal(r.status, 200);
+    assert.ok(r.body.includes('<meta name="robots" content="noindex, follow">'));
+    const js = [...r.body.matchAll(/<script>([\s\S]*?)<\/script>/g)].map((m) => m[1]);
+    assert.equal(js.length, 1);
+    const csp = r.headers.get("content-security-policy");
+    assert.ok(csp.includes(`'sha256-${createHash("sha256").update(js[0]).digest("base64")}'`));
+    assert.match(csp, /default-src 'none'/);
+
+    const long = (await get(FXD, "/club-stage")).headers.get("location");
+    const els = {};
+    let written = null;
+    const document = {
+      readyState: "complete",
+      getElementById: (id) => (els[id] ??= { value: "", textContent: "", hidden: true, addEventListener(ev, fn) { this[ev] = fn; } }),
+    };
+    new Function("document", "navigator", js[0])(document, { clipboard: { writeText: async (s) => { written = s; } } });
+    els.link.value = long;
+    await els.link.input();
+    assert.equal(els.ok.hidden, false);
+    assert.equal(els.bad.hidden, true);
+    await els.copy.click();
+    assert.equal(written, els.out.textContent);
+    assert.equal((await get(FXD, new URL(written).pathname)).headers.get("location"), long);
+    els.link.value = "hello";
+    await els.link.input();
+    assert.equal(els.ok.hidden, true);
+    assert.equal(els.bad.hidden, false);
+    els.link.value = " ";
+    await els.link.input();
+    assert.equal(els.bad.hidden, true);
   });
 
   // fxd も同じ AASA を返す（鎖のページの「アプリで開く」が fxd を指すため。worker.js の入口）。

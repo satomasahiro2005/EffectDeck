@@ -95,6 +95,8 @@ export const TEXT = {
   openEffeTuneWithoutN: "Open in EffeTune without {n} external effects",
   jsfxHowTo: "If EffectDeck is installed, Safari shows a banner with <strong>Open</strong> at the top of this page. Otherwise, copy the script below and use <strong>Import JSFX → From Clipboard</strong> in the app.",
   // /write。依頼文（links.js の CHATGPT_Q）の前後に 1 行ずつ。説明を増やさない。
+  shortTitle: "Shorten a chain link",
+  shortPaste: "Paste an EffectDeck link",
   writeTitle: "Write a JSFX effect with ChatGPT",
   writePlan: `A paid ChatGPT plan is recommended: it reads the linked ${a(JSFX_MD, "JSFX.md")} and reasons through the code. The free plan often gives scripts that do not load.`,
   openChatGPT: "Open ChatGPT",
@@ -167,7 +169,7 @@ export const FAQ = [
 // **中身を変えたら updated も変える。**
 export const PRIVACY = {
   title: "Privacy Policy",
-  updated: "Last updated 2026-10-12",
+  updated: "Last updated 2026-12-29",
   body: `
 <p>
   nemut.ai does not collect or store any of your data. There is no account to sign
@@ -224,7 +226,7 @@ export const PRIVACY = {
   <a href="${OPENAI_PRIVACY}">OpenAI Privacy Policy</a>.
 </p>
 <p>
-  Sharing a chain or a JSFX script makes a link on effectdeck.nemut.ai, or a link to the
+  Sharing a chain or a JSFX script makes a link on effectdeck.nemut.ai or fxd.nemut.ai, or a link to the
   EffeTune web app on effetune.frieve.com, which nemut.ai does not run. The page for a chain
   link on effectdeck.nemut.ai also links to the EffeTune web app. The chain or the script is
   carried in the link itself. Nothing is
@@ -278,9 +280,11 @@ export const PRIVACY = {
   <a href="${CLOUDFLARE_PRIVACY}">Cloudflare Privacy Policy</a>.
 </p>
 <p>
-  When a chain link is opened in a browser, the chain after <code>?p=</code> reaches
-  the server so that the page can list it. It is not stored. A JSFX link keeps the
-  script after the <code>#</code>, and browsers do not send that part to the server.
+  When a chain link is opened in a browser, the chain after <code>?p=</code> or
+  <code>/c/</code> reaches the server so that the page can list it. It is not stored.
+  A JSFX link keeps the script after the <code>#</code>, and browsers do not send that
+  part to the server. The page that shortens links does so in the browser and sends
+  nothing.
 </p>
 
 <h2>Third-party code</h2>

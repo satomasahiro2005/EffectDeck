@@ -5,7 +5,8 @@
 //                        入っていなければ同じ URL のページに着く。
 //   fxd.nemut.ai         人がプロフィールや投稿に打つための短い別名。**ページは持たない。**
 //                        AASA だけ effectdeck と同じものを返し、ほかは effectdeck の同じパスとクエリへ 301 する。
-//                        名前の付いた鎖（chains.js）だけは、鎖のページへ 302 する。
+//                        鎖の短いリンク（short.js の /c/<payload>）と、名前の付いた鎖（chains.js）は、
+//                        長いリンク（/?p=）へ 302 する。
 //
 // **鎖のページの「アプリで開く」は fxd を指す。**Universal Link は別のドメインへ飛ぶときにしか
 // 立たず、effectdeck のページから effectdeck を指しても Safari の中でページが開くだけ。
@@ -20,6 +21,7 @@
 import { CHAINS } from "./chains.js";
 import { decodeFXD } from "./fxd.js";
 import { chainEntries, effeTuneLink } from "./parse.js";
+import { longParam, shortenLink } from "./short.js";
 import { TEXT, FAQ, PRIVACY, LLMS_TXT } from "./text.js";
 import { GUIDE, SOURCES } from "./guide.js";
 import { GUIDE_SHOTS } from "./shots.js";
@@ -121,13 +123,12 @@ export default {
     // 鎖のページの「アプリで開く」は fxd を指す（Universal Link は別のドメインへ飛ぶときにしか立たない）ので、
     // fxd もアプリのドメインにする。アプリが入っていなければ、301 で effectdeck の同じページへ戻る。
     if (url.hostname === LINK_HOST && AASA_PATHS.has(url.pathname)) return aasa();
-    // 名前の付いた鎖。中身を直せるように 301 にしない。
-    const name = url.pathname.slice(1);
-    if (url.hostname !== DISCORD_HOST && Object.hasOwn(CHAINS, name)) {
-      return new Response(null, {
-        status: 302,
-        headers: { location: `https://${DECK_HOST}/?p=${CHAINS[name]}`, "cache-control": "public, max-age=3600" },
-      });
+    // 鎖の短いリンクと、名前の付いた鎖。行き先を変えられるように 301 にしない。
+    if (url.hostname !== DISCORD_HOST) {
+      const short = /^\/c\/([^/]+)$/.exec(url.pathname);
+      if (short) return shortChain(short[1]);
+      const name = url.pathname.slice(1);
+      if (Object.hasOwn(CHAINS, name)) return toChain(CHAINS[name]);
     }
     if (url.hostname === LINK_HOST) {
       return new Response(null, {
@@ -186,6 +187,9 @@ async function deck(url) {
     case "/write":
     case "/write/":
       return writePage();
+    case "/short":
+    case "/short/":
+      return shortPage();
     case "/privacy":
     case "/privacy/":
       return privacyPage();
@@ -351,6 +355,7 @@ code{font:.9em var(--mono)}
 pre{background:var(--surface);border:1px solid var(--rule);border-radius:8px;padding:12px;margin:0 0 12px;overflow:auto;max-height:60vh;font:13px/1.5 var(--mono);white-space:pre;tab-size:4}
 .src-head{display:flex;justify-content:flex-end;margin:24px 0 0;padding:6px 8px;background:var(--surface);border:1px solid var(--rule);border-bottom:0;border-radius:8px 8px 0 0}
 .src-head+pre{border-radius:0 0 8px 8px}
+textarea{display:block;width:100%;box-sizing:border-box;background:var(--surface);color:var(--fg);border:1px solid var(--rule);border-radius:8px;padding:12px;font:16px/1.5 var(--mono);resize:vertical}
 pre.prompt{white-space:pre-wrap;overflow-wrap:anywhere;max-height:none;font-size:14px;line-height:1.6}
 [id]{scroll-margin-top:16px}
 .hero h1{max-width:22ch;margin-inline:auto}
@@ -831,9 +836,33 @@ ${toEffeTune}`;
   return page({ noindex: true, title: `${t.chainTitle} — EffectDeck`, body, banner, description });
 }
 
+// MARK: - /c/<payload>
+
+// Cloudflare が受ける URL は 16 KB まで。それより長い鎖は、転送せずにここでページを出す。
+// アプリで開くボタンは Universal Link なので、長くても開ける。
+const LONGEST_URL = 15000;
+
+function toChain(p) {
+  const to = `https://${DECK_HOST}/?p=${p}`;
+  if (to.length > LONGEST_URL) return chainPage(new URL(to));
+  return new Response(null, {
+    status: 302,
+    headers: { location: to, "cache-control": "public, max-age=3600" },
+  });
+}
+
+async function shortChain(payload) {
+  try {
+    return toChain(await longParam(payload));
+  } catch {
+    // 読めないリンクのページ。中身は「This link could not be read.」だけ。
+    return chainPage(new URL(`https://${DECK_HOST}/?p=-`));
+  }
+}
+
 // MARK: - Copy
 
-// Copy ボタン。/j と /write で同じ書き方。**書けなければ中身を選択しておく**（手でコピーできる）。
+// Copy ボタン。/j・/write・/short で同じ書き方。**書けなければ中身を選択しておく**（手でコピーできる）。
 const copyJS = (t, id) => `$("copy").addEventListener("click", async () => {
   try { await navigator.clipboard.writeText($(${JSON.stringify(id)}).textContent); $("copy").textContent = ${JSON.stringify(t.copied)}; }
   catch { const r = document.createRange(); r.selectNodeContents($(${JSON.stringify(id)})); const s = getSelection(); s.removeAllRanges(); s.addRange(r); }
@@ -920,6 +949,47 @@ function writePage() {
   return page({
     title: `${t.writeTitle} — EffectDeck`, body, script: writeScript(t), canonical: `${ORIGIN}/write`,
     description: "A request to paste into ChatGPT so that it writes a JSFX effect for EffectDeck.",
+  });
+}
+
+// MARK: - /short
+
+// 長い共有リンクを貼ると、短いリンクに替える。**ページの中だけで替え、どこにも送らない。**
+// アプリの共有が短いリンクを作るようになるまでの、今ある版の人のためのもの。
+function shortScript(t) {
+  return inline(`(() => {
+const shorten = (${shortenLink.toString()});
+const $ = (id) => document.getElementById(id);
+const run = () => {
+$("link").addEventListener("input", async () => {
+const text = $("link").value;
+let made = "";
+try { made = await shorten(text); } catch {}
+if (text !== $("link").value) return;
+$("out").textContent = made;
+$("copy").textContent = ${JSON.stringify(t.copy)};
+$("ok").hidden = made === "";
+$("bad").hidden = made !== "" || text.trim() === "";
+});
+${copyJS(t, "out")}
+};
+if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", run); else run();
+})();`);
+}
+
+function shortPage() {
+  const t = TEXT;
+  const body = `
+<h1>${t.shortTitle}</h1>
+<textarea id="link" rows="5" aria-label="${t.shortPaste}" placeholder="${t.shortPaste}" autocapitalize="off" autocorrect="off" spellcheck="false"></textarea>
+<div id="ok" hidden>
+<div class="src-head"><button class="btn quiet" id="copy" type="button">${t.copy}</button></div>
+<pre class="prompt" id="out"></pre>
+</div>
+<p id="bad" hidden>${t.unreadable}</p>`;
+  return page({ noindex: true,
+    title: `${t.shortTitle} — EffectDeck`, body, script: shortScript(t),
+    description: "Makes a long EffectDeck chain link short enough for Discord.",
   });
 }
 
