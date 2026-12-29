@@ -5,6 +5,7 @@
 //                        入っていなければ同じ URL のページに着く。
 //   fxd.nemut.ai         人がプロフィールや投稿に打つための短い別名。**ページは持たない。**
 //                        AASA だけ effectdeck と同じものを返し、ほかは effectdeck の同じパスとクエリへ 301 する。
+//                        名前の付いた鎖（chains.js）だけは、鎖のページへ 302 する。
 //
 // **鎖のページの「アプリで開く」は fxd を指す。**Universal Link は別のドメインへ飛ぶときにしか
 // 立たず、effectdeck のページから effectdeck を指しても Safari の中でページが開くだけ。
@@ -16,6 +17,7 @@
 //
 // ページは英語だけ（2026-09-26 に日本語をやめた）。古いリンクの ?lang= は読まずに捨てる。
 
+import { CHAINS } from "./chains.js";
 import { decodeFXD } from "./fxd.js";
 import { chainEntries, effeTuneLink } from "./parse.js";
 import { TEXT, FAQ, PRIVACY, LLMS_TXT } from "./text.js";
@@ -119,6 +121,14 @@ export default {
     // 鎖のページの「アプリで開く」は fxd を指す（Universal Link は別のドメインへ飛ぶときにしか立たない）ので、
     // fxd もアプリのドメインにする。アプリが入っていなければ、301 で effectdeck の同じページへ戻る。
     if (url.hostname === LINK_HOST && AASA_PATHS.has(url.pathname)) return aasa();
+    // 名前の付いた鎖。中身を直せるように 301 にしない。
+    const name = url.pathname.slice(1);
+    if (url.hostname !== DISCORD_HOST && Object.hasOwn(CHAINS, name)) {
+      return new Response(null, {
+        status: 302,
+        headers: { location: `https://${DECK_HOST}/?p=${CHAINS[name]}`, "cache-control": "public, max-age=3600" },
+      });
+    }
     if (url.hostname === LINK_HOST) {
       return new Response(null, {
         status: 301,

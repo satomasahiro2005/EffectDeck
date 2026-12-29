@@ -5,7 +5,7 @@
 // fxd.nemut.ai と effectdeck.nemut.ai のどちらの名前で来たかがそのまま Worker に届く。
 //
 // 見ているのは振り分けの約束。
-//   fxd は AASA のほかは全部 301
+//   fxd は AASA と名前の付いた鎖のほかは全部 301
 //   AASA は effectdeck と fxd が同じものを返す
 //   バナーの app-argument と、/j のインライン script と CSP のハッシュの一致
 //   鎖のページだけが「アプリで開く」を fxd へ向けて置く（ほかのページは fxd を指さない）
@@ -120,6 +120,24 @@ try {
     const post = await get(FXD, "/j", { method: "POST" });
     assert.equal(post.status, 301);
     assert.equal(post.headers.get("location"), `https://${DECK}/j`);
+  });
+
+  // 長いリンクを貼れない所（Discord など）に出す名前。転送の先が、その名前の Section で始まる鎖のページになる。
+  await test("named chains: 302 to a readable chain page that starts with that section", async () => {
+    for (const [name, title] of [["arena-stage", "Arena Stage"], ["club-stage", "Club Stage"]]) {
+      for (const host of [FXD, DECK]) {
+        const r = await get(host, `/${name}`);
+        assert.equal(r.status, 302, `${host}/${name}`);
+        const to = new URL(r.headers.get("location"));
+        assert.equal(to.host, DECK);
+        const page = await get(DECK, to.pathname + to.search);
+        assert.equal(page.status, 200);
+        const items = [...page.body.matchAll(/<li[^>]*>(.*?)<\/li>/g)].map((m) => m[1].replace(/<[^>]+>/g, ""));
+        assert.ok(items[0].startsWith(title), items[0]);
+        assert.ok(items.includes("Spatial Mapper") && items.includes("FDN Reverb"));
+      }
+    }
+    assert.equal((await get(DECK, "/constructor")).status, 404);
   });
 
   // fxd も同じ AASA を返す（鎖のページの「アプリで開く」が fxd を指すため。worker.js の入口）。
