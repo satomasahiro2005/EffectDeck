@@ -232,17 +232,30 @@ final class SurroundTests: XCTestCase {
         XCTAssertEqual([4, 5, 6, 8].map { spreads($0, .quad) }, [true, true, false, false])
     }
 
-    /// 2ch の出力で外す段。無いチャンネルを指すだけの段は、エンジンが飛ばすので触らない。
-    func testSpatialMapperIsSkippedOnTwoChannels() throws {
-        for preset in ETSpatialPresets.all {
-            let chain = try nodes(of: preset)
-            XCTAssertEqual(chain.filter { ETSurround.needsMoreChannels($0, than: 2) }.map(\.spec.type),
-                           ["SpatialMapperPlugin"], preset.id)
-            XCTAssertTrue(chain.allSatisfy { !ETSurround.needsMoreChannels($0, than: 12) })
+    /// 出力に無いチャンネルを使う段。カードを沈めて、わけを出す。
+    func testEffectsThatLackChannels() throws {
+        func lacks(_ type: String, _ channel: String?, _ width: Int) throws -> Bool {
+            ETSurround.lacksChannels(try node(type, channel: channel), width: width)
         }
-        XCTAssertFalse(ETSurround.needsMoreChannels(try node("SpatialMapperPlugin", channel: "A"), than: 2),
-                       "前の 2 本だけのものは掛ける")
-        XCTAssertFalse(ETSurround.needsMoreChannels(try node("VolumePlugin", channel: "56"), than: 2))
+        for channel in [nil, "A", "L", "R"] as [String?] {
+            XCTAssertFalse(try lacks("VolumePlugin", channel, 2), channel ?? "Stereo")
+        }
+        XCTAssertTrue(try lacks("VolumePlugin", "3", 2))
+        XCTAssertFalse(try lacks("VolumePlugin", "3", 4))
+        XCTAssertTrue(try lacks("VolumePlugin", "34", 2))
+        XCTAssertTrue(try lacks("VolumePlugin", "34", 3), "片方だけあっても掛からない")
+        XCTAssertFalse(try lacks("VolumePlugin", "34", 4))
+        XCTAssertTrue(try lacks("VolumePlugin", "910", 8))
+        XCTAssertFalse(try lacks("VolumePlugin", "910", 12))
+        // Spatial Mapper は、3 本目より先へ配っているものだけ。
+        XCTAssertFalse(try lacks("SpatialMapperPlugin", "A", 2))
+        for preset in ETSpatialPresets.all {
+            let mapper = try XCTUnwrap(nodes(of: preset).first { $0.spec.type == "SpatialMapperPlugin" })
+            XCTAssertTrue(ETSurround.lacksChannels(mapper, width: 2), preset.id)
+            XCTAssertFalse(ETSurround.lacksChannels(mapper, width: 6), preset.id)
+            // 7.1.4 なら全部掛かる。
+            XCTAssertFalse(try nodes(of: preset).contains { ETSurround.lacksChannels($0, width: 12) }, preset.id)
+        }
         XCTAssertEqual(ETSurroundLayout.allCases.map(\.places.count), ETSurroundLayout.allCases.map(\.channels))
     }
 

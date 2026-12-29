@@ -30,7 +30,8 @@ The output decides how many channels are played (`DSP/Surround.swift`).
 - **AirPods** stand in for one through Spatial Audio, when there is something to play on it.
 - **Any other two-channel output** plays two channels. Nothing is mixed down: effects that use
   channels the output does not have are skipped, and so is a Spatial Mapper that sends sound past
-  channel 2, because its front pair alone loses the center. Settings says so.
+  channel 2, because its front pair alone loses the center. EffeTune runs that one anyway. Their
+  cards are dimmed and say why, and Settings says so.
 
 There are two ways to send sound past channel 2.
 

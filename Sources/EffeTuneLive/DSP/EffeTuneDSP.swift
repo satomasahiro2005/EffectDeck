@@ -103,10 +103,6 @@ final class EffeTuneDSP: ObservableObject {
     var surround: ETSurroundLayout? { plan.chainLayout }
     /// 鎖の段から見える出力の本数。出口だけで広げている間は 2 本に見せる。
     var chainChannels: Int { plan.spreads ? 2 : Int(maxChannels) }
-    /// いまの出力の本数では外してある段か。
-    func needsMoreChannels(_ node: Node) -> Bool {
-        ETSurround.needsMoreChannels(node, than: Int(maxChannels))
-    }
     /// 鎖の後ろの段（AirPods Spatial Audio と補正）を作っている最中か。まだ並びに入っていない段の幅を決めるのに要る。
     private var buildingOutput = false
 
@@ -2391,6 +2387,14 @@ final class EffeTuneDSP: ObservableObject {
         }
     }
 
+    /// いまの出力に無いチャンネルを使う段に印を付ける。出力先が替わると組み直して publish するので、ここで足りる。
+    private func markMissingChannels() {
+        for i in chain.indices {
+            let lacks = ETSurround.lacksChannels(chain[i], width: engineChannels(for: chain[i]))
+            if chain[i].lacksChannels != lacks { chain[i].lacksChannels = lacks }
+        }
+    }
+
     /// いまの鎖の所属と gate。**派生値なので持ち回らない。**
     ///
     /// main と出力補正は別々に走らせて合わせる（ETPipelineAnalysis.merged）。
@@ -2410,6 +2414,7 @@ final class EffeTuneDSP: ObservableObject {
     /// 有効なものだけを並べて音のスレッドへ渡す。
     private func publish() {
         applySectionGates()
+        markMissingChannels()
         var companionsChanged: [UUID] = []
         let retiredCompanions = syncCompanions(changed: &companionsChanged)
         pruneDrives()
@@ -2482,7 +2487,7 @@ final class EffeTuneDSP: ObservableObject {
                 main[i].channelSpec = -1
             }
         }
-        for i in main.indices where needsMoreChannels(main[i]) { main[i].enabled = false }
+        for i in main.indices where main[i].lacksChannels { main[i].enabled = false }
         if bypass, spreadCount > 0 {
             for i in main.indices { main[i].enabled = false }
             for i in tail.indices.dropFirst(spreadCount) { tail[i].enabled = false }

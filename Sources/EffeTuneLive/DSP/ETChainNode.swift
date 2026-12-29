@@ -62,6 +62,8 @@ struct ETChainNode: Identifiable {
     var outputBus: UInt8 = 0
     var channelSpec: Int8 = -1      // Stereo。EffeTune の既定に合わせてある
     var sectionGate: UInt8 = 1
+    /// いまの出力に無いチャンネルを使うので、掛かっていない。sectionGate と同じく、publish のたびに引き直す。
+    var lacksChannels = false
 
     /// 上の Section で止められている。
     /// これは鎖の並びから publish のたびに引き直す値で、

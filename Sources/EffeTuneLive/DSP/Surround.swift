@@ -77,10 +77,17 @@ enum ETSurround {
         return layout(of: nodes, current: nil)
     }
 
-    /// 2ch の出力では外す段か。3 本目より先へ配る Spatial Mapper は、前の 2 本だけ鳴らすと
-    /// 真ん中の音が小さくなり、響きが抜ける。ほかの段は、無いチャンネルをエンジンが飛ばす。
-    static func needsMoreChannels(_ node: ETChainNode, than channels: Int) -> Bool {
-        channels <= 2 && node.spec.type == spatialMapper && !Self.channels(of: node).isEmpty
+    /// その本数の出力では掛からない段か。カードを沈めて、わけを出す。
+    ///
+    /// 無いチャンネルを指す段は、エンジンが飛ばす。3 本目より先へ配る Spatial Mapper は飛ばさないが、
+    /// 前の 2 本だけ鳴らすと真ん中の音が小さくなり、響きが抜けるので、2ch の出力では外す。
+    static func lacksChannels(_ node: ETChainNode, width: Int) -> Bool {
+        guard node.role == .effect else { return false }
+        switch node.channelSpec {
+        case 2...15: return Int(node.channelSpec) >= width
+        case 16...: return (Int(node.channelSpec) - 16) * 2 + 2 > width
+        default: return width <= 2 && node.spec.type == spatialMapper && !channels(of: node).isEmpty
+        }
     }
 
     /// その段が音を送る、3 本目より先のチャンネル（0 始まり）。入切は見ない。
