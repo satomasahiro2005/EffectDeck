@@ -205,6 +205,17 @@ final class StageRunTests: XCTestCase {
         }
     }
 
+    // MARK: - JSFX を足したとき
+
+    /// 3 本以上を出すスクリプトは、足しただけで全部の出口が使われる。
+    func testScriptsWithMoreThanTwoOutputsStartOnAll() throws {
+        XCTAssertEqual([0, 1, 2, 3, 12].map(ETStageRun.initialChannel(scriptOutputs:)), [-1, -1, -1, -2, -2])
+        var n = ETChainNode(spec: ETEffect.external(type: "External:jsfx:x", name: "x", category: "JSFX"), values: [])
+        n.externalID = "jsfx:x"
+        n.channelSpec = ETStageRun.initialChannel(scriptOutputs: 12)
+        XCTAssertEqual(ETStageRun.reach(of: n) { _ in 12 }, Set(2..<12))
+    }
+
     // MARK: - Section の札
 
     /// 閉じた Section でも、配下が外れているわけが分かる。

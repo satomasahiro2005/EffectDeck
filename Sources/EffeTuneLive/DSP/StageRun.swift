@@ -111,6 +111,10 @@ struct ETStageRun: Equatable {
 
     // MARK: - 音を送る先
 
+    /// JSFX を足したときの Ch。3 本以上を出すスクリプトは行き先を自分で決めるので、All に置く。
+    /// Stereo だと前の 2 本しか渡らず、分けて出したはずの音が、わけも出ないまま前の 2 本に戻る。
+    static func initialChannel(scriptOutputs: Int) -> Int8 { scriptOutputs > 2 ? -2 : -1 }
+
     /// 行き先を自分で決める段（Matrix・Spatial Mapper・JSFX）が音を送るチャンネル（0 始まり）。
     /// 置いた Ch の中で処理するだけの段は nil。効くのは All に置いたときだけ。
     /// - Parameter scriptOutputs: JSFX が音を出すチャンネルの数（out_pin の数）。

@@ -401,6 +401,7 @@ final class EffeTuneDSP: ObservableObject {
         node.externalID = id
         node.externalInstanceID = instanceID
         node.externalIndex = externalIndex
+        node.channelSpec = ETStageRun.initialChannel(scriptOutputs: ETJSFXHost.shared.outputCount(instanceID: instanceID))
         let plan = ETChainEditing.addition(roles: chain.map(\.role), adding: .effect, to: target)
         let placed = insertAdded(node, plan)
         publish()

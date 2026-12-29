@@ -210,6 +210,12 @@ They cannot put a script together from pieces.
 ### What you can rely on
 
 - `spl0`–`spl63`. EffectDeck feeds the channels the chain is carrying.
+- More than two outputs. Declare one `out_pin:` per channel. A script with three
+  or more is added with its channel set to **All**, and plays as 7.1.4 surround
+  through Spatial Audio on AirPods. The order is L, R, C, LFE, Ls, Rs, Lrs, Rrs,
+  Ltf, Rtf, Ltr, Rtr. Declare as many `in_pin:` lines: `num_ch` never exceeds
+  them. When `num_ch` is 2, the output is stereo and only `spl0` and `spl1` are
+  heard, so mix everything into those.
 - `@init` `@slider` `@block` `@sample` `@serialize` `@gfx`.
 - `slider1`–`slider256`, including enum (`{A,B,C}`), hidden (`-`), and
   named-variable sliders. Curves `:log` `:sqr` `:log!` `:sqr!` work.
