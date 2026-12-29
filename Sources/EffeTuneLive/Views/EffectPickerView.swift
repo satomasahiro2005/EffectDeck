@@ -944,7 +944,7 @@ struct EffectPickerView: View {
                 } else {
                     let inCategory = ETBundledPresets.filter { $0.category == category }
                     ForEach(Array(inCategory.enumerated()), id: \.element.id) { offset, preset in
-                        presetRow(name: preset.name,
+                        presetRow(name: preset.name, about: preset.about,
                                   payload: "preset:system:" + preset.name) {
                             ETShareLink.parse(preset.json, catalog: ETCatalog)
                         }
@@ -1102,24 +1102,32 @@ struct EffectPickerView: View {
     /// プリセット 1 件の行。押すと入り、つまんで鎖へ落とすこともできる。
     /// `kind` は検索のときだけ渡す（User Preset / System Preset）。効果と混ざって並ぶので、
     /// 効果の行のジャンルの札（row の showCategory）と同じ札で、何の行かを示す。
-    private func presetRow(name: String, payload: String, kind: String? = nil,
+    private func presetRow(name: String, about: String = "", payload: String, kind: String? = nil,
                            load: @escaping () -> [PipelineStore.Loaded]) -> some View {
         Button {
             searching = false
             Task { @MainActor in onPickPreset(name, load()) }
         } label: {
-            // 大きい文字サイズでは、札を名前の下へ回す（名前が札に押されて削れるため）。
-            nameAndChip {
-                Text(name)
-                    .font(.body)
-                    .foregroundStyle(.primary)
-                if let kind {
-                    Text(kind)
-                        .etFont(size: 11)
+            // 説明の出し方は効果の行（row）と同じ。
+            VStack(alignment: .leading, spacing: 2) {
+                // 大きい文字サイズでは、札を名前の下へ回す（名前が札に押されて削れるため）。
+                nameAndChip {
+                    Text(name)
+                        .font(.body)
+                        .foregroundStyle(.primary)
+                    if let kind {
+                        Text(kind)
+                            .etFont(size: 11)
+                            .foregroundStyle(.secondary)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 2)
+                            .background(.quaternary, in: .capsule)
+                    }
+                }
+                if !about.isEmpty {
+                    Text(about)
+                        .font(.footnote)
                         .foregroundStyle(.secondary)
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 2)
-                        .background(.quaternary, in: .capsule)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -1255,7 +1263,7 @@ struct EffectPickerView: View {
                 PresetStore.shared.load(n)
             }
         case .system(let p):
-            presetRow(name: p.name,
+            presetRow(name: p.name, about: p.about,
                       payload: "preset:system:" + p.name, kind: "System Preset") {
                 ETShareLink.parse(p.json, catalog: ETCatalog)
             }

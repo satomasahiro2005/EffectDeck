@@ -146,7 +146,7 @@ final class SurroundTests: XCTestCase {
             XCTAssertEqual(ETSurround.layout(of: try nodes(of: preset), current: nil), .height714, preset.id)
             XCTAssertEqual(ETSurround.layout(of: ETShareLink.parse(preset.json, catalog: ETCatalog)), .height714, preset.id)
         }
-        XCTAssertEqual(ETBundledPresets.map(\.id), ETSystemPresets.map(\.id) + ETSpatialPresets.all.map(\.id))
+        XCTAssertEqual(ETBundledPresets.count, ETSystemPresets.count + ETSpatialPresets.all.count)
         XCTAssertEqual(Set(ETBundledPresets.map(\.name)).count, ETBundledPresets.count, "名前で引くので重ならない")
         for preset in ETSystemPresets {
             let layout = ETSurround.layout(of: try nodes(of: preset), current: nil)

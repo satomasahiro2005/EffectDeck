@@ -167,5 +167,11 @@ enum ETSpatialPresets {
     }
 }
 
-/// 一覧に並べる同梱プリセットの全部。上流のものの後に、こちらで足したものを置く。
-let ETBundledPresets: [ETSystemPreset] = ETSystemPresets + ETSpatialPresets.all
+/// 一覧に並べる同梱プリセットの全部。上流のものは分類の名前の順なので、こちらで足したものもその順に入れる
+/// （4 Channel の次）。AirPods をつないでいるかで場所を変えない。
+let ETBundledPresets: [ETSystemPreset] = {
+    var all = ETSystemPresets
+    let at = all.firstIndex { $0.category > ETSpatialPresets.title } ?? all.endIndex
+    all.insert(contentsOf: ETSpatialPresets.all, at: at)
+    return all
+}()

@@ -209,15 +209,24 @@ private struct OutputCorrectionChooser: View {
 /// 1 つだけ選ぶ一覧の 1 行。選んでいるものに印。
 struct ETPickRow: View {
     let title: String
+    var about = ""
     let isSelected: Bool
     let action: () -> Void
 
     var body: some View {
         Button(action: action) {
             HStack {
-                Text(title)
-                    .font(.body)
-                    .lineLimit(1)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title)
+                        .font(.body)
+                        .lineLimit(1)
+                    if !about.isEmpty {
+                        Text(about)
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                            .multilineTextAlignment(.leading)
+                    }
+                }
                 Spacer(minLength: 8)
                 if isSelected {
                     Image(systemName: "checkmark")

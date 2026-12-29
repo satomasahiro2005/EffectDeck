@@ -668,7 +668,13 @@ struct PresetsView: View {
                             request(.system(preset))
                         } label: {
                             HStack {
-                                Text(preset.name).font(.body).foregroundStyle(.primary)
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(preset.name).font(.body).foregroundStyle(.primary)
+                                    Text(preset.about)
+                                        .font(.footnote)
+                                        .foregroundStyle(.secondary)
+                                        .multilineTextAlignment(.leading)
+                                }
                                 Spacer(minLength: 8)
                                 // 数字だけ置かない。何を数えたのか読めない。
                                 Text(countLabel(preset.effectCount))

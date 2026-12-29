@@ -35,7 +35,7 @@ struct SurroundView: View {
                     ETPickRow(title: "Off", isSelected: !oc.surroundOn) { oc.setSurroundOn(false) }
                 }
                 Section("System Presets") {
-                    ForEach(ETSpatialPresets.all) { row(.system($0.name)) }
+                    ForEach(ETSpatialPresets.all) { row(.system($0.name), about: $0.about) }
                 }
                 ForEach(ETOutputCorrectionForm.presetFolders(mine), id: \.name) { folder in
                     Section(folder.name.isEmpty ? "User Presets" : folder.name) {
@@ -55,8 +55,10 @@ struct SurroundView: View {
         }
     }
 
-    private func row(_ pick: ETSurroundPick) -> some View {
-        ETPickRow(title: pick.title, isSelected: oc.surroundOn && oc.surround == pick) { oc.setSurround(pick) }
+    private func row(_ pick: ETSurroundPick, about: String = "") -> some View {
+        ETPickRow(title: pick.title, about: about, isSelected: oc.surroundOn && oc.surround == pick) {
+            oc.setSurround(pick)
+        }
     }
 }
 
