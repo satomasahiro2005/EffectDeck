@@ -384,6 +384,8 @@ def site_routes(repo):
         return None, SITE_HOSTS_DEFAULT
     text = repo.read(worker)
     routes = set(re.findall(r'case\s+"(/[^"]*)"\s*:', text))
+    # 後ろに payload が続く道（/^\/c\/([^/]+)$/）は、頭の「/c/」で数える。
+    routes |= {"/%s/" % name for name in re.findall(r"/\^\\/([a-z]+)\\/\(\[\^/\]\+\)\$/\.exec", text)}
     m = re.search(r"AASA_PATHS\s*=\s*new Set\(\[([^\]]*)\]", text)
     if m:
         routes |= set(re.findall(r'"(/[^"]*)"', m.group(1)))

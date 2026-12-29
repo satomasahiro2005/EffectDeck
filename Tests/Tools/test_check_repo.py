@@ -36,6 +36,8 @@ Tag `dsp-v0.11.0`.
 WORKER = """\
 const AASA_PATHS = new Set(["/.well-known/apple-app-site-association", "/apple-app-site-association"]);
 async function deck(url) {
+  const short = /^\\/c\\/([^/]+)$/.exec(url.pathname);
+  if (short) return chain(short[1]);
   switch (url.pathname) {
     case "/":
       return home();
@@ -54,6 +56,7 @@ SETTINGS = """\
 let privacy = URL(string: "https://effectdeck.nemut.ai/privacy")!
 let share = "https://effectdeck.nemut.ai/?p=" + code
 let jsfx = "https://effectdeck.nemut.ai/j#" + payload
+let chain = "https://fxd.nemut.ai/c/\\(payload)"
 let doc = URL(string: "https://github.com/satomasahiro2005/EffectDeck/blob/main/CHAIN.md")!
 let other = URL(string: "https://example.com/anything")!
 """
