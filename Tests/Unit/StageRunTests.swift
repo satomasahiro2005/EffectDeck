@@ -204,4 +204,42 @@ final class StageRunTests: XCTestCase {
             }
         }
     }
+
+    // MARK: - Section の札
+
+    /// 閉じた Section でも、配下が外れているわけが分かる。
+    func testSectionReportsWhatItsEffectsReport() throws {
+        func placed(_ type: String, _ channel: String?, on bus: ETLayerBus, enabled: Bool = true) throws -> ETChainNode {
+            var n = try node(type, channel: channel)
+            n.enabled = enabled
+            n.run = ETStageRun.resolve(n, on: bus)
+            return n
+        }
+        let phone = ETLayerBus(channels: 2)
+        XCTAssertNil(ETSectionRest([]))
+        XCTAssertNil(ETSectionRest([try placed("VolumePlugin", nil, on: phone)]))
+
+        // 一部だけ外れているときは、数を出せる。切ってある段と、測るだけの段は数えない。
+        let part = try XCTUnwrap(ETSectionRest([
+            try placed("VolumePlugin", nil, on: phone),
+            try placed("VolumePlugin", "56", on: phone),
+            try placed("VolumePlugin", "78", on: phone),
+            try placed("VolumePlugin", "910", on: phone, enabled: false),
+            try placed("LevelMeterPlugin", "56", on: phone),
+        ]))
+        XCTAssertEqual(part.state, .missing)
+        XCTAssertEqual([part.count, part.total], [2, 3])
+        XCTAssertFalse(part.isWhole)
+
+        // 鎖ごと譲っているときは、全部。
+        let yields = ETLayerBus(channels: 2, engine: 12, yields: true)
+        let whole = try XCTUnwrap(ETSectionRest([
+            try placed("VolumePlugin", nil, on: yields),
+            try placed("LevelMeterPlugin", nil, on: yields),
+            try placed("VolumePlugin", "56", on: yields),
+        ]))
+        XCTAssertEqual(whole.state, .yielded)
+        XCTAssertTrue(whole.isWhole)
+        XCTAssertEqual(whole.total, 2)
+    }
 }

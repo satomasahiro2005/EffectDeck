@@ -944,7 +944,7 @@ struct PipelineView: View {
                                  // 右で左に線が付く行（Sectionの配下）と同じ行を字下げする。
                                  indented: !node.isSection && row.block != .alone,
                                  enabled: node.enabled,
-                                 muted: node.isMuted,
+                                 muted: node.isMuted || dsp.rest(of: node)?.isWhole == true,
                                  levelTap: node.spec.type == "LevelMeterPlugin" ? node.tapId : nil,
                                  follows: node.automation != nil)
         }

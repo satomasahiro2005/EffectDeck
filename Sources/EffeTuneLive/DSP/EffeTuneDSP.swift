@@ -2372,6 +2372,13 @@ final class EffeTuneDSP: ObservableObject {
 
     private var wantsYield: Bool { plan.spreads && chainReach.layout() != nil }
 
+    /// Section の配下が、いまの出力で外れているか（ETSectionRest）。切ってある Section は、わけを出すまでもない。
+    func rest(of section: Node) -> ETSectionRest? {
+        guard section.isSection, section.enabled else { return nil }
+        let members = Set(analysis.members(of: section.id))
+        return ETSectionRest(self[section.layer].filter { members.contains($0.id) })
+    }
+
     /// 並びから引き直す値を、全部の段へ書く。**変わったときだけ書く**（書くと画面が描き直される）。
     private func update(_ derive: (inout Node) -> Void) {
         for layer in ETChainLayer.allCases {

@@ -207,3 +207,25 @@ struct ETStageRun: Equatable {
         "TubeSimulatorPlugin", "VinylArtifactsPlugin", "VinylSimulatorPlugin", "WowFlutterPlugin",
     ]
 }
+
+/// Section の札に出すこと。配下で入れてあるのに、いま掛かっていない段の数とわけ。
+///
+/// 段のカードはそれぞれがわけを出すが、Section を閉じると行ごと隠れる。
+struct ETSectionRest: Equatable {
+    let state: ETStageRun.State
+    let count: Int
+    let total: Int
+
+    /// 入れてある段が全部外れている。
+    var isWhole: Bool { count == total }
+
+    /// 全部掛かっていれば nil。測るだけの段は音を変えないので数えない。
+    init?(_ members: [ETChainNode]) {
+        let on = members.filter { $0.role == .effect && $0.enabled && !$0.spec.isAnalyzer }
+        let resting = on.filter { $0.run.state == .missing || $0.run.state == .yielded }
+        guard let first = resting.first else { return nil }
+        state = first.run.state
+        count = resting.count
+        total = on.count
+    }
+}

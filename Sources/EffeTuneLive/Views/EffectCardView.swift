@@ -659,12 +659,8 @@ struct EffectCardView: View {
     /// そうしないと、どのエフェクトなのかを言う行が頭から消える。
     private func summary(_ node: EffeTuneDSP.Node) -> String {
         // 入れてあるのに掛かっていない。黙って飛ばさず、わけを出す。
-        if node.enabled {
-            switch node.run.state {
-            case .missing: return "Bypassed · this output has \(dsp.plan.channels) channels"
-            case .yielded: return "Bypassed · \(ETSpatialPresets.title) is on"
-            case .runs, .unsupported: break
-            }
+        if node.enabled, let reason = node.run.state.reason(channels: dsp.plan.channels) {
+            return "Bypassed · \(reason)"
         }
         // 外から来たものは、分類の隣に作者を出す。
         // AU の作者は取れていたのに、名前の接頭辞（"Vendor: Name"）として 1 行目へ
@@ -770,6 +766,17 @@ extension EffeTuneDSP.Node {
     /// Sectionのgateは常に1（applySectionGates）なので、Sectionでは自分の入切だけになる。
     /// 出力に無いチャンネルを使う段と、行で選んだものに譲っている段も、掛かっていないので同じ見た目にする。
     var isMuted: Bool { !enabled || sectionGate == 0 || run.state == .missing || run.state == .yielded }
+}
+
+extension ETStageRun.State {
+    /// 入れてあるのに掛かっていないわけ。段のカードと Section の札で同じ字を出す。
+    func reason(channels: Int) -> String? {
+        switch self {
+        case .missing: return "this output has \(channels) channels"
+        case .yielded: return "\(ETSpatialPresets.title) is on"
+        case .runs, .unsupported: return nil
+        }
+    }
 }
 
 /// AU parameters are deliberately presented by the external node rather than
@@ -1586,7 +1593,7 @@ private struct SectionCardView: View {
             .padding(.leading, 2)
             .padding(.vertical, 10)
         }
-        .opacity(node.isMuted ? (contrast == .increased ? 0.8 : 0.55) : 1)
+        .opacity(node.isMuted || dsp.rest(of: node)?.isWhole == true ? (contrast == .increased ? 0.8 : 0.55) : 1)
         .onAppear { draft = node.sectionName }
         .onChange(of: node.sectionName) { _, now in
             // プリセットや共有リンクの取り込みで名前が外から変わる。
@@ -1607,6 +1614,10 @@ private struct SectionCardView: View {
 
     /// 頭に出す行。Section の名前は欄そのものなので、ここには種別と中身の数を出す。
     private var subtitle: String {
+        // 閉じると配下のカードが隠れて、わけも見えなくなる。段のカードと同じ字をここにも出す。
+        if let rest = dsp.rest(of: node), let reason = rest.state.reason(channels: dsp.plan.channels) {
+            return rest.isWhole ? "Bypassed · \(reason)" : "\(rest.count) of \(rest.total) bypassed · \(reason)"
+        }
         // 配下は Analysis が持つ。ここで鎖を走って数え直さない。
         let n = dsp.node(at: index).map { dsp.analysis.members(of: $0.id).count } ?? 0
         guard n > 0 else { return "Section" }
