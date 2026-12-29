@@ -3,8 +3,8 @@
 //  プリセットの付け替え・削除に紐付けが付いていくこと（PresetStoreCore）。
 //
 //  壊れると: main の終わりの OFF Section が補正まで止める、補正の Section が main を引き込む、
-//  slot の数え違いで別の段を消す、別の出力先のプリセットが混ざる、名前を付け替えると紐付けが外れる、
-//  消したプリセットを指したまま残る、OFF にしても効いたまま、共有した鎖で補正が最後の組に呑まれる。
+//  別の出力先のプリセットが混ざる、名前を付け替えると紐付けが外れる、消したプリセットを指したまま残る、
+//  共有した鎖で補正が最後の組に呑まれる。層の数え方と、入れる・外すの段取りは ChainLayerTests。
 
 import XCTest
 
@@ -37,32 +37,6 @@ final class OutputCorrectionTests: XCTestCase {
         let ids = ids ?? items.map { _ in UUID() }
         let a = ETPipelineAnalysis.analyze(roles: items.map(role), ids: ids, enabled: items.map(\.enabled))
         return (ids, a)
-    }
-
-    // MARK: - slot
-
-    func testLocateMainAndCorrection() {
-        func at(_ s: Int) -> (ETChainPart, Int)? {
-            ETChainSlots.locate(s, mainCount: 3, correctionCount: 2).map { ($0.part, $0.local) }
-        }
-        XCTAssertTrue(at(0)! == (.main, 0))
-        XCTAssertTrue(at(2)! == (.main, 2))
-        XCTAssertTrue(at(3)! == (.correction, 0))
-        XCTAssertTrue(at(4)! == (.correction, 1))
-        XCTAssertNil(at(5))
-        XCTAssertNil(at(-1))
-    }
-
-    func testLocateEmptyMain() {
-        let r = ETChainSlots.locate(0, mainCount: 0, correctionCount: 1)
-        XCTAssertEqual(r?.part, .correction)
-        XCTAssertEqual(r?.local, 0)
-    }
-
-    func testSplitOffsets() {
-        let r = ETChainSlots.split(IndexSet([1, 3, 4]), mainCount: 3)
-        XCTAssertEqual(r.main, IndexSet([1]))
-        XCTAssertEqual(r.correction, IndexSet([0, 1]))
     }
 
     // MARK: - 合わせた分析
@@ -232,64 +206,6 @@ final class OutputCorrectionTests: XCTestCase {
         XCTAssertFalse(core.isOn)
     }
 
-    /// AirPods Spatial Audio は出力先ごとではなく 1 つ。切っても選んだものは残る。
-    func testSurroundPickRoundTrip() {
-        let s = ETMemoryStorage()
-        let core = ETOutputCorrectionStoreCore(storage: s)
-        XCTAssertFalse(core.surroundOn)
-        XCTAssertNil(core.surround)
-        core.setSurround(nil, on: false)
-        XCTAssertEqual(s.writes, 0)
-        core.setSurround(.system("Arena Stage"), on: true)
-        let w = s.writes
-        core.setSurround(.system("Arena Stage"), on: true)
-        XCTAssertEqual(s.writes, w)
-        core.setSurround(.user("Live/My Stage"), on: false)
-        let again = ETOutputCorrectionStoreCore(storage: s)
-        XCTAssertEqual(again.surround, .user("Live/My Stage"))
-        XCTAssertFalse(again.surroundOn)
-        XCTAssertTrue(s.rejected.isEmpty)
-
-        for pick in [ETSurroundPick.system("Upmix"), .user("A"), .user("F/system:B")] {
-            XCTAssertEqual(ETSurroundPick(raw: pick.raw), pick)
-        }
-        XCTAssertNil(ETSurroundPick(raw: "arena"))
-        XCTAssertEqual(ETSurroundPick.user("Live/My Stage").title, "My Stage")
-        XCTAssertEqual(ETSurroundPick.system("Upmix").title, "Upmix")
-    }
-
-    /// 自分のプリセットの名前を付け替えたら付いていき、消したら外れて切になる。同梱のものは動かない。
-    func testSurroundPickFollowsPresetNames() {
-        let x = stores(["A": form(1), "F/B": form(2)])
-        x.oc.setSurround(.user("A"), on: true)
-        x.oc.bind(dev, preset: "A")
-        x.presets.rename("A", to: "C")
-        XCTAssertEqual(x.oc.surround, .user("C"))
-        XCTAssertTrue(x.oc.surroundOn)
-        XCTAssertEqual(x.oc.binding(for: dev.key)?.preset, "C")
-        x.presets.remove("C")
-        XCTAssertNil(x.oc.surround)
-        XCTAssertFalse(x.oc.surroundOn)
-
-        x.oc.setSurround(.user("F/B"), on: true)
-        x.presets.renameFolder("F", to: "G")
-        XCTAssertEqual(x.oc.surround, .user("G/B"))
-        x.oc.setSurround(.system("Upmix"), on: true)
-        x.oc.retarget([(from: "Upmix", to: nil)])
-        XCTAssertEqual(x.oc.surround, .system("Upmix"))
-        XCTAssertTrue(x.oc.surroundOn)
-    }
-
-    func testSurroundOfferIsShownOnce() {
-        let s = ETMemoryStorage()
-        let core = ETOutputCorrectionStoreCore(storage: s)
-        XCTAssertFalse(core.surroundOffered)
-        core.setSurroundOffered()
-        core.setSurroundOffered()
-        XCTAssertEqual(s.writes, 1)
-        XCTAssertTrue(ETOutputCorrectionStoreCore(storage: s).surroundOffered)
-    }
-
     func testCurrentDeviceRoundTripAndSkipsSame() {
         let s = ETMemoryStorage()
         let core = ETOutputCorrectionStoreCore(storage: s)
@@ -373,14 +289,15 @@ final class OutputCorrectionTests: XCTestCase {
         let s = ETMemoryStorage()
         let core = ETOutputCorrectionStoreCore(storage: s)
         XCTAssertEqual(core.known(), [])
-        core.remember(dev, canSurround: true)
+        core.remember(dev, spatial: true)
         core.remember(speaker)
         let w = s.writes
         core.remember(speaker)
         // 空間オーディオで鳴らせた印は、あとの読みで外れない（切ってある間につないだときなど）。
         core.remember(dev)
         XCTAssertEqual(s.writes, w)
-        let both = [ETKnownOutput(device: dev, canSurround: true), ETKnownOutput(device: speaker, canSurround: false)]
+        let both = [ETKnownOutput(device: dev, seen: true), ETKnownOutput(device: speaker, seen: false)]
+        XCTAssertEqual(both.map(\.support), [.confirmed, .unknown])
         XCTAssertEqual(ETOutputCorrectionStoreCore(storage: s).known(), both)
         // 覚えているだけのものは、紐付けには出ない。
         XCTAssertNil(core.binding(for: dev.key))
@@ -395,6 +312,22 @@ final class OutputCorrectionTests: XCTestCase {
         XCTAssertNil(core.binding(for: dev.key))
         XCTAssertEqual(core.known(), both)
         XCTAssertTrue(s.rejected.isEmpty)
+    }
+
+    /// 名前からの推測は残さない。名前を付け替えたら、推測は消える。確かめたものは残る。
+    func testOnlyWhatWasSeenIsRemembered() throws {
+        let s = ETMemoryStorage()
+        let core = ETOutputCorrectionStoreCore(storage: s)
+        core.remember(dev)
+        XCTAssertEqual(core.known().map(\.support), [.guessed])
+        let raw = try XCTUnwrap(s.dictionary(forKey: ETOutputCorrectionStoreCore.devicesKey)?[dev.key] as? [String: String])
+        XCTAssertEqual(Set(raw.keys), ["name", "kind"])
+        let renamed = ETOutputCorrectionDevice(key: dev.key, name: "書斎のイヤホン", kind: dev.kind)
+        core.remember(renamed)
+        XCTAssertEqual(core.known().map(\.support), [.unknown])
+        core.remember(renamed, spatial: true)
+        core.remember(renamed)
+        XCTAssertEqual(core.known().map(\.support), [.confirmed])
     }
 
     /// 名前を付け直したら、割り当てを残したまま名前だけ替わる。
@@ -421,21 +354,19 @@ final class OutputCorrectionTests: XCTestCase {
             ] as [String: Any],
         ]))
         XCTAssertEqual(core.known(), [ETKnownOutput(
-            device: ETOutputCorrectionDevice(key: "g", name: "Good", kind: "wired"), canSurround: false)])
+            device: ETOutputCorrectionDevice(key: "g", name: "Good", kind: "wired"), seen: false)])
     }
 
     func testForgetDropsEverythingAboutTheDevice() {
         let s = ETMemoryStorage()
         let core = ETOutputCorrectionStoreCore(storage: s)
-        core.remember(dev, canSurround: true)
+        core.remember(dev, spatial: true)
         core.bind(dev, preset: "A")
-        core.setSurround(.system("Upmix"), on: true)
         core.bind(speaker, preset: "B")
         core.forget(dev.key)
         XCTAssertEqual(core.known().map(\.device), [speaker])
         XCTAssertNil(core.binding(for: dev.key))
         XCTAssertEqual(core.binding(for: speaker.key)?.preset, "B")
-        XCTAssertEqual(core.surround, .system("Upmix"))
         let w = s.writes
         core.forget(dev.key)
         XCTAssertEqual(s.writes, w)
@@ -599,111 +530,6 @@ final class OutputCorrectionTests: XCTestCase {
         x.oc.setOn(true)
         x.oc.setCurrentDevice(dev)
         XCTAssertEqual(Set(x.presets.exported().keys), ["A", "F/B"])
-    }
-
-    // MARK: - 段取り
-
-    private func t(_ dev: String = "A", _ preset: String = "P", _ s: UInt8 = 1) -> ETOutputCorrectionTarget {
-        ETOutputCorrectionTarget(device: dev, preset: preset, stamp: Data([s]))
-    }
-
-    private func steps(on: Bool = true, remote: Bool = false, ready: Bool = true,
-                       wanted: ETOutputCorrectionTarget?, loaded: ETOutputCorrectionTarget?)
-        -> [ETOutputCorrectionStep] {
-        ETOutputCorrectionPolicy.steps(ETOutputCorrectionState(
-            isOn: on, isRemote: remote, ready: ready, wanted: wanted, loaded: loaded))
-    }
-
-    func testOffLoadsNothing() {
-        XCTAssertEqual(steps(on: false, wanted: t(), loaded: nil), [])
-    }
-
-    func testOnLoadsWanted() {
-        XCTAssertEqual(steps(wanted: t(), loaded: nil), [.load(t())])
-    }
-
-    func testUnboundLoadsNothing() {
-        XCTAssertEqual(steps(wanted: nil, loaded: nil), [])
-    }
-
-    /// 出力先が替わったら、同じプリセットでも読み直す。
-    func testDeviceSwitchReloadsSamePreset() {
-        XCTAssertEqual(steps(wanted: t("B"), loaded: t("A")), [.load(t("B"))])
-    }
-
-    func testSwitchToUnboundUnloads() {
-        XCTAssertEqual(steps(wanted: nil, loaded: t()), [.unload])
-    }
-
-    func testOverwriteReloads() {
-        XCTAssertEqual(steps(wanted: t("A", "P", 2), loaded: t("A", "P", 1)), [.load(t("A", "P", 2))])
-    }
-
-    /// 名前の付け替え（フォルダへ動かすのも）は中身が同じなので、段に触らない。
-    func testRenameRelabels() {
-        XCTAssertEqual(steps(wanted: t("A", "Q", 1), loaded: t("A", "P", 1)), [.relabel(t("A", "Q", 1))])
-    }
-
-    func testRebindReloads() {
-        XCTAssertEqual(steps(wanted: t("A", "Q", 2), loaded: t("A", "P", 1)), [.load(t("A", "Q", 2))])
-    }
-
-    func testTurningOffUnloads() {
-        XCTAssertEqual(steps(on: false, wanted: t(), loaded: t()), [.unload])
-    }
-
-    func testEnteringRemoteUnloads() {
-        XCTAssertEqual(steps(remote: true, wanted: t(), loaded: t()), [.unload])
-    }
-
-    func testLeavingRemoteReloads() {
-        XCTAssertEqual(steps(remote: false, wanted: t(), loaded: nil), [.load(t())])
-    }
-
-    func testNotReadyDoesNothing() {
-        XCTAssertEqual(steps(ready: false, wanted: t("B"), loaded: t("A")), [])
-        XCTAssertEqual(steps(on: false, ready: false, wanted: t(), loaded: t()), [])
-        XCTAssertEqual(steps(ready: false, wanted: t(), loaded: nil), [])
-    }
-
-    /// 広げ方。補正の入切は効かず、選び替えると入れ直す。PC の鎖を編集する間は外す。
-    func testSpreadLoadsWithoutCorrection() {
-        func spread(_ target: ETOutputCorrectionTarget, _ name: String, _ stamp: UInt8) -> ETOutputCorrectionTarget {
-            var target = target
-            target.spread = name
-            target.spreadStamp = Data([stamp])
-            return target
-        }
-        let none = ETOutputCorrectionTarget(device: "", preset: "", stamp: Data())
-        let only = spread(none, "user:A", 7), both = spread(t(), "user:A", 7)
-        XCTAssertTrue(none.isEmpty)
-        XCTAssertFalse(only.isEmpty)
-        XCTAssertEqual(steps(on: false, wanted: only, loaded: nil), [.load(only)])
-        XCTAssertEqual(steps(on: false, wanted: both, loaded: both), [.load(only)], "補正だけ外す")
-        XCTAssertEqual(steps(wanted: both, loaded: only), [.load(both)])
-        XCTAssertEqual(steps(wanted: spread(both, "system:Upmix", 8), loaded: both), [.load(spread(both, "system:Upmix", 8))])
-        XCTAssertEqual(steps(wanted: t(), loaded: both), [.load(t())])
-        XCTAssertEqual(steps(remote: true, wanted: both, loaded: both), [.unload])
-        XCTAssertEqual(steps(on: false, wanted: only, loaded: only), [])
-        // 上書きしたら読み直す。名前の付け替えだけなら、音は途切れさせない。
-        XCTAssertEqual(steps(wanted: spread(both, "user:A", 9), loaded: both), [.load(spread(both, "user:A", 9))])
-        XCTAssertEqual(steps(wanted: spread(both, "user:B", 7), loaded: both), [.relabel(spread(both, "user:B", 7))])
-    }
-
-    func testSameTargetNoSteps() {
-        XCTAssertEqual(steps(wanted: t(), loaded: t()), [])
-    }
-
-    func testStampIgnoresKeyOrder() {
-        let a: [[String: Any]] = [["a": 1, "b": 2]]
-        let b: [[String: Any]] = [["b": 2, "a": 1]]
-        let c: [[String: Any]] = [["a": 1, "b": 3]]
-        XCTAssertEqual(ETOutputCorrectionTarget.stamp(a), ETOutputCorrectionTarget.stamp(b))
-        XCTAssertNotEqual(ETOutputCorrectionTarget.stamp(a), ETOutputCorrectionTarget.stamp(c))
-        XCTAssertFalse(ETOutputCorrectionTarget.stamp(a).isEmpty)
-        // JSON にできない値でも落ちない。
-        let bad: [[String: Any]] = [["v": Double.nan]]
-        XCTAssertEqual(ETOutputCorrectionTarget.stamp(bad), Data())
     }
 
     // MARK: - 中身の行

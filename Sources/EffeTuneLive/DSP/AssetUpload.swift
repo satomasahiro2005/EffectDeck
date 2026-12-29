@@ -277,10 +277,9 @@ extension AssetUpload {
     /// engine.cpp:902-907 のとおり、master_bypass のときは instance を 1 つも引かない。
     @MainActor
     static func holdOffAudioThread(_ body: () -> Void) {
-        // 利用者が入れている bypass は壊さない。
-        let userBypass = EffeTuneDSP.shared.bypass
         ETPipeline_SetBypass(1)
-        defer { ETPipeline_SetBypass(userBypass ? 1 : 0) }
+        // 利用者が入れている bypass は壊さない。
+        defer { EffeTuneDSP.shared.applyBypass() }
 
         // bypass を上げる前に始まっていたブロックを追い出す。
         // 2 つ進めば、いま回っているブロックは bypass を見た後のもの。

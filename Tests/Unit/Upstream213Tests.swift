@@ -159,9 +159,9 @@ final class Upstream213Tests: XCTestCase {
 
     func testAdaptivePredictionIsBypassedOnAll() {
         let type = "AdaptivePredictionEffectPlugin"
-        XCTAssertTrue(ETChainEditing.isChannelBypassed(type: type, channelSpec: -2))
+        XCTAssertTrue(ETStageRun.isUnsupported(type: type, channelSpec: -2))
         for ch: Int8 in [-1, 0, 1, 5, 16, 17, 23] {
-            XCTAssertFalse(ETChainEditing.isChannelBypassed(type: type, channelSpec: ch), "\(ch)")
+            XCTAssertFalse(ETStageRun.isUnsupported(type: type, channelSpec: ch), "\(ch)")
         }
     }
 

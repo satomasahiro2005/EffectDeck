@@ -55,7 +55,7 @@ struct MatrixView: View {
         // 経路は文字列から読むので、升ごとに読み直さず 1 回だけ読んで配る。
         let routes = cells
         let size = gridSize(routes)
-        let places = dsp.surround?.places ?? []
+        let places = dsp.plan.chainLayout?.places ?? []
         return HStack(spacing: 0) {
             // 左の 1 列は固定。横に流れるのは出力側だけ（matrix.js は sticky 指定、
             // matrix.css:66-71 の .matrix-sticky-row）。
@@ -161,7 +161,7 @@ struct MatrixView: View {
             required = max(required, Int(key >> 4) + 1, Int(key & 0x0f) + 1)
         }
         if required <= 8 { return 8 }
-        return required <= 12 && dsp.surround == .height714 ? 12 : 16
+        return required <= 12 && dsp.plan.chainLayout == .height714 ? 12 : 16
     }
 
     // MARK: 経路をいじる

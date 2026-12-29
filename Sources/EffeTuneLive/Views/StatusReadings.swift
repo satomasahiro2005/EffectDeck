@@ -43,8 +43,8 @@ struct ETAudioSnapshot: Equatable {
     var bufferedFrames: UInt32 = 0
     var received: UInt64 = 0
     var applied: Int = 0
-    /// 鎖を回す本数・出す本数と、多チャンネルの出口が足す遅れ（ms）。
-    var plan = ETOutputPlan.make(layout: nil, hardware: 2, canSpatialize: false)
+    /// いまの出し方と、多チャンネルの出口が足す遅れ（ms）。
+    var plan = ETOutputPlan.stereo
     var spatialState = ETSpatialState.on
     /// 鎖が自分で 3 本目より先を使っているか。
     var chainSurround = false
@@ -303,12 +303,12 @@ struct ETChannelReading: Equatable {
     /// 鳴らしていない間は作らない。
     init?(_ s: ETAudioSnapshot) {
         guard s.running else { return nil }
-        channels = s.plan.spreads ? 2 : s.plan.channels
-        outputs = s.plan.outputs
+        channels = s.plan.bus(for: .main).channels
+        outputs = s.plan.channels
         spreads = s.plan.spreads
         layout = s.plan.layout?.name
         spatial = s.plan.spatial && !s.flattened
-        heard = s.flattened ? 2 : s.plan.outputs
+        heard = s.flattened ? 2 : s.plan.channels
     }
 
     /// "2"、"8"、"12 (7.1.4)"。出口で広げているときは "2 → 12 (7.1.4)"、"2 → 8"。
@@ -341,18 +341,18 @@ struct ETSurroundRowText: Equatable {
     var symbol: String
 
     /// - Parameters:
-    ///   - pick: 選んであるプリセット。切ってあっても渡す。
-    ///   - own: 鎖が自分で使っている並び（AudioIO.chainSurround）
-    init(pick: ETSurroundPick?, isOn: Bool, own: ETSurroundLayout?, state: ETSpatialState, symbol: String) {
+    ///   - fromChain: 選んだものではなく、鎖が自分で広げていれば、その字（AudioIO.fromChain）
+    ///   - outputs: いまの出力の本数（ETOutputPlan.channels）
+    init(choice: ETSurroundChoice, fromChain: String?, state: ETSpatialState, outputs: Int, symbol: String) {
         let speakers = state == .speakers
         title = speakers ? ETSpatialPresets.speakersTitle : ETSpatialPresets.title
         self.symbol = speakers ? "hifispeaker.2" : symbol
-        // 鎖が自分で 3 本目より先を使っていれば、選んだものは掛けず、鎖の音をそのまま出す。
-        let own = state == .away ? nil : own
-        detail = own.map { "From Chain · \($0.name)" } ?? pick?.title ?? "None"
+        detail = fromChain ?? choice.pick?.title ?? "None"
         switch state {
-        case .off where isOn || own != nil: detail += " · Off in Control Center"
-        case .away where isOn: detail += " · AirPods not connected"
+        case .off where choice.isOn || fromChain != nil: detail += " · Off in Control Center"
+        case .away where choice.isOn: detail += " · AirPods not connected"
+        case .speakers where choice.isOn && fromChain == nil:
+            if let layout = choice.layout, !layout.fits(outputs) { detail += " · " + layout.requirement }
         default: break
         }
     }
@@ -579,7 +579,7 @@ struct ETIssue: Identifiable {
         }
 
         // 4. 3 本目より先を使う鎖を 2ch の出力で鳴らしている。無いチャンネルを使う段は外れている。
-        if s.running, s.chainSurround, s.plan.outputs == 2 {
+        if s.running, s.chainSurround, s.plan.channels == 2 {
             out.append(ETIssue(
                 id: "surround",
                 tone: .normal,

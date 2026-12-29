@@ -22,6 +22,9 @@ final class PresetStore: ObservableObject {
     @Published private(set) var names: [String] = []
     /// 中身の無いフォルダ。名前から作られるぶんとは別に持つ。
     @Published private(set) var emptyFolders: [String] = []
+    /// 書き替えるたびに進む。**同じ名前への上書きでは names が変わらない**ので、中身を読んで決めている
+    /// 画面（SurroundView）はこちらを見る。
+    @Published private(set) var revision = 0
 
     private let core: PresetStoreCore
 
@@ -38,10 +41,12 @@ final class PresetStore: ObservableObject {
         emptyFolders = core.emptyFolders
     }
 
-    /// 中身が変わった。一覧を読み直して、出力補正に知らせる（紐付けたプリセットの上書き・付け替え・削除。
-    /// 読み直すかは OutputCorrection.presetsChanged が決める）。init からは呼ばない。
+    /// 中身が変わった。一覧を読み直して、鎖の後ろの層に知らせる（使っているプリセットの上書き・付け替え・削除。
+    /// 読み直すかはそれぞれの presetsChanged が決める）。init からは呼ばない。
     private func changed() {
         reload()
+        revision += 1
+        OutputSurround.shared.presetsChanged()
         OutputCorrection.shared.presetsChanged()
     }
 

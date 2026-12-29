@@ -131,19 +131,19 @@ final class ChainEditingTests: XCTestCase {
 
     func testChannelBypassTable() {
         for ch in Int8(-2)...23 {
-            XCTAssertEqual(ETChainEditing.isChannelBypassed(type: "BassExtenderPlugin", channelSpec: ch),
+            XCTAssertEqual(ETStageRun.isUnsupported(type: "BassExtenderPlugin", channelSpec: ch),
                            !(ch == -1 || ch >= 16), "Bass Extender ch \(ch)")
-            XCTAssertEqual(ETChainEditing.isChannelBypassed(type: "BassManagementPlugin", channelSpec: ch),
+            XCTAssertEqual(ETStageRun.isUnsupported(type: "BassManagementPlugin", channelSpec: ch),
                            ch != -2, "Bass Management ch \(ch)")
-            XCTAssertFalse(ETChainEditing.isChannelBypassed(type: "VolumePlugin", channelSpec: ch))
-            XCTAssertFalse(ETChainEditing.isChannelBypassed(type: "External:au:x", channelSpec: ch))
+            XCTAssertFalse(ETStageRun.isUnsupported(type: "VolumePlugin", channelSpec: ch))
+            XCTAssertFalse(ETStageRun.isUnsupported(type: "External:au:x", channelSpec: ch))
         }
     }
 
     /// 型名はカタログと一字も違えない（違うと外すべき段が鳴る）。
     func testTypeNamesAreInTheCatalog() {
-        for type in [ETChainEditing.defaultType, ETChainEditing.bassExtenderType,
-                     ETChainEditing.bassManagementType] {
+        for type in [ETChainEditing.defaultType, ETStageRun.bassExtender,
+                     ETStageRun.bassManagement] {
             XCTAssertTrue(ETCatalog.contains { $0.type == type }, type)
         }
     }
@@ -296,6 +296,15 @@ final class ChainEditingTests: XCTestCase {
         return n
     }
 
+    /// エンジンへ渡す直前と同じに、どう回るかを段へ書く（EffeTuneDSP.resolveRuns）。
+    private func resolved(_ chain: [ETChainNode]) -> [ETChainNode] {
+        chain.map { node in
+            var node = node
+            node.run = ETStageRun.resolve(node, on: ETLayerBus(channels: 16))
+            return node
+        }
+    }
+
     func testDescriptorsMatchLegacyLoop() throws {
         let volume = try spec("VolumePlugin")
         let peq = try spec("FiveBandPEQPlugin")
@@ -313,7 +322,7 @@ final class ChainEditingTests: XCTestCase {
         external.outputBus = 2
         external.channelSpec = 17
 
-        let chain: [ETChainNode] = [
+        let chain: [ETChainNode] = resolved([
             node(volume, instance: 11),
             section,
             node(volume, instance: 12) { $0.enabled = false },
@@ -327,7 +336,7 @@ final class ChainEditingTests: XCTestCase {
             node(management, instance: 17) { $0.channelSpec = 0 },      // All 以外は外す
             node(volume, instance: 18) { $0.sectionGate = 0 },
             node(peq, instance: 19) { $0.inputBus = 2; $0.outputBus = 3 },
-        ]
+        ])
         let probes: [UUID: UInt32] = [chain[3].id: 101, chain[12].id: 102, chain[4].id: 103]
 
         let got = ETChainEditing.descriptors(chain: chain, probes: probes)
@@ -350,12 +359,12 @@ final class ChainEditingTests: XCTestCase {
     func testAfterProbesFollowTheirNode() throws {
         let volume = try spec("VolumePlugin")
         let peq = try spec("FiveBandPEQPlugin")
-        let chain = [
+        let chain = resolved([
             node(volume, instance: 11),
             node(peq, instance: 12) { $0.inputBus = 1; $0.outputBus = 1; $0.channelSpec = 3 },
             node(peq, instance: 0),
             node(volume, instance: 13),
-        ]
+        ])
         let before: [UUID: UInt32] = [chain[1].id: 101, chain[2].id: 102]
         let after: [UUID: UInt32] = [chain[1].id: 201, chain[2].id: 202]
 
@@ -379,14 +388,14 @@ final class ChainEditingTests: XCTestCase {
         var external = ETChainNode(spec: ETEffect.external(type: "External:au:x", name: "X", category: "Audio Units"),
                                    values: [])
         external.externalID = "au:x"
-        let chain = [
+        let chain = resolved([
             node(volume, instance: 11),
             node(peq, instance: 12) { $0.inputBus = 1; $0.outputBus = 1; $0.channelSpec = 3; $0.sectionGate = 0 },
             node(peq, instance: 13) { $0.enabled = false },
             node(peq, instance: 0),
             external,
             node(peq, instance: 14),
-        ]
+        ])
         let companions: [UUID: UInt32] = [chain[1].id: 301, chain[2].id: 302, chain[3].id: 303,
                                           chain[4].id: 304, chain[5].id: 305]
         let after: [UUID: UInt32] = [chain[1].id: 201]

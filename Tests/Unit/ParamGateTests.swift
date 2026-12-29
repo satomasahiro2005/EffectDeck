@@ -123,14 +123,20 @@ final class ParamGateTests: XCTestCase {
     func testChainMustProcessOnlyForEnabledReachableAdaptivePrediction() throws {
         let spec = try XCTUnwrap(ETCatalog.first { $0.type == ape })
         var node = ETChainNode(spec: spec, values: spec.defaults)
-        XCTAssertTrue(ETChainEditing.chainMustProcess([node]))
+        func mustProcess() -> Bool {
+            node.run = ETStageRun.resolve(node, on: ETLayerBus(channels: 2))
+            return ETChainEditing.chainMustProcess([node])
+        }
+        XCTAssertTrue(mustProcess())
         node.enabled = false
-        XCTAssertFalse(ETChainEditing.chainMustProcess([node]), "切ってある")
+        XCTAssertFalse(mustProcess(), "切ってある")
         node.enabled = true
         node.channelSpec = -2
-        XCTAssertFalse(ETChainEditing.chainMustProcess([node]), "All は素通し")
+        XCTAssertFalse(mustProcess(), "All は素通し")
         node.channelSpec = 0
-        XCTAssertTrue(ETChainEditing.chainMustProcess([node]))
+        XCTAssertTrue(mustProcess())
+        node.channelSpec = 5
+        XCTAssertFalse(mustProcess(), "いまの出力に無い Ch")
         let other = try XCTUnwrap(ETCatalog.first { $0.type == "CompressorPlugin" })
         XCTAssertFalse(ETChainEditing.chainMustProcess([ETChainNode(spec: other, values: other.defaults)]))
         XCTAssertFalse(ETChainEditing.chainMustProcess([]))

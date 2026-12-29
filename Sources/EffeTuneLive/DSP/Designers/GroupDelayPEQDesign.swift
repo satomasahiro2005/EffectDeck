@@ -152,20 +152,6 @@ struct GroupDelayPEQSettings: Equatable, Sendable {
     func requiresRedesign(comparedTo other: GroupDelayPEQSettings) -> Bool {
         bands != other.bands || taps != other.taps || sampleRate != other.sampleRate
     }
-
-    /// 鎖の channelSpec から、この効果が触るチャンネル数を出す。
-    /// engine.cpp:759-766 の routed_channels と同じ場合分け
-    /// （js の selectedIrChannelCount, ir-plugin-contract.js:26-39 に当たる）。
-    ///   -2 = All → engine のチャンネル数 / -1 = Stereo → 2
-    ///   0〜15 = 1 本だけ → 1 / 16〜23 = 対 → 2
-    static func routedChannels(channelSpec: Int8, engineChannels: Int = 2) -> Int {
-        switch channelSpec {
-        case -2: return engineChannels
-        case -1: return 2
-        case 16...23: return 2
-        default: return 1
-        }
-    }
 }
 
 // MARK: - 設計の結果

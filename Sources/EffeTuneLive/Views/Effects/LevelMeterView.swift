@@ -112,7 +112,7 @@ struct LevelMeterView: View {
         return (0..<count).map { ch in
             let db = ETdB.fromAmplitude(r.peaks[ch], floor: Self.floorDB)
             return ETMeterChannel(id: ch,
-                                  label: Self.label(ch, of: count, layout: dsp.surround),
+                                  label: Self.label(ch, of: count, layout: dsp.plan.chainLayout),
                                   levelDB: bars[ch] ?? db,
                                   peakDB: db,
                                   clipped: r.clipped[ch])

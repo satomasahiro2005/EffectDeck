@@ -13,7 +13,7 @@
 //
 //  **上流は mono と stereo-pair しか受けない**（just_intonation.js:15-19、mode_swap.js:4-8）。
 //  All と L / R / 単独の Ch は bypass し、状態行に bypassed と出す。descriptor で段ごと外す
-//  （EffeTuneDSP.isChannelBypassed）。
+//  （EffeTuneDSP.isUnsupported）。
 //
 //  **Just Intonation は 48 kHz と 96 kHz でしか動かない**（kernel.cpp の prepare。それ以外では
 //  preparedSuccessfully が偽で、et_instance_create が 0 を返す）。そのレートでは
@@ -31,7 +31,7 @@ struct KeyModeView: View {
 
     /// 調を自分で見つけているか。Just Intonation は Mode（md）の 2、Mode Swap は Input Mode（im）の 0。
     private var automatic: Bool {
-        let (key, auto): (String, Int) = node.spec.type == ETChainEditing.modeSwapType ? ("im", 0) : ("md", 2)
+        let (key, auto): (String, Int) = node.spec.type == ETStageRun.modeSwap ? ("im", 0) : ("md", 2)
         guard let param = node.spec.params.first(where: { $0.key == key }),
               node.values.indices.contains(param.offset) else { return true }
         return Int(node.values[param.offset].rounded()) == auto
@@ -39,7 +39,7 @@ struct KeyModeView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            if EffeTuneDSP.isChannelBypassed(node) {
+            if EffeTuneDSP.isUnsupported(node) {
                 Text("Bypassed")
                     .etFont(size: 12, weight: .semibold)
                     .foregroundStyle(.secondary)
@@ -47,12 +47,12 @@ struct KeyModeView: View {
             ForEach(node.spec.params) { param in
                 if param.key == "ky" && automatic {
                     KeyModeDetectedRow(title: param.label, tapId: node.tapId,
-                                       live: node.enabled && !EffeTuneDSP.isChannelBypassed(node))
+                                       live: node.enabled && !EffeTuneDSP.isUnsupported(node))
                 } else {
                     ParameterRow(param: param, nodeIndex: index, values: node.values, dsp: dsp)
                 }
             }
-            if !EffeTuneDSP.isChannelBypassed(node) {
+            if !EffeTuneDSP.isUnsupported(node) {
                 KeyModeStatusLine(tapId: node.tapId)
             }
         }

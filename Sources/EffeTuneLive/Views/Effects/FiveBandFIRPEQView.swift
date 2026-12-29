@@ -78,17 +78,14 @@ final class BandFIRPEQDesignerStore {
 
     /// この段の designer。無ければ作って start() まで済ませる。
     func designer(for node: EffeTuneDSP.Node,
-                  sampleRate: Double,
-                  outputChannelCount: Int) -> BandFIRPEQDesigner? {
+                  sampleRate: Double) -> BandFIRPEQDesigner? {
         guard node.instance != 0 else { return nil }
 
         if let entry = entries[node.id],
            entry.tapId == node.tapId,
            entry.designer.instance == node.instance {
-            // レートやチャンネル数が変わっていれば設計からやり直す。同じなら何もしない
-            // （BandFIRPEQDesigner.update(sampleRate:outputChannelCount:) の guard）。
-            entry.designer.update(sampleRate: sampleRate,
-                                  outputChannelCount: outputChannelCount)
+            // レートが変わっていれば設計からやり直す。同じなら何もしない。
+            entry.designer.update(sampleRate: sampleRate)
             return entry.designer
         }
 
@@ -97,8 +94,7 @@ final class BandFIRPEQDesignerStore {
         let made = BandFIRPEQDesigner(instance: node.instance,
                                       settings: entries[node.id]?.designer.settings
                                           ?? Self.settings(of: node),
-                                      sampleRate: sampleRate,
-                                      outputChannelCount: outputChannelCount)
+                                      sampleRate: sampleRate)
         let id = node.id
         // @Publishedは書く直前に新しい値を流すので、受けた値をそのまま書く。
         // 最初の1回（今の値）は落とす。作っただけでは材料は変わっていない。
@@ -116,18 +112,14 @@ final class BandFIRPEQDesignerStore {
     /// 送り込みに行き、そのあいだ鎖全体が素通しになる（AssetUploadのholdOffAudioThread）。
     func sync(node: EffeTuneDSP.Node) {
         guard entries[node.id] != nil || Self.carriesDesign(node) else { return }
-        let dsp = EffeTuneDSP.shared
-        _ = designer(for: node, sampleRate: dsp.sampleRate,
-                     outputChannelCount: dsp.chainChannels)
+        _ = designer(for: node, sampleRate: EffeTuneDSP.shared.sampleRate)
     }
 
     /// 段の材料が外から変わった（プリセットの適用・既定へ戻す）。
     /// ltとNode.designから組み直して、違っていればdesignerへ渡す。
     func adopt(node: EffeTuneDSP.Node) {
         guard entries[node.id] != nil || Self.carriesDesign(node) else { return }
-        let dsp = EffeTuneDSP.shared
-        guard let designer = designer(for: node, sampleRate: dsp.sampleRate,
-                                      outputChannelCount: dsp.chainChannels) else { return }
+        guard let designer = designer(for: node, sampleRate: EffeTuneDSP.shared.sampleRate) else { return }
         let next = Self.settings(of: node)
         if designer.settings != next { designer.settings = next }
     }
@@ -188,16 +180,9 @@ struct FiveBandFIRPEQView: View {
         .onChange(of: node.channelSpec) { _, _ in designer?.refresh() }
     }
 
-    /// engineの幅は置き場のsync / adoptと同じEffeTuneDSP.maxChannelsを渡す（AudioIOが
-    /// engineを組んだ出力の幅、2〜16）。前はここだけ2で、3ch以上の出力ではカードが出るたびに
-    /// 2と出力の幅を行き来し、そのたびに設計と送り込みをやり直していた（鎖全体が一瞬素通しになる）。
-    /// 段ごとの担当幅はdesignerがchainのchannelSpecから自分で引く
-    /// （BandFIRPEQDesigner.processingChannels）。
+    /// 担当する幅はdesignerが自分で引く（BandFIRPEQDesigner.processingChannels）。
     private func attach() {
-        designer = BandFIRPEQDesignerStore.shared.designer(
-            for: node,
-            sampleRate: dsp.sampleRate,
-            outputChannelCount: dsp.chainChannels)
+        designer = BandFIRPEQDesignerStore.shared.designer(for: node, sampleRate: dsp.sampleRate)
     }
 
     /// designer がまだ無いとき。instance が出来ていないか、作り直しの最中。

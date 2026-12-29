@@ -53,7 +53,7 @@ final class BassManagementDesigner: ObservableObject {
         var sampleRate: Double
         /// この段が処理する幅（EffeTuneDSP.routedChannels）。
         var width: Int
-        /// Ch が All。違えば段ごと外れていて、カーネルは回らない（EffeTuneDSP.isChannelBypassed）。
+        /// Ch が All。違えば段ごと外れていて、カーネルは回らない（EffeTuneDSP.isUnsupported）。
         var allChannels: Bool
     }
 
@@ -167,7 +167,7 @@ final class BassManagementDesigner: ObservableObject {
     ///
     /// **All 以外では設計しない。**上流は All 以外を丸ごと bypass し（:18 の
     /// supportedChannelModes と :632）、こちらも descriptor で段ごと外す
-    /// （EffeTuneDSP.isChannelBypassed）。All のときの誤りは、カーネルが実際に受け取る
+    /// （EffeTuneDSP.isUnsupported）。All のときの誤りは、カーネルが実際に受け取る
     /// 幅（target.width）で判断する。All でないことは画面が「Use all output channels」で出す。
     private func evaluate() {
         guard let target, target.engine != 0, target.instance != 0 else {
@@ -454,7 +454,7 @@ final class BassManagementDesigners {
                 instance: current.instance,
                 sampleRate: dsp.sampleRate,
                 width: EffeTuneDSP.routedChannels(of: current),
-                allChannels: !EffeTuneDSP.isChannelBypassed(current)),
+                allChannels: !EffeTuneDSP.isUnsupported(current)),
             settings: BassManagementSettings(values: current.values, layout: layout))
     }
 

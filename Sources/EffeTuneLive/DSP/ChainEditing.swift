@@ -9,7 +9,7 @@
 //    - 既定の鎖（Level Meter 1本）と、それを残さない決まり
 //    - プリセットを足すときの組み立て（上流 preset-manager.js addPresetToPipeline）
 //    - 外部の段（AU/JSFX）の身元がぶつかったときの付け直し
-//    - 上流が受けないChに置かれた段（descriptorでは切で渡す）
+//    - 回っている段の数え方（掛かるかどうかそのものは StageRun.swift）
 //    - 選択肢の値の読み方と、資産を送り直さないと効かない値の位置
 //    - descriptorの中身（Cの型へ写すのはEffeTuneDSPの1か所だけ）
 //    - 鎖の段（ETChainNode）から渡す形（PipelineStore.Loaded）への写し
@@ -241,60 +241,24 @@ enum ETChainEditing {
         return requested
     }
 
-    // MARK: - 上流が受けないCh
+    // MARK: - 回っている段
 
-    static let bassExtenderType = "BassExtenderPlugin"
-    /// BassManagementDesigners.typeと同じ字（あちらはSwiftUIを連れてくるのでここからは引けない）。
-    static let bassManagementType = "BassManagementPlugin"
-    static let adaptivePredictionType = "AdaptivePredictionEffectPlugin"
-    static let justIntonationType = "JustIntonationPlugin"
-    static let modeSwapType = "ModeSwapPlugin"
-    static let speakerVirtualizerType = "SpeakerVirtualizerPlugin"
-
-    /// 上流が受けないChに置かれた段。**descriptorではenabled 0で渡す**
-    /// （カーネルを回さず、遅延もengineの合計に入らない）。
-    ///
-    /// 上流は plugin-execution-capabilities.js:37-89 でChをmodeに直し、
-    /// supportedChannelModesに無ければbypassする（:91-110）。
-    ///   Bass Extender   mono / stereo-pair（bass_extender.js:15-19）
-    ///     → 既定（-1）と対（16以降）だけ。Allは幅によらず外す
-    ///   Bass Management all（bass_management.js:15-19）→ All（-2）だけ
-    ///   Adaptive Prediction mono / single / stereo-pair（adaptive_prediction_effect.js:21-24）
-    ///     → All（-2）だけ外す。幅によらない（カーネルも 3ch 以上は素通し。kernel.cpp の process）
-    ///   Just Intonation mono / stereo-pair（just_intonation.js:15-19）→ Bass Extender と同じ。
-    ///     カーネルは 3ch 以上を素通しするのに遅延は申告したまま（kernel.cpp の process と
-    ///     latencySamples）なので、外さないと他の経路だけが遅れる
-    ///   Mode Swap       mono / stereo-pair（mode_swap.js:4-8）→ Just Intonation と同じ
-    ///   Speaker Virtualizer stereo-pair（speaker_virtualizer.js の executionCapabilities）→ 同じ。
-    ///     既定（-1）は出口がステレオなら対で、資産も 2 本の処理幅で組む
-    /// 上流のbypassは入力をそのまま出力busへ渡す（offline-processor.js:878-879）。
-    /// enabled 0はbusを移さないので、**入力と出力のbusが違う段だけ**音が食い違う。
-    static func isChannelBypassed(type: String, channelSpec: Int8) -> Bool {
-        switch type {
-        case bassExtenderType, justIntonationType, modeSwapType, speakerVirtualizerType:
-            return !(channelSpec == -1 || channelSpec >= 16)
-        case bassManagementType:
-            return channelSpec != -2
-        case adaptivePredictionType:
-            return channelSpec == -2
-        default:
-            return false
-        }
+    /// エンジンが回し、数に入れる段か。入れていて、Section に止められておらず、いまの出力で掛かるもの。
+    static func isRunning(_ n: ETChainNode) -> Bool {
+        n.role == .effect && n.enabled && n.sectionGate != 0 && n.run.state == .runs
+            && (n.instance != 0 || n.isExternal)
     }
 
     /// 無音を入れても音を出し続ける段か（上流の temporalCapability 'must-process'）。
     /// いまは Adaptive Prediction だけ。Autonomy が高いか Hold のとき、入力が無くても鳴り続ける。
     static func mustProcessWhileSilent(type: String) -> Bool {
-        type == adaptivePredictionType
+        type == ETStageRun.adaptivePrediction
     }
 
-    /// 鎖に、無音でも回し続けなければならない段があるか。入れていて、受けるチャンネルに居る段だけ。
+    /// 鎖に、無音でも回し続けなければならない段があるか。入れていて、受けるチャンネルに置いてあるもの。
     /// PowerGate.idleSeconds(mustProcess:) へ渡す。
     static func chainMustProcess(_ nodes: [ETChainNode]) -> Bool {
-        nodes.contains {
-            $0.enabled && mustProcessWhileSilent(type: $0.spec.type)
-                && !isChannelBypassed(type: $0.spec.type, channelSpec: $0.channelSpec)
-        }
+        nodes.contains { $0.enabled && $0.run.state == .runs && mustProcessWhileSilent(type: $0.spec.type) }
     }
 
     // MARK: - 選択肢と資産
@@ -379,7 +343,8 @@ enum ETChainEditing {
     ///   enabled 2。探りを付けるのは入口と出口が同じbusの段だけ（EffeTuneDSP.syncProbes）
     /// - PEQ の相方（`companions`、段のid → 相方のinstance）は本体の**直後**・出口の探りの前。
     ///   enabled 2、本体と同じbus・channelSpec・sectionGate。本体が切・Chで外れているときは載せない
-    /// - 上流が受けないChの段は切で渡す（isChannelBypassed）
+    /// - 掛からない段（上流が受けない Ch・いまの出力に無いチャンネル）は切で渡す。どの Ch で渡すかも、
+    ///   ETStageRun.resolve が決めて段に書いてある
     static func descriptors(chain: [ETChainNode], probes: [UUID: UInt32],
                             afterProbes: [UUID: UInt32] = [:],
                             companions: [UUID: UInt32] = [:]) -> [Descriptor] {
@@ -391,29 +356,29 @@ enum ETChainEditing {
                                       enabled: 2,
                                       inputBus: n.inputBus,
                                       outputBus: n.inputBus,
-                                      channelSpec: n.channelSpec,
+                                      channelSpec: n.run.channelSpec,
                                       sectionGate: n.sectionGate,
                                       kind: .native,
                                       externalIndex: 0))
             }
-            let bypassed = isChannelBypassed(type: n.spec.type, channelSpec: n.channelSpec)
+            let runs = n.enabled && n.run.state == .runs
             out.append(Descriptor(instance: n.isExternal ? 0 : n.instance,
-                                  enabled: n.enabled && !bypassed ? 1 : 0,
+                                  enabled: runs ? 1 : 0,
                                   inputBus: n.inputBus,
                                   outputBus: n.outputBus,
-                                  channelSpec: n.channelSpec,
+                                  channelSpec: n.run.channelSpec,
                                   sectionGate: n.sectionGate,
                                   kind: n.isExternal ? .external : .native,
                                   externalIndex: n.externalIndex))
             // PEQ の相方（音量に追従する PEQ の2台目。ETPEQBlend）。本体の直後・出口の探りの前
             // （出口の探りに2台を通った音を見せる）。enabled 2 で、本体と同じ bus・Section の gate。
-            // 本体が切・Ch で外されているときは載せない（切で渡すと publish の数え方が狂う）。
-            if let companion = companions[n.id], n.instance != 0, !n.isExternal, n.enabled, !bypassed {
+            // 本体が切・掛からないときは載せない（切で渡すと publish の数え方が狂う）。
+            if let companion = companions[n.id], n.instance != 0, !n.isExternal, runs {
                 out.append(Descriptor(instance: companion,
                                       enabled: 2,
                                       inputBus: n.outputBus,
                                       outputBus: n.outputBus,
-                                      channelSpec: n.channelSpec,
+                                      channelSpec: n.run.channelSpec,
                                       sectionGate: n.sectionGate,
                                       kind: .native,
                                       externalIndex: 0))
@@ -423,7 +388,7 @@ enum ETChainEditing {
                                       enabled: 2,
                                       inputBus: n.outputBus,
                                       outputBus: n.outputBus,
-                                      channelSpec: n.channelSpec,
+                                      channelSpec: n.run.channelSpec,
                                       sectionGate: n.sectionGate,
                                       kind: .native,
                                       externalIndex: 0))

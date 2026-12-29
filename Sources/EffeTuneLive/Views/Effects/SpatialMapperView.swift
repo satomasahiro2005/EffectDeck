@@ -67,8 +67,8 @@ struct SpatialMapperView: View {
 
     /// サラウンドで使う場所の名前を番号に添える（Matrix の見出しと同じ形）。
     private var outputName: String {
-        let places = (dsp.surround ?? .height714).places
-        guard node.channelSpec == -2, width == 2 || dsp.surround != nil,
+        let places = (dsp.plan.chainLayout ?? .height714).places
+        guard node.channelSpec == -2, width == 2 || dsp.plan.chainLayout != nil,
               places.indices.contains(shownOutput) else { return "Output \(shownOutput + 1)" }
         return "Output \(shownOutput + 1) \(places[shownOutput])"
     }

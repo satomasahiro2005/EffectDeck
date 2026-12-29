@@ -122,20 +122,16 @@ final class BandFIRPEQDesigner: ObservableObject {
 
     /// engine の sample rate。変わったら設計からやり直す。
     private(set) var sampleRate: Double
-    /// engine が出しているチャンネル数。processingChannels の計算に要る。
-    private(set) var outputChannelCount: Int
 
     private var generation = 0
     private var pending: Task<Void, Never>?
 
     init(instance: UInt32,
          settings: BandFIRPEQSettings = .default,
-         sampleRate: Double = 48000,
-         outputChannelCount: Int = 2) {
+         sampleRate: Double = 48000) {
         self.instance = instance
         self.settings = settings
         self.sampleRate = sampleRate
-        self.outputChannelCount = outputChannelCount
     }
 
     // deinit は置いていない。@MainActor の持ち物を非隔離の deinit から触ると
@@ -155,12 +151,10 @@ final class BandFIRPEQDesigner: ObservableObject {
 
     /// engine の都合が変わったとき。JS も commitSampleRate で待たずに仕掛け直す
     /// （five_band_fir_peq.js:113-117）。
-    func update(sampleRate: Double, outputChannelCount: Int) {
-        guard sampleRate != self.sampleRate || outputChannelCount != self.outputChannelCount else {
-            return
-        }
+    /// **出力の本数はここへ来ない。**本数が変わると engine を組み直し、instance ごと作り直す。
+    func update(sampleRate: Double) {
+        guard sampleRate != self.sampleRate else { return }
         self.sampleRate = sampleRate
-        self.outputChannelCount = outputChannelCount
         schedule(delayMilliseconds: 0)
     }
 
@@ -348,35 +342,8 @@ final class BandFIRPEQDesigner: ObservableObject {
 
     // MARK: チャンネル
 
+    /// 処理する幅。決まりは ETStageRun（段の居る層と、置いた Ch と、いまの出力で決まる）。
     private func processingChannels() -> Int {
-        let spec = EffeTuneDSP.shared.nodes.first { $0.instance == instance }?.channelSpec ?? -1
-        return Self.processingChannels(channelSpec: spec, engineChannels: outputChannelCount)
-    }
-
-    /// js/ir-library/ir-plugin-contract.js:26-39 の selectedIrChannelCount。
-    /// 向こうは保存形式の文字列で書いてあるので、ETChannel.swift の対応表で読み替えた。
-    static func processingChannels(channelSpec: Int8, engineChannels: Int) -> Int {
-        guard engineChannels >= 1, engineChannels <= 16 else { return 0 }
-        switch channelSpec {
-        case -2:                                    // "A"
-            return engineChannels
-        case -1:                                    // キー無し。Stereo
-            return engineChannels >= 2 ? 2 : 1
-        case 0...15:                                // "L" / "R" / "3"〜"16"
-            return 1
-        // 16 は JS の保存形式に綴りが無いが、engine は 16 以上を対として扱う
-        // （engine.cpp:759-764）。GroupDelayEQ / GroupDelayPEQ の担当も engine に
-        // 合わせているので、ここも揃える。
-        case 16:  return engineChannels >= 2 ? 2 : 0   // 1ch 目と 2ch 目の対
-        case 17:  return engineChannels >= 4 ? 2 : 0   // "34"
-        case 18:  return engineChannels >= 6 ? 2 : 0   // "56"
-        case 19:  return engineChannels >= 8 ? 2 : 0   // "78"
-        case 20:  return engineChannels >= 10 ? 2 : 0  // "910"
-        case 21:  return engineChannels >= 12 ? 2 : 0  // "1112"
-        case 22:  return engineChannels >= 14 ? 2 : 0  // "1314"
-        case 23:  return engineChannels >= 16 ? 2 : 0  // "1516"
-        default:
-            return 0
-        }
+        EffeTuneDSP.shared.nodes.first { $0.instance == instance }.map(EffeTuneDSP.routedChannels(of:)) ?? 2
     }
 }

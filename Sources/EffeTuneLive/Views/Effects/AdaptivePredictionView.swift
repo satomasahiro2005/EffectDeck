@@ -18,7 +18,7 @@
 //  **出さないもの。**上流の Hold の説明の段落（説明文は足さない）。
 //
 //  mono / single / stereo-pair しか受けないので、Ch が All の間は素通し。状態の一語だけ出す
-//  （BassExtenderView と同じ。段ごと外すのは EffeTuneDSP.isChannelBypassed）。
+//  （BassExtenderView と同じ。段ごと外すのは EffeTuneDSP.isUnsupported）。
 
 import SwiftUI
 
@@ -50,7 +50,7 @@ struct AdaptivePredictionView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            if EffeTuneDSP.isChannelBypassed(node) {
+            if EffeTuneDSP.isUnsupported(node) {
                 Text("Bypassed")
                     .etFont(size: 12, weight: .semibold)
                     .foregroundStyle(.secondary)

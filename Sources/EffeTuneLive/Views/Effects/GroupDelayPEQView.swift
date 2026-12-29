@@ -104,9 +104,7 @@ final class GroupDelayPEQDesigners {
         let dsp = EffeTuneDSP.shared
         return GroupDelayPEQSettings(latencySamples: seededLatency(of: node),
                                      sampleRate: dsp.sampleRate,
-                                     processingChannels: GroupDelayPEQSettings.routedChannels(
-                                         channelSpec: node.channelSpec,
-                                         engineChannels: dsp.chainChannels))
+                                     processingChannels: EffeTuneDSP.routedChannels(of: node))
             .applying(designParams: node.design)
     }
 
@@ -154,8 +152,7 @@ final class GroupDelayPEQDesigners {
         // 合わずに commit が ET_ERR_ARGS で落ちる（kernel.cpp:286）。
         var next = designer.settings
         next.sampleRate = dsp.sampleRate
-        next.processingChannels = GroupDelayPEQSettings.routedChannels(
-            channelSpec: node.channelSpec, engineChannels: dsp.chainChannels)
+        next.processingChannels = EffeTuneDSP.routedChannels(of: node)
         designer.update(next.clampingDelaysToLimit(), debounce: 0)
 
         markAttached(node.id, instance: node.instance)
@@ -286,16 +283,8 @@ private struct GroupDelayPEQBody: View {
         designer.attach(instance: node.instance, nodeIndex: index)
     }
 
-    /// この効果が処理する幅。
-    ///
-    /// **IRReverbView.swift:164-167 から写さないこと。** あちらは `case 17...23` で
-    /// 1 つずれている。engine.cpp:760 は `channelSpec == -1 || channelSpec >= 16 ? 2u : 1u`
-    /// で 16 も対に数える。designer 側の routedChannels（GroupDelayPEQDesigner.swift:206-213）が
-    /// そちらに合わせてあるので、それを呼ぶ。
-    private var routedChannels: Int {
-        GroupDelayPEQSettings.routedChannels(channelSpec: node.channelSpec,
-                                             engineChannels: dsp.chainChannels)
-    }
+    /// この効果が処理する幅。決まりは ETStageRun。
+    private var routedChannels: Int { EffeTuneDSP.routedChannels(of: node) }
 
     private func pushRouting() {
         guard designer.settings.processingChannels != routedChannels else { return }

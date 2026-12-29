@@ -4,45 +4,12 @@
 //  出力補正は、使う人の鎖（main）の後ろに付く固定の層。出力先（ヘッドホンなど）ごとに
 //  ユーザープリセットを 1 つ紐付け、出力先が替わるとそのプリセットを読み直す。main には触らない。
 //
-//  ここに置くのは4つ。
-//    - slot の数え方：エンジンへ渡す並び（main + 補正）の中の位置と、部分ごとの位置の行き来
-//    - 端末ごとの紐付けの入れ物：出力先 → ユーザープリセットの名前（UserDefaults だけ）
-//    - 読み込み・外し・名前だけの直しの段取り：いまの状態から「何をやるか」だけを返す
+//  ここに置くのは2つ。
+//    - 出力先の入れ物：入切・つないだことのある出力先・出力先 → ユーザープリセットの名前（UserDefaults だけ）
 //    - 共有のための平らげ：main + 終端 + 補正を、受け手が普通の鎖として開ける1本にする
+//  何を入れるか・外すかの段取りは、広げる層と同じ ETLayerPolicy（ChainLayer.swift）。
 
 import Foundation
-
-// MARK: - slot
-
-/// 鎖の部分。補正は main と別の並びで持つ。
-enum ETChainPart: Equatable {
-    case main
-    case correction
-}
-
-/// `nodes = main + 補正` の中の位置（slot）と、部分ごとの位置の計算。
-/// main の slot は main の添字と同じなので、既存の呼び手はそのまま通る。
-enum ETChainSlots {
-
-    /// slot がどの部分の何番目か。範囲の外なら nil。
-    static func locate(_ slot: Int, mainCount: Int, correctionCount: Int)
-        -> (part: ETChainPart, local: Int)? {
-        guard slot >= 0 else { return nil }
-        if slot < mainCount { return (.main, slot) }
-        let local = slot - mainCount
-        return local < correctionCount ? (.correction, local) : nil
-    }
-
-    /// slot の集まりを部分ごとの位置の集まりに分ける。
-    static func split(_ slots: IndexSet, mainCount: Int) -> (main: IndexSet, correction: IndexSet) {
-        var main = IndexSet()
-        var correction = IndexSet()
-        for s in slots where s >= 0 {
-            if s < mainCount { main.insert(s) } else { correction.insert(s - mainCount) }
-        }
-        return (main, correction)
-    }
-}
 
 // MARK: - 端末ごとの紐付け
 
@@ -57,40 +24,14 @@ struct ETOutputCorrectionDevice: Equatable {
 /// つないだことのある出力先。外れている間も一覧に並べる。
 struct ETKnownOutput: Equatable {
     let device: ETOutputCorrectionDevice
-    /// 空間オーディオで鳴らせた出力先か（AirPods）。AirPods Spatial Audio の行を出すかに使う。
-    let canSurround: Bool
-}
+    /// 空間オーディオに対応しているか。鎖の下に AirPods Spatial Audio の行を出すかに使う。
+    let support: ETSpatialSupport
 
-/// AirPods Spatial Audio に掛けるプリセット。同梱のもの（ETSpatialPresets の名前）か、
-/// 自分のもの（保存してある名前。`フォルダ/名前`）。
-enum ETSurroundPick: Hashable {
-    case system(String)
-    case user(String)
-
-    init?(raw: String) {
-        if raw.hasPrefix("system:") {
-            self = .system(String(raw.dropFirst("system:".count)))
-        } else if raw.hasPrefix("user:") {
-            self = .user(String(raw.dropFirst("user:".count)))
-        } else {
-            return nil
-        }
-    }
-
-    /// 保存する字。
-    var raw: String {
-        switch self {
-        case .system(let name): return "system:" + name
-        case .user(let name): return "user:" + name
-        }
-    }
-
-    /// 画面に出す名前。
-    var title: String {
-        switch self {
-        case .system(let name): return name
-        case .user(let name): return ETUserPresetName.leaf(name)
-        }
+    /// - Parameter seen: 空間オーディオが入になっているのを見たか。
+    init(device: ETOutputCorrectionDevice, seen: Bool) {
+        self.device = device
+        let worn = ETOutputDevice.Kind(rawValue: device.kind)?.isWorn == true
+        support = worn ? ETSpatialSupport(seen: seen, name: device.name) : .unknown
     }
 }
 
@@ -108,7 +49,7 @@ struct ETOutputCorrectionBinding: Equatable {
 ///   - 入切（既定は切）
 ///   - 最後に落ち着いた出力先
 ///   - つないだことのある出力先 `{ "<鍵>": { name, kind, preset, surround } }`。preset は紐付けた
-///     ものだけ、surround は空間オーディオで鳴らせたものだけに付く
+///     ものだけ、surround は空間オーディオが入になっているのを見たものだけに付く（名前からの推測は残さない）
 /// 値は字だけなので plist に載る。
 final class ETOutputCorrectionStoreCore {
 
@@ -148,41 +89,15 @@ final class ETOutputCorrectionStoreCore {
         storage.set(["key": d.key, "name": d.name, "kind": d.kind], forKey: Self.deviceKey)
     }
 
-    // MARK: AirPods Spatial Audio
-
-    /// 掛けるプリセット（ETSurroundPick の字）と入切。**出力先ごとではなく 1 つだけ。**
-    static let surroundKey = "surround.preset"
-    static let surroundOnKey = "surround.on"
-    /// AirPods をつないだときの案内を、もう出さないか。
-    static let offeredKey = "outputCorrection.surroundOffered"
-
-    var surroundOn: Bool { storage.object(forKey: Self.surroundOnKey) as? Bool ?? false }
-    var surround: ETSurroundPick? {
-        (storage.object(forKey: Self.surroundKey) as? String).flatMap(ETSurroundPick.init(raw:))
-    }
-
-    /// 同じなら書かない。
-    func setSurround(_ pick: ETSurroundPick?, on: Bool) {
-        if pick != surround { storage.set(pick?.raw, forKey: Self.surroundKey) }
-        if on != surroundOn { storage.set(on, forKey: Self.surroundOnKey) }
-    }
-
-    var surroundOffered: Bool { storage.object(forKey: Self.offeredKey) as? Bool ?? false }
-
-    func setSurroundOffered() {
-        guard !surroundOffered else { return }
-        storage.set(true, forKey: Self.offeredKey)
-    }
-
     // MARK: 覚えている出力先
 
     /// つないだ出力先を覚える。**外しても消さない**（消すのは forget だけ）。同じなら書かない。
-    func remember(_ d: ETOutputCorrectionDevice, canSurround: Bool = false) {
+    func remember(_ d: ETOutputCorrectionDevice, spatial: Bool = false) {
         var all = stored()
         var entry = all[d.key] ?? [:]
         entry["name"] = d.name
         entry["kind"] = d.kind
-        if canSurround { entry["surround"] = "1" }
+        if spatial { entry["surround"] = "1" }
         guard all[d.key] != entry else { return }
         all[d.key] = entry
         write(all)
@@ -193,7 +108,7 @@ final class ETOutputCorrectionStoreCore {
         stored().map { key, entry in
             ETKnownOutput(device: ETOutputCorrectionDevice(key: key, name: entry["name"] ?? "",
                                                            kind: entry["kind"] ?? ""),
-                          canSurround: entry["surround"] != nil)
+                          seen: entry["surround"] != nil)
         }.sorted {
             let c = $0.device.name.localizedCaseInsensitiveCompare($1.device.name)
             return c == .orderedSame ? $0.device.key < $1.device.key : c == .orderedAscending
@@ -249,9 +164,6 @@ final class ETOutputCorrectionStoreCore {
         guard !moves.isEmpty else { return }
         var map: [String: String?] = [:]
         for m in moves { map.updateValue(m.to, forKey: m.from) }
-        if case .user(let name)? = surround, let move = map[name] {
-            setSurround(move.map(ETSurroundPick.user), on: surroundOn && move != nil)
-        }
         var all = stored()
         var changed = false
         for (key, entry) in all {
@@ -281,81 +193,6 @@ final class ETOutputCorrectionStoreCore {
 
     private func write(_ all: [String: [String: String]]) {
         storage.set(all, forKey: Self.devicesKey)
-    }
-}
-
-// MARK: - 段取り
-
-/// 入れたい・入っている、鎖の後ろの段。AirPods Spatial Audio と、出力先の補正（鍵・プリセットの名前・中身の印）。
-/// 補正が無ければ device・preset・stamp は空（広げるだけなら、出力先が落ち着いても読み直さない）。
-struct ETOutputCorrectionTarget: Equatable {
-    var device: String
-    var preset: String
-    var stamp: Data
-    /// 全部のチャンネルに掛ける形で入れるか（鎖を多チャンネルで回している間）。
-    /// 変われば読み直す。
-    var wide = false
-    /// AirPods Spatial Audio のプリセット（ETSurroundPick の字）と、中身の印。空は広げない。
-    var spread = ""
-    var spreadStamp = Data()
-
-    var isEmpty: Bool { preset.isEmpty && spread.isEmpty }
-    /// 補正を抜いた形。広げてもいなければ nil。
-    var spreadOnly: ETOutputCorrectionTarget? {
-        spread.isEmpty ? nil : ETOutputCorrectionTarget(device: "", preset: "", stamp: Data(),
-                                                        spread: spread, spreadStamp: spreadStamp)
-    }
-
-    /// 中身の印。鍵の順を固定した JSON。JSON にできない形は空の Data（落ちない）。
-    /// data(withJSONObject:) は不正な値（NaN など）だとトラップするので、先に isValidJSONObject で見る。
-    static func stamp(_ form: Any) -> Data {
-        guard JSONSerialization.isValidJSONObject(form),
-              let data = try? JSONSerialization.data(withJSONObject: form, options: [.sortedKeys])
-        else { return Data() }
-        return data
-    }
-}
-
-/// 段取りを決めるための、いまの状態。
-struct ETOutputCorrectionState: Equatable {
-    var isOn: Bool
-    var isRemote: Bool
-    /// エンジンが立っているか。
-    var ready: Bool
-    /// 落ち着いた出力先に紐付いた、在るプリセット。無ければ nil。
-    var wanted: ETOutputCorrectionTarget?
-    /// dsp.correction に入っているもの。
-    var loaded: ETOutputCorrectionTarget?
-}
-
-enum ETOutputCorrectionStep: Equatable {
-    /// 補正を外す。
-    case unload
-    /// 読み直す（入っているものは置き換わる）。
-    case load(ETOutputCorrectionTarget)
-    /// 名前だけ変わった。段には触らない。
-    case relabel(ETOutputCorrectionTarget)
-}
-
-enum ETOutputCorrectionPolicy {
-
-    /// いまの状態から、やることを返す。**入切・切り替え・紐付けの変更・プリセットの変更・
-    /// リモートの出入り・準備完了のどれが起きても、この1つで決める。**
-    ///
-    /// - エンジンが立っていないときは何もしない（段に触らない）。
-    /// - 欲しいものは「入っていて、リモートでない」ときだけ wanted。補正の入切は AirPods Spatial Audio には効かない。
-    /// - 同じ出力先で中身の印が同じなら、名前の付け替えなので読み直さない（音が途切れない）。
-    /// - 出力先が替われば、同じプリセットでも読み直す。
-    static func steps(_ s: ETOutputCorrectionState) -> [ETOutputCorrectionStep] {
-        guard s.ready else { return [] }
-        let desired = s.isRemote ? nil : s.isOn ? s.wanted : s.wanted?.spreadOnly
-        guard desired != s.loaded else { return [] }
-        guard let d = desired else { return [.unload] }
-        if let l = s.loaded, l.device == d.device, l.stamp == d.stamp, l.wide == d.wide,
-           l.spreadStamp == d.spreadStamp {
-            return [.relabel(d)]
-        }
-        return [.load(d)]
     }
 }
 

@@ -102,8 +102,6 @@ final class GroupDelayEQDesigner: ObservableObject {
     /// **et_engine_prepare へ渡した値と同じでないとカーネルに弾かれる**
     /// （kernel.cpp:286）。
     @Published private(set) var sampleRate: Double
-    /// engine の最大チャンネル数。EffeTuneDSP.prepare の maxChannels。
-    @Published private(set) var engineChannels: UInt32
 
     // MARK: 出来たもの
 
@@ -137,13 +135,11 @@ final class GroupDelayEQDesigner: ObservableObject {
 
     init(instance: UInt32 = 0,
          sampleRate: Double = 48000,
-         engineChannels: UInt32 = 2,
          taps: Int = 16384,
          headBlock: UInt32 = 128,
          delaysMs: [Double]? = nil) {
         self.instance = instance
         self.sampleRate = sampleRate > 0 ? sampleRate : 48000
-        self.engineChannels = engineChannels
         self.taps = GroupDelayEQDesign.tapsChoices.contains(taps) ? taps : 16384
         self.headBlock = GroupDelayEQDesign.headBlockChoices.contains(headBlock) ? headBlock : 128
         let count = GroupDelayEQDesign.bands.count
@@ -427,24 +423,11 @@ final class GroupDelayEQDesigner: ObservableObject {
         EffeTuneDSP.shared.setRouting(at: index)
     }
 
-    /// この instance が何チャンネルを受け持つか。
-    /// ir-plugin-contract.js:26-39 の selectedIrChannelCount を、
-    /// こちらの channelSpec（ETPipeline.h の値）へ読み替えたもの。
+    /// この instance が何チャンネルを受け持つか。決まりは ETStageRun。
+    /// 前は出力が何本でも 2 として数えていて、多チャンネルの出力で All に置くと、2ch の資産を
+    /// もっと広い段へ送っていた。
     private func processingChannels() -> UInt32 {
-        let spec = chainIndex(for: instance).map { EffeTuneDSP.shared.nodes[$0].channelSpec } ?? -1
-        switch spec {
-        case -2:                       // All
-            return engineChannels
-        case -1:                       // Stereo（既定）
-            return engineChannels >= 2 ? 2 : 1
-        case 0...15:                   // 1 本だけ
-            return UInt32(spec) < engineChannels ? 1 : 0
-        case 16...23:                  // ステレオ対
-            let pair = UInt32(spec - 16)
-            return engineChannels >= (pair + 1) * 2 ? 2 : 0
-        default:
-            return 0
-        }
+        UInt32(chainIndex(for: instance).map { EffeTuneDSP.routedChannels(of: EffeTuneDSP.shared.nodes[$0]) } ?? 2)
     }
 
     // MARK: - 文言（英語）

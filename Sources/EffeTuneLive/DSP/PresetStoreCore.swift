@@ -43,8 +43,12 @@ final class PresetStoreCore {
     private let storage: ETKeyValueStorage
     private let patch: CloudPatch
 
-    /// 出力補正の紐付け（端末だけ）。名前の付け替え・消すに付いていく。**patch は呼ばない。**
-    private var corrections: ETOutputCorrectionStoreCore { ETOutputCorrectionStoreCore(storage: storage) }
+    /// 名前で指しているもの（出力補正の紐付けと、AirPods Spatial Audio で選んだもの。どちらも端末だけ）を、
+    /// 名前の付け替え・消すに付いていかせる。to が nil なら消えた。**patch は呼ばない。**
+    private func retarget(_ moves: [(from: String, to: String?)]) {
+        ETOutputCorrectionStoreCore(storage: storage).retarget(moves)
+        ETSurroundStoreCore(storage: storage).retarget(moves)
+    }
 
     /// `storage` は手元の入れ物（アプリでは UserDefaults.standard）。
     /// `patch` は iCloud へ触った項目だけを当てる口（アプリでは CloudMirror.patch）。
@@ -131,7 +135,7 @@ final class PresetStoreCore {
             patch(Self.key, moved.map { CloudChange(path: [$0.from], value: nil) }
                           + moved.map { CloudChange(path: [$0.to], value: $0.form) })
             // 出力補正の紐付けも動かした先へ付いていく。
-            corrections.retarget(moved.map { (from: $0.from, to: Optional($0.to)) })
+            retarget(moved.map { (from: $0.from, to: Optional($0.to)) })
         }
         if emptyFolders.contains(old) {
             removeFolder(old)
@@ -192,7 +196,7 @@ final class PresetStoreCore {
             if !plan.delete.isEmpty {
                 patch(Self.key, plan.delete.sorted().map { CloudChange(path: [$0], value: nil) })
                 // PC から消えたものに紐付けた出力補正は外す。
-                corrections.retarget(plan.delete.map { (from: $0, to: nil) })
+                retarget(plan.delete.map { (from: $0, to: nil) })
             }
             // 1 本ずつ当てる（merge と同じ。まとめると、大きさの上限に当たったときに 1 本も写らない）。
             for name in plan.write.keys.sorted() {
@@ -219,7 +223,7 @@ final class PresetStoreCore {
         write(d)
         patch(Self.key, [CloudChange(path: [old], value: nil),
                          CloudChange(path: [target], value: form)])
-        corrections.retarget([(from: old, to: target)])
+        retarget([(from: old, to: target)])
         pruneRemoteFolders()
         return true
     }
@@ -264,7 +268,7 @@ final class PresetStoreCore {
         d.removeValue(forKey: name)
         write(d)
         patch(Self.key, [CloudChange(path: [name], value: nil)])
-        corrections.retarget([(from: name, to: nil)])
+        retarget([(from: name, to: nil)])
         pruneRemoteFolders()
     }
 

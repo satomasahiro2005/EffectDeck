@@ -64,6 +64,7 @@ enum ETFactoryReset {
         // 5. 中身を持っている所に読み直させる。
         PresetStore.shared.reload()
         EffectPresetStore.shared.reload()
+        OutputSurround.shared.reloadAfterReset()
         OutputCorrection.shared.reloadAfterReset()
         Preferences.shared.reload()
 

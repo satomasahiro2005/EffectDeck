@@ -443,7 +443,7 @@ struct RoomEQView: View {
     // MARK: 数
 
     /// このエフェクトが処理する幅。All の場合は接続中の出力IFの本数になる。
-    private var processingChannels: Int { RoomEQStore.processingChannels(of: node) }
+    private var processingChannels: Int { EffeTuneDSP.routedChannels(of: node) }
 
     /// 実際に送る面の数。処理幅を超えた測定は落とす（apply と同じ数え方）。
     private var assetChannels: Int {

@@ -17,7 +17,7 @@
 //  行も Sub の候補も、この段が実際に処理する幅（EffeTuneDSP.routedChannels）まで。
 //  上流は type 9 のテレメトリで数えるが（:598-618）、カーネルが受け取る幅は
 //  descriptor の channelSpec で決まっていて、そちらは音が来る前から分かる。
-//  **All でないときは段ごと外れる**（上流と同じ bypass。EffeTuneDSP.isChannelBypassed）。
+//  **All でないときは段ごと外れる**（上流と同じ bypass。EffeTuneDSP.isUnsupported）。
 //  そのときは Spatial Mapper と同じく「Use all output channels」を出す。
 //
 //  --- 表の形 ---
@@ -129,7 +129,7 @@ private struct BassManagementBody: View {
 
     @ViewBuilder
     private func configuration(_ s: BassManagementSettings) -> some View {
-        // All 以外では段ごと外れる（EffeTuneDSP.isChannelBypassed）。それは上のボタンが言う。
+        // All 以外では段ごと外れる（EffeTuneDSP.isUnsupported）。それは上のボタンが言う。
         // 誤りの行は All のとき、カーネルが受け取る幅での誤りだけ。
         if node.channelSpec != -2 {
             ETTextActionButton(title: "Use all output channels") {

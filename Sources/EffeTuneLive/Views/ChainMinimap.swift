@@ -302,23 +302,26 @@ private struct ETMinimapTail: View {
 /// 押すと右の出力補正の行へ飛ぶ（エフェクトの行と同じ。シートは右の行から開く）。
 /// 落としたものは鎖の末尾へ（右の出力補正の行と同じ。補正の中身には入れない）。
 private struct ETMinimapLayerRow: View {
-    enum Layer { case surround, correction }
-    let layer: Layer
+    let layer: ETChainLayer
     let title: String
     let id: UUID
     let viewport: ETChainViewport
     let insert: (String, ETChainEditing.AddTarget) -> Void
 
-    @ObservedObject private var oc = OutputCorrection.shared
+    @ObservedObject private var surround = OutputSurround.shared
+    @ObservedObject private var correction = OutputCorrection.shared
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.colorSchemeContrast) private var contrast
 
-    private var isOn: Bool { layer == .surround ? oc.surroundOn : oc.isOn }
+    private var isOn: Bool { layer == .surround ? surround.isOn : correction.isOn }
+
+    private func setOn(_ on: Bool) {
+        if layer == .surround { surround.setOn(on) } else { correction.setOn(on) }
+    }
 
     var body: some View {
         HStack(spacing: 2) {
-            Toggle(title, isOn: Binding(get: { isOn },
-                                        set: { layer == .surround ? oc.setSurroundOn($0) : oc.setOn($0) }))
+            Toggle(title, isOn: Binding(get: { isOn }, set: { setOn($0) }))
                 .toggleStyle(.power)
                 .labelsHidden()
                 .accessibilityLabel(title)

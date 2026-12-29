@@ -499,9 +499,18 @@ targets:
       # Foundationだけ（OutputDeviceTests）。自分の仮想デバイスを名前で外すのにAudioSessionRules、
       # 待つ秒数にRouteEscape（どちらも上で入れてある）を引く。
       - path: Sources/EffeTuneLive/Audio/OutputDevice.swift
-      # 出力補正（Output Correction）の値だけの判断：slot の数え方・端末ごとのプリセットの紐付け・切り替えの段取り・共有の平らげ。Foundationだけ（OutputCorrectionTests）。
+      # 鎖・広げる層・出力補正の3つの層の数え方と、後ろの2つに入れるものの段取り。Foundationだけ（ChainLayerTests）。
+      - path: Sources/EffeTuneLive/DSP/ChainLayer.swift
+      # 段がいまの出力でどう回るか（受けないCh・無いチャンネル・幅）。Foundationだけ（StageRunTests）。
+      - path: Sources/EffeTuneLive/DSP/StageRun.swift
+      # 何本でどう出すかと、空間オーディオの出口の時間の決まり。Foundationだけ（OutputPlanTests）。
+      - path: Sources/EffeTuneLive/Audio/OutputPlan.swift
+      - path: Sources/EffeTuneLive/Audio/SpatialTiming.swift
+      # 出力補正（Output Correction）の入れ物（出力先ごとのプリセットの紐付け）と、共有の平らげ。Foundationだけ（OutputCorrectionTests）。
       - path: Sources/EffeTuneLive/DSP/OutputCorrectionCore.swift
-      # 鎖が 3 本目より先を使うときの本数と出し方、同梱のサラウンド。Foundationだけ（SurroundTests）。
+      # 広げる層（AirPods Spatial Audio / Surround）で選んだものの入れ物。Foundationだけ（OutputSurroundTests）。
+      - path: Sources/EffeTuneLive/DSP/OutputSurroundCore.swift
+      # 鎖やプリセットが 3 本目より先をどう使うかと、同梱のサラウンド。Foundationだけ（SurroundTests）。
       - path: Sources/EffeTuneLive/DSP/Surround.swift
       - path: Sources/EffeTuneLive/DSP/SpatialPresets.swift
       - path: Sources/EffeTuneLive/DSP/SystemPresetAbout.swift

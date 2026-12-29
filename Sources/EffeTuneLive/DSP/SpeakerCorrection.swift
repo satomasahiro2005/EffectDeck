@@ -182,9 +182,10 @@ enum ETSpeakerCorrection {
         return (first, ETChannel.processedWidth(spec: spec, engineChannels: outputChannels))
     }
 
-    static func routedValues(_ node: ETChainNode, outputChannels: Int) -> [Float] {
+    /// - Parameter spec: エンジンへ渡す Ch（ETStageRun.channelSpec）。置いた Ch と違うことがある。
+    static func routedValues(_ node: ETChainNode, spec: Int8, outputChannels: Int) -> [Float] {
         var values = node.values
-        let selected = selection(spec: node.channelSpec, outputChannels: outputChannels)
+        let selected = selection(spec: spec, outputChannels: outputChannels)
         for (key, value) in [("_scf", selected.first), ("_scc", selected.count)] {
             if let p = node.spec.params.first(where: { $0.key == key }), values.indices.contains(p.offset) {
                 values[p.offset] = Float(value)

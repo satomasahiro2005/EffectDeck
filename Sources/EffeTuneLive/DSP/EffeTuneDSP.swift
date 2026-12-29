@@ -63,8 +63,6 @@ final class EffeTuneDSP: ObservableObject {
     @Published var bypass = false {
         didSet {
             applyBypass()
-            // 出口で広げている間は、段ごとの入切で切る（pipeNodes）。
-            if spreadCount > 0 { republish(reason: "全体の入切") }
             RemoteMirror.shared.bypassChanged(bypass)   // PoC: PC の EffeTune へ写す
         }
     }
@@ -74,8 +72,8 @@ final class EffeTuneDSP: ObservableObject {
     private var nextTap: UInt32 = 1
     /// 組んであるレート。IR を送るときの解決に要る（IRLoader）。
     private(set) var sampleRate: Double = 48000
-    /// et_engine_prepare に渡した幅。実際の出力IFと同じ（DSPの上限16ch）。
-    private(set) var maxChannels: UInt32 = 2
+    /// いまの出し方。エンジンを回す本数（DSP の上限は 16ch）も、層ごとに見える本数もここから決まる。
+    private(set) var plan = ETOutputPlan.stereo
     private var maxFrames: UInt32 = 4096
     var maximumFrames: UInt32 { maxFrames }
     private var kernelIndex: [String: UInt32] = [:]
@@ -84,41 +82,46 @@ final class EffeTuneDSP: ObservableObject {
     /// Engine::prepare は destroyAllInstances を通るので、またいだ後の番号は使い回されうる。
     private(set) var prepareGeneration = 0
 
-    // MARK: - 出力補正（Output Correction）
+    // MARK: - 鎖の後ろの層
 
-    /// いまの出力先の補正。**chain（使う人の鎖）とは別の並び**で、エンジンへは chain の後ろに付けて渡す。
-    /// 入れ替えるのは OutputCorrection（出力先が替わる・入切・紐付けやプリセットの変更・リモートの出入り）だけ。
-    /// プリセット・共有・バックアップ・iCloud・pipeline.last・リモートの退避は chain しか見ないので、
-    /// ここに入っているものは載らない。
+    /// 2ch の鎖を出口の手前で広げる段（AirPods Spatial Audio / Surround）。入れるのは OutputSurround。
+    ///
+    /// **chain（使う人の鎖）とも出力補正とも別の並び。**エンジンへは chain・surround・correction の順に
+    /// つなげて渡す（nodes）。プリセット・共有・バックアップ・iCloud・pipeline.last・リモートの退避・
+    /// 取り消しは chain しか見ないので、ここに入っているものは載らない。
+    @Published private(set) var surround: [Node] = []
+    /// いまの出力先の補正。入れるのは OutputCorrection（出力先が替わる・入切・紐付けやプリセットの変更・
+    /// リモートの出入り）。
     @Published private(set) var correction: [Node] = []
 
-    /// correction の頭のうち、AirPods Spatial Audio の段の数。残りが出力補正。
-    private(set) var spreadCount = 0
-    /// 出力補正だけ。共有に載せるのはこちら（AirPods Spatial Audio は聴く側の設定）。
-    var correctionOnly: [Node] { Array(correction.dropFirst(spreadCount)) }
-
-    /// いまの出し方。書くのは AudioIO.start() だけで、prepare の前。
-    var plan = ETOutputPlan.make(layout: nil, hardware: 2, canSpatialize: false)
-    /// 鎖を多チャンネルで回しているときの並び。出口だけで広げているときは nil。
-    var surround: ETSurroundLayout? { plan.chainLayout }
-    /// 鎖の段から見える出力の本数。出口だけで広げている間は 2 本に見せる。
-    var chainChannels: Int { plan.spreads ? 2 : Int(maxChannels) }
-    /// 鎖の後ろの段（AirPods Spatial Audio と補正）を作っている最中か。まだ並びに入っていない段の幅を決めるのに要る。
-    private var buildingOutput = false
-
-    /// その段から見える出力の本数。
-    func engineChannels(for node: Node) -> Int {
-        buildingOutput || correction.contains(where: { $0.id == node.id }) ? Int(maxChannels) : chainChannels
+    /// 鎖が 3 本目より先をどう使っているか。
+    var chainReach: ETChainReach {
+        ETChainReach(chain) { ETJSFXHost.shared.outputCount(instanceID: $0.externalInstanceID) }
     }
 
-    /// 全体の切。出口で広げている間はエンジンごと切らない（音が前の 2 か所だけになる）。
-    private func applyBypass() {
-        ETPipeline_SetBypass(bypass && spreadCount == 0 ? 1 : 0)
+    /// 多チャンネル用に組んだ鎖が、行で選んだものに譲っているか（ETLayerBus.yields）。
+    private var chainYields = false
+
+    private func bus(for layer: ETChainLayer) -> ETLayerBus {
+        var bus = plan.bus(for: layer)
+        bus.yields = layer == .main && chainYields
+        return bus
     }
 
-    /// エンジンへ渡す並び。main の後ろに補正。**slot はこの並びの位置。**
+    /// その段がいまの出力でどう回るか。**資産を作る幅も、カードの見た目も、エンジンへ渡す形もこれで決まる。**
+    static func run(of node: Node) -> ETStageRun {
+        ETStageRun.resolve(node, on: shared.bus(for: node.layer))
+    }
+
+    /// 全体の切。**鎖も、広げる層も、出力補正も、まとめて素通しにする。**出口の形は変えないので、
+    /// 入切しても音は途切れない（広げている間は、元の 2 本が前の左右から鳴る）。
+    func applyBypass() {
+        ETPipeline_SetBypass(bypass ? 1 : 0)
+    }
+
+    /// エンジンへ渡す並び。**slot はこの並びの位置。**
     /// main の slot は chain の添字と同じなので、段ごとの口（setValue など）の呼び手はそのまま通る。
-    var nodes: [Node] { chain + correction }
+    var nodes: [Node] { chain + surround + correction }
 
     /// その slot の段。範囲の外なら nil。
     ///
@@ -142,28 +145,29 @@ final class EffeTuneDSP: ObservableObject {
             }
         }
         guard let at = locate(slot) else { return nil }
-        switch at.part {
-        case .main: return chain[at.local]
-        case .correction: return correction[at.local]
-        }
+        return self[at.layer][at.local]
     }
 
-    /// その段の slot。どちらにも居なければ nil。
+    /// その段の slot。どの層にも居なければ nil。
     func slot(of id: UUID) -> Int? {
-        if let i = chain.firstIndex(where: { $0.id == id }) { return i }
-        if let i = correction.firstIndex(where: { $0.id == id }) { return chain.count + i }
+        for layer in ETChainLayer.allCases {
+            if let i = self[layer].firstIndex(where: { $0.id == id }) {
+                return ETChainSlots.start(of: layer) { self[$0].count } + i
+            }
+        }
         return nil
     }
 
-    /// slot を部分と部分の中の位置へ。数え方は ETChainSlots（OutputCorrectionTests）。
-    private func locate(_ slot: Int) -> (part: ETChainPart, local: Int)? {
-        ETChainSlots.locate(slot, mainCount: chain.count, correctionCount: correction.count)
+    /// その層の段の数。
+    func count(in layer: ETChainLayer) -> Int { self[layer].count }
+
+    /// slot を、どの層の何番目かへ。数え方は ETChainSlots（ChainLayerTests）。
+    private func locate(_ slot: Int) -> (layer: ETChainLayer, local: Int)? {
+        ETChainSlots.locate(slot) { self[$0].count }
     }
 
     /// slot が在るか。nodes を作らずに見る（setValue はつまみを動かすたびに来る）。
-    private func contains(slot: Int) -> Bool {
-        slot >= 0 && slot < chain.count + correction.count
-    }
+    private func contains(slot: Int) -> Bool { locate(slot) != nil }
 
     /// 画面が渡した番号（ETSlotAddress.raw）の元の slot。キーフレームの写しも鳴っている値の写しも元の段を指す。
     /// ここを通るのは段そのもの（表示・Routing・状態）の口だけ。値は setValue などが写しを見て振り分ける。
@@ -176,29 +180,29 @@ final class EffeTuneDSP: ObservableObject {
     /// slot で段を読み書きする。**範囲は呼び手が contains(slot:) で見てから。**
     private subscript(slot slot: Int) -> Node {
         get {
-            slot < chain.count ? chain[slot] : correction[slot - chain.count]
+            let at = locate(slot)!
+            return self[at.layer][at.local]
         }
         set {
-            if slot < chain.count {
-                chain[slot] = newValue
-            } else {
-                correction[slot - chain.count] = newValue
-            }
+            let at = locate(slot)!
+            withLayer(at.layer) { $0[at.local] = newValue }
         }
     }
 
-    /// その部分の並び（読むだけ）。
-    private func partNodes(_ part: ETChainPart) -> [Node] {
-        switch part {
+    /// その層の並び（読むだけ）。
+    private subscript(layer: ETChainLayer) -> [Node] {
+        switch layer {
         case .main: return chain
+        case .surround: return surround
         case .correction: return correction
         }
     }
 
-    /// その部分の並びを書き換える。
-    private func withPart<R>(_ part: ETChainPart, _ body: (inout [Node]) -> R) -> R {
-        switch part {
+    /// その層の並びを書き換える。
+    private func withLayer<R>(_ layer: ETChainLayer, _ body: (inout [Node]) -> R) -> R {
+        switch layer {
         case .main: return body(&chain)
+        case .surround: return body(&surround)
         case .correction: return body(&correction)
         }
     }
@@ -224,9 +228,9 @@ final class EffeTuneDSP: ObservableObject {
 
     // MARK: - 用意
 
-    func prepare(sampleRate: Double, maxChannels: UInt32 = 2, maxFrames: UInt32 = 4096) {
+    func prepare(sampleRate: Double, plan: ETOutputPlan, maxFrames: UInt32) {
         self.sampleRate = sampleRate
-        self.maxChannels = maxChannels
+        self.plan = plan
         self.maxFrames = maxFrames
 
         if engine == 0 {
@@ -255,7 +259,7 @@ final class EffeTuneDSP: ObservableObject {
         // ここから先の instance は前の世代と番号が重なりうる（retire が見る）。
         prepareGeneration &+= 1
         // テレメトリの輪を確保しないと、可視化の値が一切出てこない。
-        let st = et_engine_prepare(engine, Float(sampleRate), maxChannels, maxFrames,
+        let st = et_engine_prepare(engine, Float(sampleRate), UInt32(plan.channels), maxFrames,
                                    Self.telemetryRingBytes)
         guard Int(st) == ET_OK else {
             log.error("et_engine_prepare が \(st) を返した")
@@ -271,9 +275,10 @@ final class EffeTuneDSP: ObservableObject {
         rebuildAll()
         // 何も無ければ、前回の鎖か既定を組む。
         restore()
-        // **restore() の後に呼ぶ。**chain が空のうちに補正を入れて publish すると、
+        // **restore() の後に呼ぶ。**chain が空のうちに後ろの層を入れて publish すると、
         // persist() が pipeline.last へ [] を書く（rebuildAll の頭と同じ話）。
-        // 補正がもう入っていれば（組み直し）何もしない。
+        // もう入っていれば（組み直し）何もしない。
+        OutputSurround.shared.dspPrepared()
         OutputCorrection.shared.dspPrepared()
     }
 
@@ -431,8 +436,8 @@ final class EffeTuneDSP: ObservableObject {
             // （上流は defaultParameters から channel を外す。plugin-manager.js:47）。
             node.channelSpec = -2
         default:
-            if surround != nil {
-                node.channelSpec = ETSurround.widened(type: node.spec.type, channelSpec: node.channelSpec)
+            if plan.chainLayout != nil {
+                node.channelSpec = ETStageRun.widened(type: node.spec.type, channelSpec: node.channelSpec)
             }
         }
         applyConstructorValues(&node)
@@ -448,7 +453,7 @@ final class EffeTuneDSP: ObservableObject {
             // bass_management.js:42-45。処理幅ぶんの Role を Managed に。
             // su は 0 のままなので、Sub を選ぶまでカーネルは素通し（kernel.cpp:455-462）。
             guard let roles = node.spec.params.first(where: { $0.key == "ro" }) else { return }
-            for ch in 0..<min(roles.count, chainChannels)
+            for ch in 0..<min(roles.count, plan.bus(for: node.layer).channels)
             where node.values.indices.contains(roles.offset + ch) {
                 node.values[roles.offset + ch] = 1
             }
@@ -464,16 +469,15 @@ final class EffeTuneDSP: ObservableObject {
         }
     }
 
-    /// 消す。位置は **slot**（main と補正のどちらも指せる）。
+    /// 消す。位置は **slot**（どの層の段も指せる）。
     func remove(at offsets: IndexSet) {
-        let parts = ETChainSlots.split(offsets, mainCount: chain.count)
-        let mainOffsets = parts.main.filteredIndexSet { chain.indices.contains($0) }
-        let correctionOffsets = parts.correction.filteredIndexSet { correction.indices.contains($0) }
-        let gone = mainOffsets.map { chain[$0] } + correctionOffsets.map { correction[$0] }
+        var gone: [Node] = []
+        for (layer, local) in ETChainSlots.split(offsets, count: { self[$0].count }) {
+            gone += local.map { self[layer][$0] }
+            withLayer(layer) { $0.remove(atOffsets: local) }
+        }
         let doomed = gone.map(\.instance).filter { $0 != 0 }
         let external = gone.filter(\.isExternal).map(\.externalInstanceID)
-        if !mainOffsets.isEmpty { chain.remove(atOffsets: mainOffsets) }
-        if !correctionOffsets.isEmpty { correction.remove(atOffsets: correctionOffsets) }
         publish()
         for id in external { removeExternal(instanceID: id) }
         retire(doomed)
@@ -506,16 +510,16 @@ final class EffeTuneDSP: ObservableObject {
     /// 要る・要らないは並びの形だけで決まる（ETRootResetRule.keep）。
     /// 普通の Section は名前が空でも一切触らない。
     ///
-    /// main と補正は別々に見る。補正は main の後ろに独立して付く並びなので、
-    /// main の最後の組が補正の頭まで続いているとは数えない（ETPipelineAnalysis.merged と同じ）。
+    /// 層ごとに別々に見る。前の層の最後の組が、次の層の頭まで続いているとは数えない
+    /// （ETPipelineAnalysis.merged と同じ）。
     func normalizeRootResets() {
         var changed = false
-        for part in [ETChainPart.main, .correction] {
-            let list = partNodes(part)
+        for layer in ETChainLayer.allCases {
+            let list = self[layer]
             let keep = ETRootResetRule.keep(roles: list.map(\.role))
             let dead = IndexSet(list.indices.filter { !keep[$0] })
             guard !dead.isEmpty else { continue }
-            withPart(part) { $0.remove(atOffsets: dead) }
+            withLayer(layer) { $0.remove(atOffsets: dead) }
             changed = true
         }
         if changed { publish() }
@@ -529,18 +533,19 @@ final class EffeTuneDSP: ObservableObject {
     ///
     /// - 既に root に居るなら何もしない
     /// - 直前が既に rootReset なら何もしない
-    /// - 位置は slot。印はその段の居る部分（main か補正）の中だけで決めて挿す
+    /// - 位置は slot。印はその段の居る層の中だけで決めて挿す
     @discardableResult
     func leaveSection(at index: Int) -> Bool {
         guard let place = locate(index) else { return false }
-        let list = partNodes(place.part)
+        let list = self[place.layer]
         // **判断は純粋関数が持つ。**ここは並びを渡して答えを受けるだけ。
         // 模型の外から素の並びだけで試せるようにしてある（PipelineRulesTests）。
         guard let at = ETRootResetRule.insertion(roles: list.map(\.role),
                                                  enabled: list.map(\.enabled),
                                                  at: place.local) else { return false }
-        let marker = Self.rootResetMarker()
-        withPart(place.part) { $0.insert(marker, at: at) }
+        var marker = Self.rootResetMarker()
+        marker.layer = place.layer
+        withLayer(place.layer) { $0.insert(marker, at: at) }
         publish()
         return true
     }
@@ -607,19 +612,18 @@ final class EffeTuneDSP: ObservableObject {
         // 同じファイルを入れ直しても段は戻るが値は戻らない。
         // 生きていれば host は読み込んだ state から始めて上書きしていくので、
         // 普通の段の結果は変わらない。
-        refreshExternalStates(.main)
+        if chain.contains(where: \.isExternal) { chain = withLiveStates(chain) }
         PipelineStore.saveLast(chain)
         persistExpanded()
     }
 
-    /// 外の host（AU・JSFX）の生きた state をその部分の並びへ写す。読めなければ前の値を残す。
-    private func refreshExternalStates(_ part: ETChainPart) {
-        guard partNodes(part).contains(where: \.isExternal) else { return }
-        withPart(part) { list in
-            for index in list.indices where list[index].isExternal {
-                list[index].externalState = externalState(for: list[index])
-                    ?? list[index].externalState
-            }
+    /// 外の host（AU・JSFX）の生きた state を写した並び。読めなければ前の値を残す。
+    private func withLiveStates(_ list: [Node]) -> [Node] {
+        list.map { node in
+            guard node.isExternal, let state = externalState(for: node) else { return node }
+            var node = node
+            node.externalState = state
+            return node
         }
     }
 
@@ -629,11 +633,7 @@ final class EffeTuneDSP: ObservableObject {
     /// 0.5 秒待ちの編集が落ちる。外部の段は persist() と同じく生きた instance の state を取る。
     func remoteStashForm() -> [[String: Any]] {
         if pendingPersist != nil { persist() }
-        var nodes = chain
-        for index in nodes.indices where nodes[index].isExternal {
-            nodes[index].externalState = externalState(for: nodes[index]) ?? nodes[index].externalState
-        }
-        return PipelineStore.shortForm(nodes)
+        return PipelineStore.shortForm(withLiveStates(chain))
     }
 
     /// 走っている遅延保存。まとめるために持っている。
@@ -762,7 +762,7 @@ final class EffeTuneDSP: ObservableObject {
                 let viewChanged = node.display != saved.display || node.design != saved.design
                 let paramsChanged = node.values != saved.values || node.design != saved.design
                     || Self.routedChannels(of: node) != Self.routedChannels(of: saved)
-                    || Self.isChannelBypassed(node) != Self.isChannelBypassed(saved)
+                    || Self.isUnsupported(node) != Self.isUnsupported(saved)
                 let externalWidthChanged = node.isExternal
                     && Self.externalChannels(of: node) != Self.externalChannels(of: saved)
                 // SFZ は処理幅が見積りと begin に入るので、幅が変わるなら読み直す（SFZLoader）。
@@ -964,15 +964,11 @@ final class EffeTuneDSP: ObservableObject {
         return line != nil
     }
 
-    /// この段を engine が実際に処理する幅。**engine が回さない段は 0。**
-    ///
-    /// 決まりは ETChannel.processedWidth（engine.cpp:757-769 の飛ばし方と同じ）。
-    /// 前は対を常に 2、1 本を常に 1 と数えていたので、出力 2ch で "56" に置いた IR Reverb や
-    /// Crosstalk を 2ch 幅として設計していた（engine はその段を飛ばす）。
-    /// -2（All）は接続中の出力IFに合わせた engine の幅そのもの。
-    static func routedChannels(of node: Node) -> Int {
-        ETChannel.processedWidth(spec: node.channelSpec, engineChannels: shared.engineChannels(for: node))
-    }
+    /// この段を engine が実際に処理する幅。**engine が回さない段は 0。**資産はこの幅で作る。
+    static func routedChannels(of node: Node) -> Int { run(of: node).width }
+
+    /// その段から見える出力の本数。
+    static func visibleChannels(of node: Node) -> Int { shared.plan.bus(for: node.layer).channels }
 
     /// 外部の段（AU / JSFX）の host に組ませる幅。**0 を渡さない。**
     ///
@@ -980,14 +976,11 @@ final class EffeTuneDSP: ObservableObject {
     /// 渡す（ETChannel.nominalWidth。routedChannels が 0 を返すようになる前と同じ値）。
     /// 外れていたJSFXの段を建て直すとき（ETJSFXHost.reviveDeadCards）も同じ幅を使う。
     static func externalChannels(of node: Node) -> Int {
-        ETChannel.nominalWidth(spec: node.channelSpec, engineChannels: shared.engineChannels(for: node))
+        ETChannel.nominalWidth(spec: run(of: node).channelSpec, engineChannels: visibleChannels(of: node))
     }
 
-    /// 上流が受けない Ch に置かれた段。**descriptor では enabled 0 で渡す**。
-    /// 決まりは ETChainEditing.isChannelBypassed。
-    static func isChannelBypassed(_ node: Node) -> Bool {
-        ETChainEditing.isChannelBypassed(type: node.spec.type, channelSpec: node.channelSpec)
-    }
+    /// 上流が受けない Ch に置かれた段（ETStageRun.isUnsupported）。カードの中身が見る。
+    static func isUnsupported(_ node: Node) -> Bool { run(of: node).state == .unsupported }
 
     /// その段で、資産を送り直さないと効かない値の位置（ETChainEditing.assetConfigOffsets）。
     private static func assetConfigOffsets(of node: Node) -> Set<Int> {
@@ -1098,7 +1091,7 @@ final class EffeTuneDSP: ObservableObject {
     ///
     /// プリセットはこちらを通さない。上流は足す側なので addPreset(named:items:at:) を使う。
     ///
-    /// 入れ替えるのは main だけ。出力補正（correction）には触らない。
+    /// 入れ替えるのは main だけ。鎖の後ろの層には触らない。
     func replaceChain(with items: [PipelineStore.Loaded]) {
         guard ready else { return }
         let doomed = chain.map(\.instance).filter { $0 != 0 }
@@ -1122,45 +1115,30 @@ final class EffeTuneDSP: ObservableObject {
         retire(doomed)
     }
 
-    /// 出力補正をまるごと入れ替える（空なら外すだけ）。呼ぶのは OutputCorrection だけ。
+    /// 鎖の後ろの層を 1 つ、まるごと入れ替える（空なら外すだけ）。呼ぶのは ETLayerSlot だけ。
     ///
+    /// **入れ替えるのはその層だけ。**ほかの層の段は、instance も外の host もそのまま鳴り続ける。
     /// 順は replaceChain と同じ。前の段の番号を控え、外の host を先に外してから作り直し、
-    /// publish() を通したあとで retire() へ渡す。main には触らない。
-    /// 入れた段は畳んで出す（開閉は端末に残さない）。
-    ///
-    /// - Parameter spread: items の頭のうち、AirPods Spatial Audio の段の数。
-    func loadCorrection(_ items: [PipelineStore.Loaded], spread: Int = 0) {
-        guard ready else { return }
-        buildingOutput = true
-        defer { buildingOutput = false }
-        let doomed = correction.map(\.instance).filter { $0 != 0 }
-        let external = correction.filter(\.isExternal).map(\.externalInstanceID)
-        let old = Set(correction.map(\.id))
+    /// publish() を通したあとで retire() へ渡す。入れた段は畳んで出す（開閉は端末に残さない）。
+    func load(_ items: [PipelineStore.Loaded], into layer: ETChainLayer) {
+        guard ready, layer != .main else { return }
+        let old = self[layer]
+        let gone = Set(old.map(\.id))
         restoring = true
-        expanded.subtract(old)
+        expanded.subtract(gone)
         restoring = false
-        collapsedFully.subtract(old)
-        correction.removeAll()
+        collapsedFully.subtract(gone)
+        withLayer(layer) { $0.removeAll() }
         // replaceChain と同じく、作り直す前に外す。同じプリセットを入れ直すことがある。
-        for id in external { removeExternal(instanceID: id) }
-        spreadCount = 0
-        for (i, item) in items.enumerated() {
-            append(item, to: .correction)
-            if i == spread - 1 { spreadCount = correction.count }
-        }
-        applyBypass()
+        for node in old where node.isExternal { removeExternal(instanceID: node.externalInstanceID) }
+        for item in items { append(item, to: layer) }
         publish()
         // 入れ直した IR と、値だけで設計できる型（replaceChain と同じ）。
-        for i in correction.indices where !correction[i].irId.isEmpty {
-            reloadAsset(at: chain.count + i)
+        for node in self[layer] where !node.irId.isEmpty {
+            if let i = slot(of: node.id) { reloadAsset(at: i) }
         }
-        ETAssetReattach.loaded(correction)
-        retire(doomed)
-    }
-
-    /// 出力補正を外す。
-    func unloadCorrection() {
-        loadCorrection([])
+        ETAssetReattach.loaded(self[layer])
+        retire(old.map(\.instance).filter { $0 != 0 })
     }
 
     /// いま並んでいるのが既定そのもの（Level Meter 1 本）か。
@@ -1203,15 +1181,17 @@ final class EffeTuneDSP: ObservableObject {
 
     /// 1 本足すだけ。publish はしない（呼び手がまとめて 1 回だけ呼ぶ）。
     @discardableResult
-    private func append(_ item: PipelineStore.Loaded, to part: ETChainPart = .main) -> Bool {
-        guard let node = makeNode(item) else { return false }
-        withPart(part) { $0.append(node) }
+    private func append(_ item: PipelineStore.Loaded, to layer: ETChainLayer = .main) -> Bool {
+        guard let node = makeNode(item, in: layer) else { return false }
+        withLayer(layer) { $0.append(node) }
         return true
     }
 
     /// 1 本作る。並びには入れない（append と、取り消しで消した段を戻す applyUndo が使う）。
-    private func makeNode(_ item: PipelineStore.Loaded) -> Node? {
+    private func makeNode(_ item: PipelineStore.Loaded, in layer: ETChainLayer = .main) -> Node? {
         var node = Node(spec: item.spec, values: item.values)
+        // 並びに入れる前から、その層の幅で作る（値の渡し方も、外の host のバスも幅で変わる）。
+        node.layer = layer
         // 自分で置いた終端（PipelineStore.parseが印から戻す）。leaveSectionが挿すものと同じで、
         // instanceは持たない。isSectionが偽なのでinstantiateへ渡すと失敗して落ちる。
         if item.isRootReset {
@@ -1230,10 +1210,10 @@ final class EffeTuneDSP: ObservableObject {
         node.externalID = item.externalID.isEmpty ? nil : item.externalID
         if node.isExternal {
             // 空か、既に鎖に居る外部の段と同じ身元なら新しく作る（ETChainEditing.externalInstanceID）。
-            // host は main と補正で共通なので、両方の身元を避ける。
+            // host はどの層とも共通なので、全部の身元を避ける。
             node.externalInstanceID = ETChainEditing.externalInstanceID(
                 requested: item.externalInstanceID,
-                taken: Set((chain + correction).filter(\.isExternal).map(\.externalInstanceID)))
+                taken: Set(nodes.filter(\.isExternal).map(\.externalInstanceID)))
             node.externalState = item.externalState
             guard let index = try? ETAUExternalBridge.shared.reserve(
                 instanceID: node.externalInstanceID) else { return nil }
@@ -1262,9 +1242,7 @@ final class EffeTuneDSP: ObservableObject {
     }
 
     func externalStateDidChange(instanceID: String) {
-        guard chain.contains(where: { $0.isExternal && $0.externalInstanceID == instanceID })
-            || correction.contains(where: { $0.isExternal && $0.externalInstanceID == instanceID })
-        else { return }
+        guard nodes.contains(where: { $0.isExternal && $0.externalInstanceID == instanceID }) else { return }
         // Capturing fullStateForDocument can archive a sizeable object. Parameter
         // observers fire continuously while a native AU knob is dragged, so let
         // the existing debounce capture it once in persist() instead.
@@ -1344,6 +1322,7 @@ final class EffeTuneDSP: ObservableObject {
         // Matrix の経路は設計ではなく値そのもの。すぐカーネルへ渡す。
         if self[slot: index].spec.type == ETMatrixRoutes.type {
             pushParams(self[slot: index])
+            settleRun(at: index)
             if index < chain.count { RemoteMirror.shared.paramsChanged(at: index) }
         }
     }
@@ -1404,6 +1383,7 @@ final class EffeTuneDSP: ObservableObject {
         let before = instanceLatency(of: self[slot: index])
         pushParams(self[slot: index])
         settleAfterParams(at: index, changed: offset, before: before)
+        settleRun(at: index)
         // PC へ写すのは main の段だけ（リモートの位置は main の添字。補正はリモートの間は外してある）。
         if index < chain.count { RemoteMirror.shared.paramsChanged(at: index) }
         // publish() は通さない。descriptor に載るのは並びと入切と鎖の形だけで、
@@ -1483,6 +1463,7 @@ final class EffeTuneDSP: ObservableObject {
                 expectLatencyChange(of: self[slot: index], before: before)
             }
         }
+        settleRun(at: index)
         // 畳んだカードにはビューが無いので、ここで呼ばないと誰も呼ばない。
         if !changed.isEmpty || redesign {
             ETAssetReattach.paramsChanged(self[slot: index])
@@ -1556,6 +1537,7 @@ final class EffeTuneDSP: ObservableObject {
             // 次の処理まで遅れが動かない（settleAfterParams と同じ。EffeTuneDSP+LatencyWatch.swift）。
             expectLatencyChange(of: self[slot: index], before: before)
         }
+        settleRun(at: index)
         // setValues と同じ。値から材料を引く designer に、戻した値を読ませる。
         ETAssetReattach.paramsChanged(self[slot: index])
         if index < chain.count { RemoteMirror.shared.paramsChanged(at: index) }
@@ -1841,7 +1823,7 @@ final class EffeTuneDSP: ObservableObject {
     /// 段の values・保存・PC への送信・組み直しは通さない（補間した値は保存しない）。
     func applyAutomation() {
         guard engine != 0, ready, !RemoteMirror.shared.isRemote else { return }
-        for slot in 0..<(chain.count + correction.count) where self[slot: slot].automation != nil {
+        for slot in nodes.indices where self[slot: slot].automation != nil {
             pushParams(self[slot: slot], onlyIfChanged: true)
         }
     }
@@ -2059,6 +2041,7 @@ final class EffeTuneDSP: ObservableObject {
         self[slot: index].values = a.topValues
         pushParams(self[slot: index], onlyIfChanged: true)
         if instanceLatency(of: self[slot: index]) != before { republish(reason: "遅延が変わった") }
+        settleRun(at: index)
         persistSoon()
     }
 
@@ -2076,6 +2059,7 @@ final class EffeTuneDSP: ObservableObject {
         if ETPEQBlend.wantsCompanion(self[slot: index]) != wasWanted { publish() }
         pushParams(self[slot: index], onlyIfChanged: true)
         if instanceLatency(of: self[slot: index]) != before { republish(reason: "遅延が変わった") }
+        settleRun(at: index)
     }
 
     func clear() {
@@ -2150,24 +2134,22 @@ final class EffeTuneDSP: ObservableObject {
     /// 置く枝（loadLast が [] を返すので第一の枝は外れる）へ二度と入らない。
     /// 初回起動から鎖が空のまま＝ノード 0 本＝applied 0 になっていた。
     ///
-    /// 出力補正の段も同じく作り直す（OutputCorrection.dspPrepared は入っていれば何もしない）。
+    /// 鎖の後ろの層も同じく作り直す（どちらの dspPrepared も、入っていれば何もしない）。
     private func rebuildAll() {
-        guard ready, !(chain.isEmpty && correction.isEmpty) else { return }
+        let total = nodes.count
+        guard ready, total > 0 else { return }
         var failed: [String] = []
-        for i in chain.indices {
-            chain[i].instance = 0
-            chain[i].tapId = 0
-            if chain[i].isExternal { continue }
-            if !instantiate(&chain[i]) { failed.append(chain[i].spec.type) }
-        }
-        for i in correction.indices {
-            correction[i].instance = 0
-            correction[i].tapId = 0
-            if correction[i].isExternal { continue }
-            if !instantiate(&correction[i]) { failed.append(correction[i].spec.type) }
+        for layer in ETChainLayer.allCases where !self[layer].isEmpty {
+            let made = self[layer].map { node in
+                var node = node
+                node.instance = 0
+                node.tapId = 0
+                if !node.isExternal, !instantiate(&node) { failed.append(node.spec.type) }
+                return node
+            }
+            withLayer(layer) { $0 = made }
         }
         if !failed.isEmpty {
-            let total = chain.count + correction.count
             log.error("rebuild で instance を作れなかった \(failed.count)/\(total): \(failed.joined(separator: ","), privacy: .public)")
         }
         publish()
@@ -2347,7 +2329,8 @@ final class EffeTuneDSP: ObservableObject {
         stopDrive(node.instance)       // 追従をやめた PEQ に残った段取りを捨てる
         var v = soundingValues(of: node)
         if node.spec.type == ETSpeakerCorrection.type {
-            v = ETSpeakerCorrection.routedValues(node, outputChannels: engineChannels(for: node))
+            v = ETSpeakerCorrection.routedValues(node, spec: Self.run(of: node).channelSpec,
+                                                 outputChannels: Self.visibleChannels(of: node))
         }
         if node.automation != nil {
             // 音量が動くたびに来るので、前に渡したものと同じなら渡さない。
@@ -2374,35 +2357,47 @@ final class EffeTuneDSP: ObservableObject {
         // **答えを出すのは ETPipelineAnalysis だけ。**ここは書き戻すだけで、
         // 数え方をここにも持たない（持つと二重管理になる。前は ETSection.gates が
         // 名前と型から数えていて、rootReset を Section と区別できなかった。もう消してある）。
-        // main と補正の両方へ書く。答えは部分ごとに出したものを合わせてあるので、
-        // main の終わりの OFF Section が補正の段を止めることはない。
+        // 全部の層へ書く。答えは層ごとに出したものを合わせてあるので、
+        // main の終わりの OFF Section が後ろの層の段を止めることはない。
         let a = analysis
-        for i in chain.indices {
-            let gate = chain[i].role == .effect ? a.gate(of: chain[i].id) : 1
-            if chain[i].sectionGate != gate { chain[i].sectionGate = gate }
-        }
-        for i in correction.indices {
-            let gate = correction[i].role == .effect ? a.gate(of: correction[i].id) : 1
-            if correction[i].sectionGate != gate { correction[i].sectionGate = gate }
+        update { $0.sectionGate = $0.role == .effect ? a.gate(of: $0.id) : 1 }
+    }
+
+    /// 段がいまの出力でどう回るかを、段へ書く。エンジンへ渡す直前に通すので、渡した形とカードの見た目が
+    /// 食い違わない。
+    private func resolveRuns() {
+        chainYields = wantsYield
+        update { $0.run = Self.run(of: $0) }
+    }
+
+    private var wantsYield: Bool { plan.spreads && chainReach.layout() != nil }
+
+    /// 並びから引き直す値を、全部の段へ書く。**変わったときだけ書く**（書くと画面が描き直される）。
+    private func update(_ derive: (inout Node) -> Void) {
+        for layer in ETChainLayer.allCases {
+            for i in self[layer].indices {
+                var node = self[layer][i]
+                derive(&node)
+                guard node.sectionGate != self[layer][i].sectionGate || node.run != self[layer][i].run else { continue }
+                withLayer(layer) { $0[i] = node }
+            }
         }
     }
 
-    /// いまの出力に無いチャンネルを使う段に印を付ける。出力先が替わると組み直して publish するので、ここで足りる。
-    private func markMissingChannels() {
-        for i in chain.indices {
-            let lacks = ETSurround.lacksChannels(chain[i], width: engineChannels(for: chain[i]))
-            if chain[i].lacksChannels != lacks { chain[i].lacksChannels = lacks }
-        }
+    /// 値や経路を変えると、掛かるかどうかが変わる段がある（Matrix・Spatial Mapper の行き先）。
+    /// 変わったら出し直す。
+    private func settleRun(at index: Int) {
+        guard contains(slot: index),
+              Self.run(of: self[slot: index]) != self[slot: index].run || wantsYield != chainYields else { return }
+        republish(reason: "掛かるかが変わった")
     }
 
     /// いまの鎖の所属と gate。**派生値なので持ち回らない。**
     ///
-    /// main と出力補正は別々に走らせて合わせる（ETPipelineAnalysis.merged）。
-    /// 補正は main の後ろに独立して付く層で、main の組に入らない。
+    /// 層ごとに別々に走らせて合わせる（ETPipelineAnalysis.merged）。後ろの層は main の後ろに
+    /// 独立して付くので、main の組に入らない。
     var analysis: ETPipelineAnalysis {
-        let main = Self.analyze(chain)
-        guard !correction.isEmpty else { return main }
-        return ETPipelineAnalysis.merged([main, Self.analyze(correction)])
+        ETPipelineAnalysis.merged(ETChainLayer.allCases.map { Self.analyze(self[$0]) })
     }
 
     private static func analyze(_ list: [Node]) -> ETPipelineAnalysis {
@@ -2414,7 +2409,6 @@ final class EffeTuneDSP: ObservableObject {
     /// 有効なものだけを並べて音のスレッドへ渡す。
     private func publish() {
         applySectionGates()
-        markMissingChannels()
         var companionsChanged: [UUID] = []
         let retiredCompanions = syncCompanions(changed: &companionsChanged)
         pruneDrives()
@@ -2435,18 +2429,18 @@ final class EffeTuneDSP: ObservableObject {
         // 分けないと Section を 1 本置くたびに dead が 1 増えて、取りこぼしと見分けが付かない。
         // 探り（enabled 2）は人が置いた段ではないので、どの数にも入れない
         // （入れると PEQ 1 枚ごとに dead が 2 減り、active が 2 増える）。
-        // dead と sections は main と補正を合わせて数える（descriptor は両方から作る）。
+        // dead と sections は全部の層を合わせて数える（descriptor は全部から作る）。
         let all = self.nodes
         let placed = nodes.filter { $0.enabled != 2 }
         let sections = all.filter { $0.role != .effect }.count
         let dead = all.count - sections - placed.count
         let active = placed.filter { $0.enabled != 0 && $0.sectionGate != 0 }.count
         let gated = placed.filter { $0.enabled != 0 && $0.sectionGate == 0 }.count
-        let pub = "publish nodes=\(nodes.count) chain=\(chain.count) oc=\(correction.count) sections=\(sections) dead=\(dead) active=\(active) gated=\(gated) taps=\(all.map { String($0.tapId) }.joined(separator: ",")) types=\(all.map(\.spec.type).joined(separator: ","))"
+        let pub = "publish nodes=\(nodes.count) chain=\(chain.count) sp=\(surround.count) oc=\(correction.count) sections=\(sections) dead=\(dead) active=\(active) gated=\(gated) taps=\(all.map { String($0.tapId) }.joined(separator: ",")) types=\(all.map(\.spec.type).joined(separator: ","))"
         log.notice("\(pub, privacy: .public)")
         ETLogTap.record(pub)
         if ETConsoleLog.on { print(pub) }
-        // 枠（ET_PIPE_MAX_NODES）は main と補正で共有。越えた分は ETPipeline_Publish が黙って
+        // 枠（ET_PIPE_MAX_NODES）は全部の層で共有。越えた分は ETPipeline_Publish が黙って
         // 切り、補正は後ろなので先に切れる。止めずに記すだけ。
         if nodes.count > Int(ET_PIPE_MAX_NODES) {
             let over = "publish over limit n=\(nodes.count) max=\(ET_PIPE_MAX_NODES) （補正が切れる）"
@@ -2472,27 +2466,17 @@ final class EffeTuneDSP: ObservableObject {
         return state.latched != 0
     }
 
+    /// 広げる層のうち、エンジンが回している段の数。使う人が置いたエフェクトの数（AudioIO.applied）から引く。
+    private(set) var surroundRunning = 0
+
     /// 音のスレッドへ渡す並び。**中身は ETChainEditing.descriptors が決める**
-    /// （探りは相手の直前・enabled 2、上流が受けない Ch の段は切）。
+    /// （探りは相手の直前・enabled 2、掛からない段は切）。
     /// ここは C の ETPipeNode へ写すだけで、publish と republish が同じものを出す。
     private func pipeNodes() -> [ETPipeNode] {
-        // main の後ろに補正。境の印は要らない（engine は段ごとの sectionGate しか読まない）。
-        //
-        // **出口だけで広げている間、鎖の段には 2 本の出力に見せる。**All のまま渡すと 12 本に掛かり、
-        // 2 本でしか働かない段が素通しになる。全体の切は、AirPods Spatial Audio を残して鎖と補正の段を切る。
-        var main = chain, tail = correction
-        if plan.spreads {
-            for i in main.indices where main[i].channelSpec == -2
-                && !ETChainEditing.isChannelBypassed(type: main[i].spec.type, channelSpec: -1) {
-                main[i].channelSpec = -1
-            }
-        }
-        for i in main.indices where main[i].lacksChannels { main[i].enabled = false }
-        if bypass, spreadCount > 0 {
-            for i in main.indices { main[i].enabled = false }
-            for i in tail.indices.dropFirst(spreadCount) { tail[i].enabled = false }
-        }
-        return ETChainEditing.descriptors(chain: main + tail,
+        // 層の境の印は要らない（engine は段ごとの sectionGate しか読まない）。
+        resolveRuns()
+        surroundRunning = surround.filter(ETChainEditing.isRunning).count
+        return ETChainEditing.descriptors(chain: nodes,
                                    probes: probes.mapValues(\.before.instance),
                                    afterProbes: probes.mapValues(\.after.instance),
                                    companions: companions.mapValues(\.instance)).map { d in
@@ -2517,7 +2501,7 @@ final class EffeTuneDSP: ObservableObject {
         guard contains(slot: index) else { return }
         let previousChannels = Self.routedChannels(of: self[slot: index])
         let previousExternalChannels = Self.externalChannels(of: self[slot: index])
-        let previousBypass = Self.isChannelBypassed(self[slot: index])
+        let previousBypass = Self.isUnsupported(self[slot: index])
         if let v = inputBus    { self[slot: index].inputBus = v }
         if let v = outputBus   { self[slot: index].outputBus = v }
         if let v = channelSpec { self[slot: index].channelSpec = v }
@@ -2533,7 +2517,7 @@ final class EffeTuneDSP: ObservableObject {
         // 幅が同じでも外れる・戻るときは designer に知らせる（Bass Management は All 以外で外れる）。
         if !self[slot: index].isExternal,
            Self.routedChannels(of: self[slot: index]) != previousChannels
-            || Self.isChannelBypassed(self[slot: index]) != previousBypass {
+            || Self.isUnsupported(self[slot: index]) != previousBypass {
             ETAssetReattach.paramsChanged(self[slot: index])
         }
         // SFZ Note Player は処理幅が見積りと begin の processingChannels になる。幅が変わったら読み直す

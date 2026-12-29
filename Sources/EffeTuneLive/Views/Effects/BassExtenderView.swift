@@ -7,7 +7,7 @@
 //  **上流は mono と stereo-pair しか受けない**（bass_extender.js:15-19）。All は幅によらず、
 //  L / R / 単独の Ch も bypass し、状態行に bypassed と出す（:63-67）。
 //  カーネルは 1〜2ch なら処理してしまう（kernel.cpp:152-154 は 3ch 以上だけ素通し）ので、
-//  descriptor で段ごと外す（EffeTuneDSP.isChannelBypassed）。ここでは状態の一語だけを出す。
+//  descriptor で段ごと外す（EffeTuneDSP.isUnsupported）。ここでは状態の一語だけを出す。
 //
 //  テレメトリは無い。図も無いので ETEffectViews.withoutGraph に入れてある。
 
@@ -20,7 +20,7 @@ struct BassExtenderView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            if EffeTuneDSP.isChannelBypassed(node) {
+            if EffeTuneDSP.isUnsupported(node) {
                 Text("Bypassed")
                     .etFont(size: 12, weight: .semibold)
                     .foregroundStyle(.secondary)

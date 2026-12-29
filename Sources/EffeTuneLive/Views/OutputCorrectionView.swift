@@ -112,7 +112,7 @@ struct OutputCorrectionList: View {
         // （PresetStore は書くたびに publish するので、この画面も読み直される）。
         let summary = preset.map { ETOutputCorrectionForm.summary(store.load($0)) } ?? ""
         return HStack(spacing: 12) {
-            Image(systemName: ETOutputDevice.symbol(for: d, canSurround: oc.canSurround(d.key)))
+            Image(systemName: ETOutputDevice.symbol(for: d, support: oc.support(for: d.key)))
                 .font(.title3)
                 .foregroundStyle(.tint)
                 .frame(width: iconWidth)

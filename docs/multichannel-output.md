@@ -24,7 +24,9 @@ EffeTune 2.11.0.
 
 ## Surround
 
-The output decides how many channels are played (`DSP/Surround.swift`).
+The output decides how many channels are played. All of these rules are in one function,
+`ETOutputPlan.decide` (`Audio/OutputPlan.swift`), which takes plain values and is tested without a
+device. `AudioIO` only collects the facts and builds what it answers.
 
 - **An output with three or more channels** plays that many. This is the real thing.
 - **AirPods** stand in for one through Spatial Audio, when there is something to play on it.
@@ -41,12 +43,23 @@ There are two ways to send sound past channel 2.
   Wide, Club Stage, Arena Stage) and any saved preset that uses channel 3 or higher. The bundled
   ones are ordinary presets, listed under **AirPods Spatial Audio**: load one into the chain,
   change it and save it to make your own. The chain itself stays stereo, so effects routed to All
-  see two channels, and **Effects** off leaves this row on. The row appears on a multichannel
-  output, and once headphones with Spatial Audio have been connected. A 7.1.4 preset needs at
-  least 6 output channels, and a 4-channel one plays only on 4 or 5.
-- **The chain itself.** It goes out as it is, and the row is not added on top. Switching those
-  effects off keeps the width, so comparing on and off does not cut the sound; removing them
-  returns the chain to stereo.
+  see two channels. The row appears on a multichannel output, and once headphones with Spatial
+  Audio have been connected. A 7.1.4 preset needs at least 6 output channels, and a 4-channel one
+  plays only on 4 or 5. AirPods and multichannel outputs each keep their own choice, so a preset
+  turned on for AirPods never starts playing from the spare outputs of an audio interface.
+- **The chain itself.** Switching those effects off keeps the width, so comparing on and off does
+  not cut the sound; removing them returns the chain to stereo.
+
+The two are never stacked.
+
+- **On AirPods the row wins.** While it is on, the chosen preset plays. A chain that is itself
+  built for more than two channels rests as a whole, and its cards say why. Resting only the
+  effects past channel 2 would leave half of a loaded preset running.
+- **On a multichannel output the chain wins.** There the chain is the wiring of the device:
+  crossovers, per-speaker correction.
+
+**Effects** off bypasses everything: the chain, the row and output correction. The output keeps its
+width, so switching does not cut the sound.
 
 On AirPods:
 
@@ -58,13 +71,24 @@ On AirPods:
 - While Spatial Audio is off in Control Center the app plays stereo instead, except while the
   AirPods Spatial Audio screen is open: Control Center offers the switch only for an app that is
   sending more than two channels, so that screen is where it can be turned back on. iOS reports
-  whether Spatial Audio is on, not whether it is supported, so headphones count as supported once
-  it has been on, or when their name contains AirPods or Beats.
+  whether Spatial Audio is on, not whether it is supported. Headphones count as supported once it
+  has been seen on, which is remembered, or when their name contains AirPods or Beats, which is a
+  guess and is not.
+- After 10 seconds of silence the 12-channel output stops and a plain silent one keeps the app
+  running. Sound wakes it, and nothing is cut from its start.
 - Output correction, and effects added while surround is running, are routed to All when the
   effect treats every channel alike. The list of effects that do not was measured by running
   every kernel at 2 and 12 channels.
 
 The Surround row on a real multichannel output has not been checked on a device.
+
+### Layers
+
+`EffeTuneDSP` keeps three lists: the chain, the surround row and output correction. They are joined
+only when they are handed to the engine, so replacing one leaves the effects of the others, and the
+AU and JSFX instances inside them, untouched. How an effect runs on the current output (skipped,
+which channels, how wide) is decided in one place, `ETStageRun.resolve` (`DSP/StageRun.swift`), and
+the engine, the cards and the filter designers all read that answer.
 
 ## Delay reported to other apps
 

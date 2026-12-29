@@ -162,7 +162,7 @@ enum ETRouting {
     /// （ETSurroundLayout）だけ出す。取り込んだプリセットがそれらを持っていれば値は保つ。
     @MainActor static var channelOptions: [(Int8, String)] {
         let base: [(Int8, String)] = [(-1, "Stereo"), (-2, "All"), (0, "Left"), (1, "Right")]
-        switch EffeTuneDSP.shared.surround {
+        switch EffeTuneDSP.shared.plan.chainLayout {
         case nil:
             return base
         case .quad?:

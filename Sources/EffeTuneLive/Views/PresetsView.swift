@@ -694,7 +694,7 @@ struct PresetsView: View {
 
     private var webSection: some View {
         // 出力補正が入っていれば（入切が切・リモート中は空）、鎖だけか補正込みかを選ばせる。
-        let fixed = dsp.correctionOnly
+        let fixed = dsp.correction
         let corrected = !fixed.isEmpty
         let mainExternal = dsp.chain.lazy.filter(\.isExternal).count
         let externalCount = mainExternal + fixed.lazy.filter(\.isExternal).count
@@ -755,7 +755,7 @@ struct PresetsView: View {
     @ViewBuilder
     private func correctedShareRows() -> some View {
         let flat = ETOutputCorrectionForm.flatten(main: soundingChain(dsp.chain).map { PipelineStore.Loaded($0) },
-                                                  correction: soundingChain(dsp.correctionOnly).map { PipelineStore.Loaded($0) })
+                                                  correction: soundingChain(dsp.correction).map { PipelineStore.Loaded($0) })
         Menu {
             if let deck = ETShareLink.deckURL(for: soundingChain(dsp.chain)) {
                 ShareLink("Chain", item: deck)

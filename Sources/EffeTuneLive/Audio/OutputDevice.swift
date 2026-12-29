@@ -23,6 +23,14 @@ struct ETOutputDevice: Equatable {
             case .other: return "speaker"
             }
         }
+
+        /// 耳に着けるものがつながる口か。
+        var isWorn: Bool {
+            switch self {
+            case .wired, .bluetooth, .bluetoothLE, .usb: return true
+            case .speaker, .lineOut, .hfp, .car, .hdmi, .other: return false
+            }
+        }
     }
 
     let kind: Kind
@@ -50,18 +58,19 @@ struct ETOutputDevice: Equatable {
     }
 
     /// 行に出す絵。AirPods の機種を教える公開 API は無いので、名前に出ていればその形にする。
-    /// 名前を付け替えてあっても、空間オーディオで鳴らせた Bluetooth なら AirPods とみなす。
-    static func symbol(for d: ETOutputCorrectionDevice, canSurround: Bool) -> String {
+    /// 名前を付け替えてあっても、空間オーディオが入ったのを見た Bluetooth なら AirPods とみなす。
+    static func symbol(for d: ETOutputCorrectionDevice, support: ETSpatialSupport) -> String {
         guard let kind = Kind(rawValue: d.kind) else { return "speaker" }
         guard kind == .bluetooth || kind == .bluetoothLE else { return kind.symbol }
         func has(_ word: String) -> Bool { d.name.range(of: word, options: .caseInsensitive) != nil }
         if has("AirPods") { return has("Max") ? "airpods.max" : has("Pro") ? "airpods.pro" : "airpods" }
-        return canSurround && !has("Beats") ? "airpods.pro" : kind.symbol
+        return support == .confirmed && !has("Beats") ? "airpods.pro" : kind.symbol
     }
 
-    /// 名前から、空間オーディオに対応したものと分かるか。
+    /// 空間オーディオに対応したものの名前か。Beats のうち、置いて使う Pill は対応していない。
     static func namesAirPods(_ name: String) -> Bool {
-        ["AirPods", "Beats"].contains { name.range(of: $0, options: .caseInsensitive) != nil }
+        func has(_ word: String) -> Bool { name.range(of: word, options: .caseInsensitive) != nil }
+        return has("AirPods") || has("Beats") && !has("Pill")
     }
 
     /// 出力一覧の1回の読み。nil は「情報なし」で、決まっている出力先は動かさない。
@@ -75,17 +84,6 @@ struct ETOutputDevice: Equatable {
               first.key != nil else { return nil }
         return first
     }
-}
-
-/// いまの出力が、多チャンネルをどう鳴らせるか。
-enum ETSpatialState: Equatable {
-    /// 本物の多チャンネル出力（3 本以上）。
-    case speakers
-    /// 2ch の出力。空間オーディオにも対応していない。
-    case away
-    /// 対応しているが、コントロールセンターで切ってある。
-    case off
-    case on
 }
 
 // MARK: - 切り替えの時機

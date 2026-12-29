@@ -104,7 +104,7 @@ final class Upstream219Tests: XCTestCase {
         for (channel, offset, width): (Int8, Int, Int) in [(-2, 0, 8), (-1, 0, 2), (1, 1, 1), (17, 2, 2), (18, 4, 2), (23, 14, 0)] {
             var node = ETChainNode(spec: spec, values: spec.defaults)
             node.channelSpec = channel
-            let values = ETSpeakerCorrection.routedValues(node, outputChannels: 8)
+            let values = ETSpeakerCorrection.routedValues(node, spec: channel, outputChannels: 8)
             XCTAssertEqual(values[first.offset], Float(offset))
             XCTAssertEqual(values[count.offset], Float(width))
         }

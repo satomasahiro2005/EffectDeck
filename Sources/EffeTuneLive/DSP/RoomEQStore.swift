@@ -81,7 +81,7 @@ final class RoomEQStore: ObservableObject {
         guard !session.sources.isEmpty else { return nil }
         guard dsp.engine != 0, node.instance != 0 else { return nil }
 
-        let width = Self.processingChannels(of: node)
+        let width = EffeTuneDSP.routedChannels(of: node)
         guard width > 0 else { return Self.notRouted }
 
         var config = session.config
@@ -161,12 +161,6 @@ final class RoomEQStore: ObservableObject {
 
     static let notRouted =
         "This effect is not routed to any channel. Change Routing first."
-
-    /// この段が処理する幅。All は接続中の出力IFの本数。
-    static func processingChannels(of node: EffeTuneDSP.Node) -> Int {
-        BandFIRPEQDesigner.processingChannels(channelSpec: node.channelSpec,
-                                              engineChannels: EffeTuneDSP.shared.engineChannels(for: node))
-    }
 
     /// lt の保存値（列挙の番号）を headBlock へ読み替える。
     static func latencyMode(of node: EffeTuneDSP.Node) -> UInt32 {

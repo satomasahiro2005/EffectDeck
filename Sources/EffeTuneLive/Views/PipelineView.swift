@@ -472,23 +472,22 @@ struct PipelineView: View {
             let next = device.map { "\(preset) · \($0.name)" } ?? preset
             if correctionDetail != next { correctionDetail = next }
         }
-        .onReceive(OutputCorrection.shared.$surround
-            .combineLatest(OutputCorrection.shared.$surroundOn, OutputCorrection.shared.$known,
-                           OutputCorrection.shared.$device)
-            .combineLatest(io.$chainSurround, io.$spatialState)) { parts, own, state in
-            let (pick, isOn, known, device) = parts
+        .onReceive(OutputSurround.shared.$choice
+            .combineLatest(OutputCorrection.shared.$known, OutputCorrection.shared.$device)
+            .combineLatest(io.$fromChain, io.$spatialState, io.$plan)) { parts, fromChain, state, plan in
+            let (choice, known, device) = parts
             // 絵はいまの AirPods のもの。外れている間は、つないだことのあるもの。
-            let pods = known.filter(\.canSurround).map(\.device)
-            let pod = pods.first { $0.key == device?.key } ?? pods.first
+            let pods = known.filter { $0.support.isLikely }
+            let pod = pods.first { $0.device.key == device?.key } ?? pods.first
             let next = pod == nil && state != .speakers ? nil
-                : ETSurroundRowText(pick: pick, isOn: isOn, own: own, state: state,
-                                    symbol: pod.map { ETOutputDevice.symbol(for: $0, canSurround: true) } ?? "airpods.pro")
+                : ETSurroundRowText(choice: choice, fromChain: fromChain, state: state, outputs: plan.channels,
+                                    symbol: pod.map { ETOutputDevice.symbol(for: $0.device, support: $0.support) }
+                                        ?? "airpods.pro")
             if surroundRow != next { surroundRow = next }
         }
-        .onReceive(io.$spatialState
-            .combineLatest(OutputCorrection.shared.$surroundOffered, OutputCorrection.shared.$surroundOn,
-                           io.$chainSurround)) {
-            let next = ($0 == .on || $0 == .off) && !$1 && !$2 && $3 == nil
+        .onReceive(OutputSurround.shared.$choice
+            .combineLatest(OutputSurround.shared.$isOffered, io.$spatialState, io.$chainSurround)) {
+            let next = !$0.isOn && !$1 && ($2 == .on || $2 == .off) && !$3
             if offersSurround != next { offersSurround = next }
         }
         // 並べ方を切り替える。片付けは前の並べ方が出ているうちに済ませる。
@@ -1085,9 +1084,9 @@ struct PipelineView: View {
             // 入れたらそのまま一覧を開く。鳴らしながら聴き比べられるように。
             if offersSurround && hasPeer && !isRemote {
                 SurroundBanner(symbol: surroundRow?.symbol ?? "airpods.pro", turnOn: {
-                    OutputCorrection.shared.setSurroundOn(true)
+                    OutputSurround.shared.setOn(true)
                     presentSheet(.surround)
-                }, close: { OutputCorrection.shared.dismissSurroundOffer() })
+                }, close: { OutputSurround.shared.dismissOffer() })
                     .padding(.horizontal, 14)
                     .padding(.top, 4)
                     .padding(.bottom, 8)
@@ -1140,8 +1139,9 @@ struct PipelineView: View {
                     // 画面から離れたカードは中身を作らない（ETCardSlot の頭）。
                     ETCardSlot(shape: ETCardShape(expanded: isOpen(row.node.id),
                                                   collapsedFully: dsp.collapsedFully.contains(row.node.id),
-                                                  surround: dsp.surround),
-                               keeps: row.node.isSection || row.node.isExternal
+                                                  surround: dsp.plan.chainLayout),
+                               // 音量に追従するカードは、帯で選んでいるキーフレームをカードの中で覚えている。
+                               keeps: row.node.isSection || row.node.isExternal || row.node.automation != nil
                                    || dragging == row.node.id
                                    || ETCardShape.keepsHistory.contains(row.node.spec.type)) {
                     EffectCardView(
@@ -1253,7 +1253,7 @@ struct PipelineView: View {
                     }
                     // 音の通る順。AirPods で広げてから、出力先の補正を掛ける。
                     if let surroundRow {
-                        SurroundRow(oc: OutputCorrection.shared, text: surroundRow,
+                        SurroundRow(surround: OutputSurround.shared, text: surroundRow,
                                     open: { presentSheet(.surround) })
                             .padding(.horizontal, 14)
                             .padding(.vertical, 5)
@@ -2800,13 +2800,13 @@ private struct OutputCorrectionRow: View {
 
 /// AirPods Spatial Audio の行。AirPods が外れている間も残す（選び直しておける）。
 private struct SurroundRow: View {
-    @ObservedObject var oc: OutputCorrection
+    @ObservedObject var surround: OutputSurround
     let text: ETSurroundRowText
     let open: () -> Void
 
     var body: some View {
-        OutputLayerRow(title: text.title, detail: text.detail, isOn: oc.surroundOn,
-                       setOn: { oc.setSurroundOn($0) }, symbol: text.symbol, open: open)
+        OutputLayerRow(title: text.title, detail: text.detail, isOn: surround.isOn,
+                       setOn: { surround.setOn($0) }, symbol: text.symbol, open: open)
     }
 }
 

@@ -592,9 +592,10 @@ final class RemoteMirror: ObservableObject {
         }
         UserDefaults.standard.set(data, forKey: Self.stashKey)
         UserDefaults.standard.set(dsp.bypass, forKey: Self.stashBypassKey)
-        // 出力補正は手元の出力先の話なので、PC の鎖を編集している間は外す。
+        // 鎖の後ろの層は手元の出力先の話なので、PC の鎖を編集している間は外す。
         // **isRemote を立てる前に呼ぶ。**外すときの publish → persist() → chainChanged が
         // isRemote を見て手元の鎖を PC へ送らないように。
+        OutputSurround.shared.setRemote(true)
         OutputCorrection.shared.setRemote(true)
         // 先に立てる。入れ替えの persist() が端末へ書かないように。
         isRemote = true
@@ -619,7 +620,8 @@ final class RemoteMirror: ObservableObject {
         // （降りてきた時点で pipeline.last が埋まり hasSaved が真なので、shouldPersist では止まらない）。
         // 手元の鎖が既定でなければ（isDefaultChain が偽）、降りてきた鎖が無ければ（loadLast が空）何もしない。
         EffeTuneDSP.shared.adoptSeededChain()
-        // いまの出力先の補正を戻す。isRemote を下ろした後なので、入れ直しの persist() は PC へ送らない。
+        // いまの出力先の層を戻す。isRemote を下ろした後なので、入れ直しの persist() は PC へ送らない。
+        OutputSurround.shared.setRemote(false)
         OutputCorrection.shared.setRemote(false)
         // 戻した鎖は、退避から入れ直したときは補間しない値のまま鳴っている（isRemote が下りる前だった）。
         // 音量に追従する段へ、いまの音量の値を渡す。

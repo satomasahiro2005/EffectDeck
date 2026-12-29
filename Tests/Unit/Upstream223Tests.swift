@@ -38,12 +38,12 @@ final class Upstream223Tests: XCTestCase {
 
     /// mode_swap.js:4-8。Just Intonation と同じく mono と stereo-pair だけ。
     func testModeSwapRunsOnlyOnStereoPairs() {
-        let type = ETChainEditing.modeSwapType
+        let type = ETStageRun.modeSwap
         for spec: Int8 in [-1, 16, 17, 23] {
-            XCTAssertFalse(ETChainEditing.isChannelBypassed(type: type, channelSpec: spec), "\(spec)")
+            XCTAssertFalse(ETStageRun.isUnsupported(type: type, channelSpec: spec), "\(spec)")
         }
         for spec: Int8 in [-2, 0, 1, 5] {
-            XCTAssertTrue(ETChainEditing.isChannelBypassed(type: type, channelSpec: spec), "\(spec)")
+            XCTAssertTrue(ETStageRun.isUnsupported(type: type, channelSpec: spec), "\(spec)")
         }
     }
 

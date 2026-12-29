@@ -12,7 +12,7 @@
 //  設計し直して送る。Latency はカーネルの値なので、変わったらここから同じ sync を呼ぶ。
 //
 //  **上流は stereo-pair しか受けない**（speaker_virtualizer.js の executionCapabilities）。
-//  All と単独の Ch は段ごと外す（ETChainEditing.isChannelBypassed）。図は無い。
+//  All と単独の Ch は段ごと外す（ETStageRun.isUnsupported）。図は無い。
 
 import SwiftUI
 
@@ -34,7 +34,7 @@ struct SpeakerVirtualizerView: View {
         let config = self.config
         let data = SpeakerVirtualizerDesign.HRIRData.bundled
         VStack(alignment: .leading, spacing: 12) {
-            if EffeTuneDSP.isChannelBypassed(node) {
+            if EffeTuneDSP.isUnsupported(node) {
                 Text("Bypassed")
                     .etFont(size: 12, weight: .semibold)
                     .foregroundStyle(.secondary)

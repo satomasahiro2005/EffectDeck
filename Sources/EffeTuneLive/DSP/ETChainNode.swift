@@ -12,6 +12,9 @@ struct ETChainNode: Identifiable {
     /// 段の身元。**作り直しても変えない**のは取り消し（ETUndo）だけで、消した段を戻すときに
     /// 前の id を付け直す。開閉（expanded）と画面の行がその id で引くため。
     var id = UUID()
+    /// 居る層。**並びに入れる前に決める。**何本の出力が見えるかが層で違うので、作っている途中でも
+    /// 答えが変わらないように、並びから探さず段が持つ。
+    var layer = ETChainLayer.main
     let spec: ETEffect
     var values: [Float]
     var enabled: Bool = true
@@ -62,8 +65,8 @@ struct ETChainNode: Identifiable {
     var outputBus: UInt8 = 0
     var channelSpec: Int8 = -1      // Stereo。EffeTune の既定に合わせてある
     var sectionGate: UInt8 = 1
-    /// いまの出力に無いチャンネルを使うので、掛かっていない。sectionGate と同じく、publish のたびに引き直す。
-    var lacksChannels = false
+    /// いまの出力でどう回っているか。sectionGate と同じく、エンジンへ渡すたびに引き直す。**カードはこれを見る。**
+    var run = ETStageRun()
 
     /// 上の Section で止められている。
     /// これは鎖の並びから publish のたびに引き直す値で、

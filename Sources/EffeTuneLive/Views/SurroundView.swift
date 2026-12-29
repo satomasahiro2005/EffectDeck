@@ -5,8 +5,8 @@
 //  使うもの。前は同梱の 4 つだけの決め打ちで、プリセットの一覧にも無く、自分で作ったものは
 //  選べなかった。ステレオのものは選んでも広がらないので並べない。
 //
-//  選ぶのは 1 つだけで、出力先ごとには分けない。出力補正とも別の行にする。前は 1 つの行に両方を
-//  入れて、押すたびに階層を潜る形になっていた。
+//  選ぶのは 1 つだけで、AirPods と、本物の多チャンネル出力とで別に持つ（OutputSurround）。出力補正とも
+//  別の行にする。前は 1 つの行に両方を入れて、押すたびに階層を潜る形になっていた。
 
 import QuartzCore
 import SwiftUI
@@ -14,14 +14,14 @@ import SwiftUI
 /// **選んでも閉じない。**鳴らしたまま順に押して聴き比べる。
 struct SurroundView: View {
     @Environment(\.dismiss) private var dismiss
-    @ObservedObject private var oc = OutputCorrection.shared
+    @ObservedObject private var surround = OutputSurround.shared
     @ObservedObject private var store = PresetStore.shared
     /// AudioIO は丸ごと観測しない（3.3Hz で publish する）。要る値だけ写す。
     @State private var plan = AudioIO.shared.plan
     @State private var state = AudioIO.shared.spatialState
-    @State private var own = AudioIO.shared.chainSurround
-    /// 自分のもののうち、ここで使えるもの。中身を読んで調べるので、描くたびには作らない。
-    @State private var mine: [String] = []
+    @State private var fromChain = AudioIO.shared.fromChain
+    /// 自分のもののうち、ここで使えるものと、その並び。中身を読んで調べるので、描くたびには作らない。
+    @State private var mine: [String: ETSurroundLayout] = [:]
 
     var body: some View {
         NavigationStack {
@@ -31,18 +31,17 @@ struct SurroundView: View {
                     Section { Label(hint, systemImage: "airpods.pro").font(.footnote) }
                 }
                 Section {
-                    // 鎖が自分で 3 本目より先を使っている間は、その音が出ている。**選ぶのは止めない。**
-                    // 鎖で直して保存したものを、そのまま続けて選べるように（鎖をステレオに替えると効く）。
-                    if state != .away, let own {
-                        LabeledContent("From Chain · \(own.name)") {
+                    // 切ってあって、鎖が自分で広げている間は、その音が出ている。選べばこちらが鳴り、鎖は休む。
+                    if let fromChain {
+                        LabeledContent(fromChain) {
                             Image(systemName: "speaker.wave.2.fill").foregroundStyle(.tint)
                                 .accessibilityLabel("Playing")
                         }
                     }
-                    ETPickRow(title: "Off", isSelected: !oc.surroundOn) { oc.setSurroundOn(false) }
+                    ETPickRow(title: "Off", isSelected: !surround.isOn) { surround.setOn(false) }
                 }
                 Section("System Presets") {
-                    ForEach(ETSpatialPresets.all) { row(.system($0.name), about: $0.about) }
+                    ForEach(ETSpatialPresets.all) { row(.system($0.name), layout: .height714, about: $0.about) }
                 }
                 // **まだ無くても見出しは出す。**自分で作ったものも並ぶと分かるように。
                 if mine.isEmpty {
@@ -52,9 +51,9 @@ struct SurroundView: View {
                             .foregroundStyle(.secondary)
                     }
                 }
-                ForEach(ETOutputCorrectionForm.presetFolders(mine), id: \.name) { folder in
+                ForEach(ETOutputCorrectionForm.presetFolders(mine.keys.sorted()), id: \.name) { folder in
                     Section(folder.name.isEmpty ? "User Presets" : "User Presets · " + folder.name) {
-                        ForEach(folder.items, id: \.self) { row(.user($0)) }
+                        ForEach(folder.items, id: \.self) { row(.user($0), layout: mine[$0]) }
                     }
                 }
                 Section { SurroundLevels(plan: plan) }
@@ -65,14 +64,14 @@ struct SurroundView: View {
                 ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
             }
         }
-        // 開いている間は、コントロールセンターで空間オーディオを入れられる形で出す（AudioIO.unlocksSpatial）。
+        // 開いている間は、コントロールセンターで空間オーディオを入れられる形で出す（ETOutputSituation.unlocks）。
         .onAppear { AudioIO.shared.setSpatialScreen(open: true) }
         .onDisappear { AudioIO.shared.setSpatialScreen(open: false) }
         .onReceive(AudioIO.shared.$plan) { plan = $0 }
         .onReceive(AudioIO.shared.$spatialState) { state = $0 }
-        .onReceive(AudioIO.shared.$chainSurround) { own = $0 }
-        .onChange(of: store.names, initial: true) { _, names in
-            mine = names.filter { oc.canSurround(preset: $0) }
+        .onReceive(AudioIO.shared.$fromChain) { fromChain = $0 }
+        .onChange(of: store.revision, initial: true) {
+            mine = store.names.reduce(into: [:]) { $0[$1] = surround.layout(of: .user($1)) }
         }
     }
 
@@ -84,9 +83,13 @@ struct SurroundView: View {
         }
     }
 
-    private func row(_ pick: ETSurroundPick, about: String = "") -> some View {
-        ETPickRow(title: pick.title, about: about, isSelected: oc.surroundOn && oc.surround == pick) {
-            oc.setSurround(pick)
+    /// いまのスピーカーの本数に合わないものは、説明の代わりに要る本数を出す。選ぶのは止めない
+    /// （本数の合う機器につなげば掛かる）。
+    private func row(_ pick: ETSurroundPick, layout: ETSurroundLayout?, about: String = "") -> some View {
+        let lacking = state == .speakers && layout?.fits(plan.channels) == false ? layout?.requirement : nil
+        return ETPickRow(title: pick.title, about: lacking ?? about,
+                         isSelected: surround.isOn && surround.pick == pick) {
+            surround.select(pick)
         }
     }
 }
@@ -124,8 +127,8 @@ struct SurroundLevels: View {
         let span = elapsed > 0 && elapsed < 0.5 ? elapsed : 0.04
         meter.last = now
         ETOutputLevels.shared.read(after: now - span, upTo: now, into: &meter.peaks)
-        let layout = plan.layout ?? (plan.outputs > 2 ? nil : .height714)
-        let count = min(layout?.channels ?? plan.outputs, meter.peaks.count)
+        let layout = plan.layout ?? (plan.channels > 2 ? nil : .height714)
+        let count = min(layout?.channels ?? plan.channels, meter.peaks.count)
         return (0..<count).map { ch in
             let db = ETdB.fromAmplitude(meter.peaks[ch], floor: LevelMeterView.floorDB)
             meter.bars[ch] = max(db, meter.bars[ch] - LevelMeterView.fallRate * span, LevelMeterView.floorDB)
@@ -136,7 +139,7 @@ struct SurroundLevels: View {
     }
 }
 
-/// AirPods を初めてつないだときの案内。1 回だけ出す（OutputCorrection.surroundOffered）。
+/// AirPods を初めてつないだときの案内。1 回だけ出す（OutputSurround.isOffered）。
 struct SurroundBanner: View {
     let symbol: String
     let turnOn: () -> Void

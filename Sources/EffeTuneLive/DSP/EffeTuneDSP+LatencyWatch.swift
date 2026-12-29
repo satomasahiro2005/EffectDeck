@@ -21,7 +21,7 @@ extension EffeTuneDSP {
         let changed = latencyWatch.tick(now: now, rendering: rendering, processing: { [self] id in
             guard let at = slot(of: id), let node = node(at: at) else { return false }
             return ETLatencyWatch.isProcessed(masterBypass: masterBypass, enabled: node.enabled,
-                                              channelBypassed: Self.isChannelBypassed(node),
+                                              channelBypassed: node.run.state != .runs,
                                               sectionGate: node.sectionGate)
         }, latency: { [self] id in
             guard let at = slot(of: id), let node = node(at: at), node.instance != 0, engine != 0 else {

@@ -41,12 +41,12 @@ final class Upstream221Tests: XCTestCase {
     /// 上流は mono と stereo-pair しか受けない（just_intonation.js:15-19）。
     /// 既定（-1）と対（16 以降）だけ回し、All と単独の Ch は段ごと外す。
     func testJustIntonationRunsOnlyOnStereoPairs() {
-        let type = ETChainEditing.justIntonationType
+        let type = ETStageRun.justIntonation
         for spec: Int8 in [-1, 16, 17, 23] {
-            XCTAssertFalse(ETChainEditing.isChannelBypassed(type: type, channelSpec: spec), "\(spec)")
+            XCTAssertFalse(ETStageRun.isUnsupported(type: type, channelSpec: spec), "\(spec)")
         }
         for spec: Int8 in [-2, 0, 1, 5] {
-            XCTAssertTrue(ETChainEditing.isChannelBypassed(type: type, channelSpec: spec), "\(spec)")
+            XCTAssertTrue(ETStageRun.isUnsupported(type: type, channelSpec: spec), "\(spec)")
         }
     }
 }

@@ -65,8 +65,10 @@ final class ETCorrectionAssets: ObservableObject {
               node.instance != 0, !RemoteMirror.shared.isRemote else { return }
         let dsp = EffeTuneDSP.shared
         let lt = node.spec.params.first(where: { $0.key == "lt" }).map { node.values[$0.offset] } ?? 0
+        let run = EffeTuneDSP.run(of: node)
+        let outputChannels = EffeTuneDSP.visibleChannels(of: node)
         let designKey = node.design.sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value)" }.joined(separator: "|")
-        let signature = "\(dsp.prepareGeneration):\(node.instance):\(node.tapId):\(dsp.sampleRate):\(dsp.maxChannels):\(node.channelSpec):\(lt):\(designKey)"
+        let signature = "\(dsp.prepareGeneration):\(node.instance):\(node.tapId):\(dsp.sampleRate):\(outputChannels):\(run.channelSpec):\(lt):\(designKey)"
         guard signatures[node.id] != signature else { return }
         signatures[node.id] = signature
         tasks[node.id]?.cancel()
@@ -77,8 +79,7 @@ final class ETCorrectionAssets: ObservableObject {
         status[node.id] = "Preparing correction…"
         let sampleRate = Int(dsp.sampleRate.rounded())
         let generation = dsp.prepareGeneration
-        let width = max(1, EffeTuneDSP.routedChannels(of: node))
-        let outputChannels = UInt32(dsp.engineChannels(for: node))
+        let width = max(1, run.width)
         tasks[node.id] = Task { @MainActor [weak self] in
             try? await Task.sleep(nanoseconds: 150_000_000)
             guard !Task.isCancelled, let self, self.signatures[node.id] == signature,
@@ -113,8 +114,8 @@ final class ETCorrectionAssets: ObservableObject {
                         return
                     }
                     let payload = try ETSpeakerCorrection.payload(measurement, settings: .init(node.design),
-                                                                  outputChannels: Int(outputChannels))
-                    let info = AssetUpload.BeginInfo(headBlock: 0, processingChannels: outputChannels,
+                                                                  outputChannels: outputChannels)
+                    let info = AssetUpload.BeginInfo(headBlock: 0, processingChannels: UInt32(outputChannels),
                                                     footprintBytes: UInt32(payload.count))
                     try AssetUpload.send(engine: dsp.engine, instance: node.instance, payload: payload, info: info)
                     self.status[node.id] = sampleRate < 44100

@@ -659,8 +659,12 @@ struct EffectCardView: View {
     /// そうしないと、どのエフェクトなのかを言う行が頭から消える。
     private func summary(_ node: EffeTuneDSP.Node) -> String {
         // 入れてあるのに掛かっていない。黙って飛ばさず、わけを出す。
-        if node.enabled, node.lacksChannels {
-            return "Bypassed · this output has \(dsp.engineChannels(for: node)) channels"
+        if node.enabled {
+            switch node.run.state {
+            case .missing: return "Bypassed · this output has \(dsp.plan.channels) channels"
+            case .yielded: return "Bypassed · \(ETSpatialPresets.title) is on"
+            case .runs, .unsupported: break
+            }
         }
         // 外から来たものは、分類の隣に作者を出す。
         // AU の作者は取れていたのに、名前の接頭辞（"Vendor: Name"）として 1 行目へ
@@ -764,8 +768,8 @@ extension EffeTuneDSP.Node {
     /// DSP も `node.enabled == 0 || node.sectionGate == 0` で読み飛ばす
     /// （dsp/core/engine.cpp:919）ので、見た目の条件をそれに合わせる。
     /// Sectionのgateは常に1（applySectionGates）なので、Sectionでは自分の入切だけになる。
-    /// 出力に無いチャンネルを使う段も、掛かっていないので同じ見た目にする。
-    var isMuted: Bool { !enabled || sectionGate == 0 || lacksChannels }
+    /// 出力に無いチャンネルを使う段と、行で選んだものに譲っている段も、掛かっていないので同じ見た目にする。
+    var isMuted: Bool { !enabled || sectionGate == 0 || run.state == .missing || run.state == .yielded }
 }
 
 /// AU parameters are deliberately presented by the external node rather than

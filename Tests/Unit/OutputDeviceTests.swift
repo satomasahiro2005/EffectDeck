@@ -105,7 +105,8 @@ final class OutputDeviceTests: XCTestCase {
 
     func testAirPodsSymbol() {
         func symbol(_ name: String, _ kind: String = "bluetooth", surround: Bool = true) -> String {
-            ETOutputDevice.symbol(for: ETOutputCorrectionDevice(key: "k", name: name, kind: kind), canSurround: surround)
+            ETOutputDevice.symbol(for: ETOutputCorrectionDevice(key: "k", name: name, kind: kind),
+                                  support: ETSpatialSupport(seen: surround, name: name))
         }
         XCTAssertEqual(symbol("My AirPods Pro"), "airpods.pro")
         XCTAssertEqual(symbol("AirPods Max", surround: false), "airpods.max")
@@ -123,6 +124,7 @@ final class OutputDeviceTests: XCTestCase {
         XCTAssertTrue(ETOutputDevice.namesAirPods("My airpods"))
         XCTAssertTrue(ETOutputDevice.namesAirPods("Beats Fit Pro"))
         XCTAssertFalse(ETOutputDevice.namesAirPods("WH-1000XM5"))
+        XCTAssertFalse(ETOutputDevice.namesAirPods("Beats Pill"), "置いて使うスピーカー")
     }
 
     func testKindRawValuesRoundTrip() {
