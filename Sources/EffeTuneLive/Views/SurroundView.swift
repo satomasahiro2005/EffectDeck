@@ -93,6 +93,9 @@ struct SurroundView: View {
 
 /// 出口のチャンネルごとの音量。**レベルメーター（LevelMeterView）と同じ部品を、同じ設定で使う。**
 /// 一覧の下に置く。段の数が替わっても、選んでいる途中の行がずれない。
+///
+/// **2ch で出している間も 7.1.4 の 12 段で出す。**ここは多チャンネルを選ぶ画面なので、L と R だけだと
+/// 何のメーターか分からない。鳴っていない場所は空のまま並べる。
 struct SurroundLevels: View {
     let plan: ETOutputPlan
 
@@ -121,11 +124,12 @@ struct SurroundLevels: View {
         let span = elapsed > 0 && elapsed < 0.5 ? elapsed : 0.04
         meter.last = now
         ETOutputLevels.shared.read(after: now - span, upTo: now, into: &meter.peaks)
-        let count = min(plan.outputs, meter.peaks.count)
+        let layout = plan.layout ?? (plan.outputs > 2 ? nil : .height714)
+        let count = min(layout?.channels ?? plan.outputs, meter.peaks.count)
         return (0..<count).map { ch in
             let db = ETdB.fromAmplitude(meter.peaks[ch], floor: LevelMeterView.floorDB)
             meter.bars[ch] = max(db, meter.bars[ch] - LevelMeterView.fallRate * span, LevelMeterView.floorDB)
-            return ETMeterChannel(id: ch, label: LevelMeterView.label(ch, of: count, layout: plan.layout),
+            return ETMeterChannel(id: ch, label: LevelMeterView.label(ch, of: count, layout: layout),
                                   levelDB: meter.bars[ch], peakDB: db,
                                   clipped: meter.peaks[ch] > 1)
         }
