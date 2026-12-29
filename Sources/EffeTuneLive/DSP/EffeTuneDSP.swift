@@ -92,9 +92,9 @@ final class EffeTuneDSP: ObservableObject {
     /// ここに入っているものは載らない。
     @Published private(set) var correction: [Node] = []
 
-    /// correction の頭のうち、AirPods Surround の段の数。残りが出力補正。
+    /// correction の頭のうち、AirPods Spatial Audio の段の数。残りが出力補正。
     private(set) var spreadCount = 0
-    /// 出力補正だけ。共有に載せるのはこちら（AirPods Surround は聴く側の設定）。
+    /// 出力補正だけ。共有に載せるのはこちら（AirPods Spatial Audio は聴く側の設定）。
     var correctionOnly: [Node] { Array(correction.dropFirst(spreadCount)) }
 
     /// いまの出し方。書くのは AudioIO.start() だけで、prepare の前。
@@ -103,7 +103,7 @@ final class EffeTuneDSP: ObservableObject {
     var surround: ETSurroundLayout? { plan.chainLayout }
     /// 鎖の段から見える出力の本数。出口だけで広げている間は 2 本に見せる。
     var chainChannels: Int { plan.spreads ? 2 : Int(maxChannels) }
-    /// 鎖の後ろの段（AirPods Surround と補正）を作っている最中か。まだ並びに入っていない段の幅を決めるのに要る。
+    /// 鎖の後ろの段（AirPods Spatial Audio と補正）を作っている最中か。まだ並びに入っていない段の幅を決めるのに要る。
     private var buildingOutput = false
 
     /// その段から見える出力の本数。
@@ -1128,7 +1128,7 @@ final class EffeTuneDSP: ObservableObject {
     /// publish() を通したあとで retire() へ渡す。main には触らない。
     /// 入れた段は畳んで出す（開閉は端末に残さない）。
     ///
-    /// - Parameter spread: items の頭のうち、AirPods Surround の段の数。
+    /// - Parameter spread: items の頭のうち、AirPods Spatial Audio の段の数。
     func loadCorrection(_ items: [PipelineStore.Loaded], spread: Int = 0) {
         guard ready else { return }
         buildingOutput = true
@@ -2470,7 +2470,7 @@ final class EffeTuneDSP: ObservableObject {
         // main の後ろに補正。境の印は要らない（engine は段ごとの sectionGate しか読まない）。
         //
         // **出口だけで広げている間、鎖の段には 2 本の出力に見せる。**All のまま渡すと 12 本に掛かり、
-        // 2 本でしか働かない段が素通しになる。全体の切は、AirPods Surround を残して鎖と補正の段を切る。
+        // 2 本でしか働かない段が素通しになる。全体の切は、AirPods Spatial Audio を残して鎖と補正の段を切る。
         var main = chain, tail = correction
         if plan.spreads {
             for i in main.indices where main[i].channelSpec == -2

@@ -1,12 +1,12 @@
 日本語版は英語版の下にあります。
 The Japanese version follows below.
 
-This beta makes surround sound on AirPods easier to use and fixes several problems.
+This beta makes Spatial Audio on AirPods easier to use and fixes several problems.
 
 New
 
-- Any chain or preset now plays in 7.1.4 surround on AirPods. Turn on AirPods Surround below the effects and choose Upmix, Upmix Wide, Club Stage or Arena Stage. It stays on when you change presets.
-- You can make your own. Load one of these from Presets → System Presets → AirPods Surround, change it and save it, and it appears in AirPods Surround.
+- Any chain or preset now plays as 7.1.4 Spatial Audio on AirPods. Turn on AirPods Spatial Audio below the effects and choose Upmix, Upmix Wide, Club Stage or Arena Stage. It stays on when you change presets.
+- You can make your own. Load one of these from Presets → System Presets → AirPods Spatial Audio, change it and save it, and it appears in AirPods Spatial Audio.
 - Club Stage and Arena Stage sound like a live venue.
 - The numbers at the top of the screen show how many channels are playing. Tap them to switch what they show.
 
@@ -14,7 +14,7 @@ How to use it
 
 1. Connect your AirPods to your iPhone (AirPods 3 or later, AirPods Pro or AirPods Max).
 2. Play a song in your music app and choose EffectDeck as the output.
-3. Open EffectDeck and tap Turn On next to AirPods Surround at the top. If it is not there, tap AirPods Surround below the effects and choose Upmix.
+3. Open EffectDeck and tap Turn On next to AirPods Spatial Audio at the top. If it is not there, tap AirPods Spatial Audio below the effects and choose Upmix.
 4. Try the other choices on the same screen while the song plays.
 5. With EffectDeck still open, swipe down from the top right corner to open Control Center.
 6. Touch and hold the volume slider, then tap Spatial Audio at the bottom right.
@@ -39,12 +39,12 @@ If anything looks or sounds wrong, please use Settings → About → Report a pr
 
 日本語
 
-本ベータ版では、AirPodsのサラウンドが使いやすくなりました。不具合もいくつか直しています。
+本ベータ版では、AirPodsの空間オーディオが使いやすくなりました。不具合もいくつか直しています。
 
 【新機能】
 
-・どのエフェクトやプリセットの音も、AirPodsでは7.1.4chのサラウンドで聴けるようになりました。エフェクトの下にあるAirPods Surroundをオンにして、Upmix、Upmix Wide、Club Stage、Arena Stageから選んでください。プリセットを替えてもそのまま続きます。
-・自分でも作れます。Presets → System Presets → AirPods Surroundから読み込んで、直して保存すると、AirPods Surroundで選べるようになります。
+・どのエフェクトやプリセットの音も、AirPodsでは7.1.4chの空間オーディオで聴けるようになりました。エフェクトの下にあるAirPods Spatial Audioをオンにして、Upmix、Upmix Wide、Club Stage、Arena Stageから選んでください。プリセットを替えてもそのまま続きます。
+・自分でも作れます。Presets → System Presets → AirPods Spatial Audioから読み込んで、直して保存すると、AirPods Spatial Audioで選べるようになります。
 ・Club StageとArena Stageは、ライブ会場で聴いているように響きます。
 ・いま何チャンネルで鳴っているかを、画面の上の数字で確認できます。タップすると表示が切り替わります。
 
@@ -52,7 +52,7 @@ If anything looks or sounds wrong, please use Settings → About → Report a pr
 
 1. AirPodsをiPhoneに接続します（AirPods 3以降、AirPods Pro、AirPods Max）。
 2. 音楽アプリで曲を再生し、出力先にEffectDeckを選びます。
-3. EffectDeckを開き、上に出る「AirPods Surround」の「Turn On」をタップします。出ていないときは、エフェクトの下にある「AirPods Surround」をタップして、Upmixを選びます。
+3. EffectDeckを開き、上に出る「AirPods Spatial Audio」の「Turn On」をタップします。出ていないときは、エフェクトの下にある「AirPods Spatial Audio」をタップして、Upmixを選びます。
 4. 曲を流したまま、同じ画面でほかのプリセットも選んで聴き比べてみてください。
 5. EffectDeckを開いたまま、画面の右上から下にスワイプしてコントロールセンターを開きます。
 6. 音量のスライダーを長押しして、右下の「空間オーディオ」をタップします。

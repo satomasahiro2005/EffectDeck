@@ -272,7 +272,7 @@ final class AudioIO: ObservableObject {
         let factor = Double(Preferences.shared.processingRate.factor)
         EffeTuneDSP.shared.prepare(sampleRate: 48000 * factor, maxChannels: 2,
                                    maxFrames: UInt32(Double(Self.capacity) * factor))
-        // AirPods Surround を入れたら待たずに効かせる。プリセットの選び替えは出口の形が同じなので、
+        // AirPods Spatial Audio を入れたら待たずに効かせる。プリセットの選び替えは出口の形が同じなので、
         // 段の差し替えだけで済む（OutputCorrection.changeSurround）。
         OutputCorrection.shared.onSurroundChange = { [weak self] in
             guard let self, self.running,
@@ -308,7 +308,7 @@ final class AudioIO: ObservableObject {
     /// いまの経路と鎖なら、どう出すか。`old` はいまの形。
     ///
     /// **PC の鎖を編集している間は、いまの形のまま動かさない**（鳴っているのは PC）。
-    /// AirPods Surround が入っていれば、鎖の段を切ったときに元の並びへ留めない（広げる側がすぐ引き継ぐ）。
+    /// AirPods Spatial Audio が入っていれば、鎖の段を切ったときに元の並びへ留めない（広げる側がすぐ引き継ぐ）。
     private func wantedPlan(_ session: AVAudioSession, from old: ETOutputPlan, running: Bool) -> ETOutputPlan {
         let route = session.currentRoute, remote = RemoteMirror.shared.isRemote
         let spread = remote ? (old.spreads ? old.layout : nil)
@@ -634,7 +634,7 @@ final class AudioIO: ObservableObject {
         render = state
         self.plan = plan
 
-        // 段を作る前に渡す。鎖の段は鎖の本数で、AirPods Surround と出力補正は出口の本数で組む。
+        // 段を作る前に渡す。鎖の段は鎖の本数で、AirPods Spatial Audio と出力補正は出口の本数で組む。
         EffeTuneDSP.shared.plan = plan
         OutputCorrection.shared.willStart(spreads: plan.spreads)
         EffeTuneDSP.shared.prepare(sampleRate: sr * Double(factor), maxChannels: UInt32(channels),
@@ -1004,7 +1004,7 @@ final class AudioIO: ObservableObject {
         // 診断の行より先に読む。背景では間引くので、先に読まないと out= が古い。
         if plan.route { refreshRoute() }
 
-        // AirPods Surround の段は、使う人が置いたエフェクトの数に入れない。
+        // AirPods Spatial Audio の段は、使う人が置いたエフェクトの数に入れない。
         let nowApplied = max(0, Int(render?.applied ?? 0) - EffeTuneDSP.shared.spreadCount)
         if applied != nowApplied { applied = nowApplied }
 

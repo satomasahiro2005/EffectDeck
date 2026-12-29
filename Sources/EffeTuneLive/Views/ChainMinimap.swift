@@ -50,7 +50,7 @@ struct ChainMinimap: View {
     let viewport: ETChainViewport
     /// 右の出力補正の行の身元。nilなら出さない（PCの鎖を編集している間。右も出していない）。
     let correction: UUID?
-    /// AirPods Surround の行も出すか（右と同じ）。
+    /// AirPods Spatial Audio の行も出すか（右と同じ）。
     let showsSurround: Bool
     /// 画面の行番号で動かす。ListのonMoveと同じ数え方。
     let move: (IndexSet, Int) -> Void
@@ -296,7 +296,7 @@ private struct ETMinimapTail: View {
     }
 }
 
-/// AirPods Surround と出力補正の行。エフェクトの行と同じ形（電源と名前）。電源は右の行の電源と同じもの。
+/// AirPods Spatial Audio と出力補正の行。エフェクトの行と同じ形（電源と名前）。電源は右の行の電源と同じもの。
 /// 押すと右の出力補正の行へ飛ぶ（エフェクトの行と同じ。シートは右の行から開く）。
 /// 落としたものは鎖の末尾へ（右の出力補正の行と同じ。補正の中身には入れない）。
 private struct ETMinimapLayerRow: View {
@@ -310,7 +310,7 @@ private struct ETMinimapLayerRow: View {
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.colorSchemeContrast) private var contrast
 
-    private var title: String { layer == .surround ? "AirPods Surround" : "Output Correction" }
+    private var title: String { layer == .surround ? ETSpatialPresets.title : "Output Correction" }
     private var isOn: Bool { layer == .surround ? oc.surroundOn : oc.isOn }
 
     var body: some View {

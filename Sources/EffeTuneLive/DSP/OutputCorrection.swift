@@ -10,7 +10,7 @@
 //  （OutputCorrectionCore.swift、OutputCorrectionTests）。入切・出力先の確定・紐付けの変更・
 //  プリセットの変更・リモートの出入り・DSP の用意のどれが起きても、ここは状態を直して reconcile() を 1 回呼ぶだけ。
 //
-//  AirPods Surround（ETSurroundPick）もここが持ち、補正の前に付ける。こちらは出力先ごとではなく 1 つで、
+//  AirPods Spatial Audio（ETSurroundPick）もここが持ち、補正の前に付ける。こちらは出力先ごとではなく 1 つで、
 //  空間オーディオが効く出力でだけ掛かる。出口の形が変わるので、いつ付けるかは AudioIO が組み直すときに
 //  決める（willStart）。
 //
@@ -38,7 +38,7 @@ final class OutputCorrection: ObservableObject {
     /// プリセットの中身はここでは持たない。シートが出力先ごとに PresetStore から読む（全部の出力先の分が要るので）。
     @Published private(set) var bindings: [ETOutputCorrectionBinding] = []
 
-    /// AirPods Surround の入切と、掛けるプリセット。
+    /// AirPods Spatial Audio の入切と、掛けるプリセット。
     @Published private(set) var surroundOn: Bool
     @Published private(set) var surround: ETSurroundPick?
     /// 掛けるなら、その並び。切・未選択・3 本目より先を使わないプリセットなら nil。AudioIO が出口の形を決めるのに読む。
@@ -47,9 +47,9 @@ final class OutputCorrection: ObservableObject {
     @Published private(set) var surroundOffered: Bool
     /// つないだことのある出力先。外しても残る。
     @Published private(set) var known: [ETKnownOutput] = []
-    /// AirPods Surround が変わった。AudioIO が出口を組み直すのに使う。
+    /// AirPods Spatial Audio が変わった。AudioIO が出口を組み直すのに使う。
     var onSurroundChange: (() -> Void)?
-    /// いまの出口が AirPods Surround の形か（AudioIO が組み直すときに知らせる）。
+    /// いまの出口が AirPods Spatial Audio の形か（AudioIO が組み直すときに知らせる）。
     private var spreading = false
 
     /// PC の鎖を編集している間（RemoteMirror が知らせる）。補正は外す。
@@ -96,10 +96,10 @@ final class OutputCorrection: ObservableObject {
         reconcile(cause: on ? "on" : "off")
     }
 
-    /// AirPods Surround に掛けるプリセットを選ぶ。切ってあれば入れる。
+    /// AirPods Spatial Audio に掛けるプリセットを選ぶ。切ってあれば入れる。
     func setSurround(_ pick: ETSurroundPick) { changeSurround(to: pick, on: true) }
 
-    /// AirPods Surround の入切。まだ選んでいなければ、同梱の先頭（Upmix）で入れる。
+    /// AirPods Spatial Audio の入切。まだ選んでいなければ、同梱の先頭（Upmix）で入れる。
     func setSurroundOn(_ on: Bool) {
         changeSurround(to: surround ?? (on ? .system(ETSpatialPresets.all[0].name) : nil), on: on)
     }
@@ -117,7 +117,7 @@ final class OutputCorrection: ObservableObject {
         onSurroundChange?()
     }
 
-    /// 自分のプリセットが、AirPods Surround で使えるもの（3 本目より先を使う）か。
+    /// 自分のプリセットが、AirPods Spatial Audio で使えるもの（3 本目より先を使う）か。
     func canSurround(preset name: String) -> Bool {
         ETSurround.layout(of: items(of: .user(name))) != nil
     }
@@ -267,7 +267,7 @@ final class OutputCorrection: ObservableObject {
         record(cause: cause, steps: steps)
     }
 
-    /// AirPods Surround と、落ち着いた出力先に紐付いた、在るプリセット。どちらも無ければ nil。
+    /// AirPods Spatial Audio と、落ち着いた出力先に紐付いた、在るプリセット。どちらも無ければ nil。
     private func wantedTarget() -> ETOutputCorrectionTarget? {
         var t = ETOutputCorrectionTarget(device: "", preset: "", stamp: Data())
         if spreading, surroundLayout != nil, let pick = surround {

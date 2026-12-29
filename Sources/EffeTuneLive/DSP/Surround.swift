@@ -4,7 +4,7 @@
 //
 //  多チャンネルで出すのは次の 2 つ。
 //  - 鎖が 3 本目より先へ音を送っている。鎖ごと多チャンネルで回す。
-//  - AirPods Surround が入っている。鎖は 2 本のままで、出口の手前で広げる。
+//  - AirPods Spatial Audio が入っている。鎖は 2 本のままで、出口の手前で広げる。
 //    鎖が自分で広げているときは重ねない。
 //
 //  - AirPods など、iOS が空間オーディオで描ける出力へは、畳まずにそのまま渡す（SpatialOutput）。
@@ -74,7 +74,7 @@ enum ETSurround {
         return used(nodes).isEmpty ? nil : current
     }
 
-    /// 保存してあるプリセットの並び。3 本目より先を使わないなら nil（AirPods Surround には並べない）。
+    /// 保存してあるプリセットの並び。3 本目より先を使わないなら nil（AirPods Spatial Audio には並べない）。
     /// JSFX が何本へ出すかは、読み込むまで分からないので 2 本とみなす。
     static func layout(of items: [PipelineStore.Loaded]) -> ETSurroundLayout? {
         var nodes = items.map { item in
@@ -181,7 +181,7 @@ struct ETOutputPlan: Equatable {
     let layout: ETSurroundLayout?
     /// 畳まずに iOS へ渡し、空間オーディオで描かせる。
     let spatial: Bool
-    /// 鎖は 2 本のままで、出口の手前で広げる（AirPods Surround）。
+    /// 鎖は 2 本のままで、出口の手前で広げる（AirPods Spatial Audio）。
     let spreads: Bool
     /// エンジンを回す本数と、出口へ書く本数。
     let channels: Int
@@ -196,7 +196,7 @@ struct ETOutputPlan: Equatable {
     ///   - layout: 鎖が使う並び（ETSurround.layout）
     ///   - hardware: 出力が名乗る本数
     ///   - canSpatialize: その出力で空間オーディオが効くか（AudioIO.canSpatialize）
-    ///   - spread: AirPods Surround が入っていれば、そのプリセットの並び
+    ///   - spread: AirPods Spatial Audio が入っていれば、そのプリセットの並び
     static func make(layout: ETSurroundLayout?, hardware: Int, canSpatialize: Bool,
                      spread: ETSurroundLayout? = nil) -> ETOutputPlan {
         let plain = ETAudioSessionRules.processingChannels(forOutputChannels: hardware)

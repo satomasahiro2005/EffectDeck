@@ -1,5 +1,5 @@
 //  SurroundView.swift
-//  AirPods Surround に掛けるプリセットを選ぶ画面と、AirPods を初めてつないだときの案内。
+//  AirPods Spatial Audio に掛けるプリセットを選ぶ画面と、AirPods を初めてつないだときの案内。
 //
 //  **並ぶのはプリセット。**同梱の 4 つ（ETSpatialPresets）と、自分で保存したもののうち 3 本目より先を
 //  使うもの。前は同梱の 4 つだけの決め打ちで、プリセットの一覧にも無く、自分で作ったものは
@@ -43,7 +43,7 @@ struct SurroundView: View {
                     }
                 }
             }
-            .etNavigationTitle("AirPods Surround")
+            .etNavigationTitle(ETSpatialPresets.title)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
@@ -80,7 +80,7 @@ struct SurroundBanner: View {
                     .foregroundStyle(.tint)
                     .frame(width: stacked ? nil : 26)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("AirPods Surround")
+                    Text(ETSpatialPresets.title)
                         .etFont(size: 15, weight: .semibold)
                     Text(oc.device?.name ?? "AirPods")
                         .etFont(size: 12)

@@ -1,9 +1,9 @@
 //  SpatialPresets.swift
 //  2ch を 7.1.4 へ広げ、AirPods の空間オーディオで聴くための同梱プリセット。
 //
-//  AirPods Surround の行（SurroundView）で選ぶと、鎖の後ろ・出力補正の前に付いたままになり、
+//  AirPods Spatial Audio の行（SurroundView）で選ぶと、鎖の後ろ・出力補正の前に付いたままになり、
 //  鎖を丸ごと替えても続く。**中身は普通のプリセット**なので System Presets にも並べる。鎖に読み込んで
-//  直し、自分の名前で保存すれば、それも AirPods Surround で選べる。
+//  直し、自分の名前で保存すれば、それも AirPods Spatial Audio で選べる。
 //
 //  Spatial Mapper が帯域ごとに「はっきりした音」「響き」「残り」へ分ける。
 //  - はっきりした音と残りは前の 3 本へ。真ん中の音は C が主役になり、左右の音は左右に残る。
@@ -23,7 +23,8 @@ import Foundation
 
 enum ETSpatialPresets {
 
-    static let category = "AirPods Surround"
+    /// 行・選ぶ画面・案内・System Presets の見出しに出す名前。
+    static let title = "AirPods Spatial Audio"
 
     /// 並べる順。**名前は保存に使う**（ETSurroundPick）ので、変えると選んだ人の設定が外れる。
     static let all: [ETSystemPreset] = [upmix, upmixWide, club, arena]
@@ -119,7 +120,7 @@ enum ETSpatialPresets {
 
     private static func preset(_ name: String, _ chain: [[String: Any]]) -> ETSystemPreset {
         let data = try? JSONSerialization.data(withJSONObject: ["pipeline": chain])
-        return ETSystemPreset(category: category, name: name, effectCount: chain.count,
+        return ETSystemPreset(category: title, name: name, effectCount: chain.count,
                               json: data.flatMap { String(data: $0, encoding: .utf8) } ?? "{}")
     }
 

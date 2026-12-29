@@ -232,7 +232,7 @@ final class OutputCorrectionTests: XCTestCase {
         XCTAssertFalse(core.isOn)
     }
 
-    /// AirPods Surround は出力先ごとではなく 1 つ。切っても選んだものは残る。
+    /// AirPods Spatial Audio は出力先ごとではなく 1 つ。切っても選んだものは残る。
     func testSurroundPickRoundTrip() {
         let s = ETMemoryStorage()
         let core = ETOutputCorrectionStoreCore(storage: s)

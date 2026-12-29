@@ -154,7 +154,7 @@ final class SurroundTests: XCTestCase {
         }
     }
 
-    /// 自分のプリセットは、3 本目より先を使うものだけが AirPods Surround に並ぶ。
+    /// 自分のプリセットは、3 本目より先を使うものだけが AirPods Spatial Audio に並ぶ。
     func testSavedPresetQualifiesOnlyBeyondStereo() throws {
         func layout(_ json: String) throws -> ETSurroundLayout? {
             let form = try JSONSerialization.jsonObject(with: Data(json.utf8))
@@ -192,7 +192,7 @@ final class SurroundTests: XCTestCase {
         XCTAssertEqual(plan(.quad, 4, true), [4, 4, 0, 0])
     }
 
-    /// AirPods Surround が入っていると、鎖が 2 本のままでも 7.1.4 で出る。鎖が自分で広げているときは重ねない。
+    /// AirPods Spatial Audio が入っていると、鎖が 2 本のままでも 7.1.4 で出る。鎖が自分で広げているときは重ねない。
     func testPlanSpreadsAStereoChain() {
         func plan(_ l: ETSurroundLayout?, _ hw: Int, _ ok: Bool) -> ETOutputPlan {
             ETOutputPlan.make(layout: l, hardware: hw, canSpatialize: ok, spread: .height714)
@@ -336,7 +336,7 @@ final class SurroundTests: XCTestCase {
         XCTAssertEqual(spread?.voice, "Effects run on 2 channels, playing 7.1.4 in Spatial Audio")
     }
 
-    /// AirPods Surround の行。選んだ名前を出し、掛かっている間だけ明るくする。
+    /// AirPods Spatial Audio の行。選んだ名前を出し、掛かっている間だけ明るくする。
     func testSurroundRowText() {
         func row(_ pick: ETSurroundPick?, _ layout: ETSurroundLayout? = nil, _ ok: Bool = true,
                  spread: ETSurroundLayout? = nil) -> ETSurroundRowText {

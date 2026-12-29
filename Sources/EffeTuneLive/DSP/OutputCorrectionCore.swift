@@ -57,11 +57,11 @@ struct ETOutputCorrectionDevice: Equatable {
 /// つないだことのある出力先。外れている間も一覧に並べる。
 struct ETKnownOutput: Equatable {
     let device: ETOutputCorrectionDevice
-    /// 空間オーディオで鳴らせた出力先か（AirPods）。AirPods Surround の行を出すかに使う。
+    /// 空間オーディオで鳴らせた出力先か（AirPods）。AirPods Spatial Audio の行を出すかに使う。
     let canSurround: Bool
 }
 
-/// AirPods Surround に掛けるプリセット。同梱のもの（ETSpatialPresets の名前）か、
+/// AirPods Spatial Audio に掛けるプリセット。同梱のもの（ETSpatialPresets の名前）か、
 /// 自分のもの（保存してある名前。`フォルダ/名前`）。
 enum ETSurroundPick: Hashable {
     case system(String)
@@ -148,7 +148,7 @@ final class ETOutputCorrectionStoreCore {
         storage.set(["key": d.key, "name": d.name, "kind": d.kind], forKey: Self.deviceKey)
     }
 
-    // MARK: AirPods Surround
+    // MARK: AirPods Spatial Audio
 
     /// 掛けるプリセット（ETSurroundPick の字）と入切。**出力先ごとではなく 1 つだけ。**
     static let surroundKey = "surround.preset"
@@ -286,7 +286,7 @@ final class ETOutputCorrectionStoreCore {
 
 // MARK: - 段取り
 
-/// 入れたい・入っている、鎖の後ろの段。AirPods Surround と、出力先の補正（鍵・プリセットの名前・中身の印）。
+/// 入れたい・入っている、鎖の後ろの段。AirPods Spatial Audio と、出力先の補正（鍵・プリセットの名前・中身の印）。
 /// 補正が無ければ device・preset・stamp は空（広げるだけなら、出力先が落ち着いても読み直さない）。
 struct ETOutputCorrectionTarget: Equatable {
     var device: String
@@ -295,7 +295,7 @@ struct ETOutputCorrectionTarget: Equatable {
     /// 全部のチャンネルに掛ける形で入れるか（鎖を多チャンネルで回している間）。
     /// 変われば読み直す。
     var wide = false
-    /// AirPods Surround のプリセット（ETSurroundPick の字）と、中身の印。空は広げない。
+    /// AirPods Spatial Audio のプリセット（ETSurroundPick の字）と、中身の印。空は広げない。
     var spread = ""
     var spreadStamp = Data()
 
@@ -343,7 +343,7 @@ enum ETOutputCorrectionPolicy {
     /// リモートの出入り・準備完了のどれが起きても、この1つで決める。**
     ///
     /// - エンジンが立っていないときは何もしない（段に触らない）。
-    /// - 欲しいものは「入っていて、リモートでない」ときだけ wanted。補正の入切は AirPods Surround には効かない。
+    /// - 欲しいものは「入っていて、リモートでない」ときだけ wanted。補正の入切は AirPods Spatial Audio には効かない。
     /// - 同じ出力先で中身の印が同じなら、名前の付け替えなので読み直さない（音が途切れない）。
     /// - 出力先が替われば、同じプリセットでも読み直す。
     static func steps(_ s: ETOutputCorrectionState) -> [ETOutputCorrectionStep] {

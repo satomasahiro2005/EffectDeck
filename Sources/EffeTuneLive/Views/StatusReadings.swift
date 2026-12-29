@@ -321,7 +321,7 @@ struct ETChannelReading: Equatable {
 
 // MARK: - 鎖の下の行
 
-/// AirPods Surround の行の小さい字と絵。
+/// AirPods Spatial Audio の行の小さい字と絵。
 struct ETSurroundRowText: Equatable {
     var detail = "None"
     /// いま掛かっているか。切・AirPods が無い・鎖が自分で広げているときは false。

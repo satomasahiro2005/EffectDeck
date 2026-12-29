@@ -69,7 +69,7 @@ struct PipelineView: View {
         /// Presets のシートを開かせると、行を押しただけで鎖ごと読み込まれてしまうので分けた。
         /// 紐付けがまだ無いときの入口は Presets の Output Correction の行（同じ中身を押して進む形で出す）。
         case outputCorrection
-        /// AirPods Surround のプリセットを選ぶシート（鎖の下の行から。SurroundView.swift）。
+        /// AirPods Spatial Audio のプリセットを選ぶシート（鎖の下の行から。SurroundView.swift）。
         case surround
         var id: String { rawValue }
     }
@@ -135,7 +135,7 @@ struct PipelineView: View {
     /// **OutputCorrection を丸ごと観測しない。**この画面は大きいので、行の字に要る値だけを写す
     /// （io と同じやり方）。入切は行が自分で観測する。
     @State private var correctionDetail = "None"
-    /// AirPods Surround の行。AirPods をつないだことが無ければ nil で、行ごと出さない。
+    /// AirPods Spatial Audio の行。AirPods をつないだことが無ければ nil で、行ごと出さない。
     @State private var surroundRow: ETSurroundRowText?
     /// AirPods を初めてつないだときの案内を出すか。
     @State private var offersSurround = false
@@ -2693,7 +2693,7 @@ private struct EmptyChainRow: View {
     }
 }
 
-/// 鎖の下の 1 行（AirPods Surround と出力補正）。**エフェクトのカードの頭と同じ形にする**（左に電源、名前と小さい行、右端に印）。
+/// 鎖の下の 1 行（AirPods Spatial Audio と出力補正）。**エフェクトのカードの頭と同じ形にする**（左に電源、名前と小さい行、右端に印）。
 /// 前は札の枠・iOS のスイッチ・開閉の 3 つの作法が 1 行に混ざり、大事な「どの出力先にどの補正か」が
 /// 小さな灰色の字だった。鎖の札の仲間に見えるように、電源・字の大きさ・間隔・切のときの沈み方を
 /// EffectCardView の頭（header）に揃える。
@@ -2793,14 +2793,14 @@ private struct OutputCorrectionRow: View {
     }
 }
 
-/// AirPods Surround の行。AirPods が外れている間も残し、沈めて出す（選び直しておける）。
+/// AirPods Spatial Audio の行。AirPods が外れている間も残し、沈めて出す（選び直しておける）。
 private struct SurroundRow: View {
     @ObservedObject var oc: OutputCorrection
     let text: ETSurroundRowText
     let open: () -> Void
 
     var body: some View {
-        OutputLayerRow(title: "AirPods Surround", detail: text.detail, isOn: oc.surroundOn,
+        OutputLayerRow(title: ETSpatialPresets.title, detail: text.detail, isOn: oc.surroundOn,
                        setOn: { oc.setSurroundOn($0) }, isLive: text.isLive, symbol: text.symbol, open: open)
     }
 }
