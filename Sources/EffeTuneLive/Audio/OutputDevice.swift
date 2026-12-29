@@ -49,6 +49,16 @@ struct ETOutputDevice: Equatable {
         }
     }
 
+    /// 行に出す絵。AirPods の機種を教える公開 API は無いので、名前に出ていればその形にする。
+    /// 名前を付け替えてあっても、空間オーディオで鳴らせた Bluetooth なら AirPods とみなす。
+    static func symbol(for d: ETOutputCorrectionDevice, canSurround: Bool) -> String {
+        guard let kind = Kind(rawValue: d.kind) else { return "speaker" }
+        guard kind == .bluetooth || kind == .bluetoothLE else { return kind.symbol }
+        func has(_ word: String) -> Bool { d.name.range(of: word, options: .caseInsensitive) != nil }
+        if has("AirPods") { return has("Max") ? "airpods.max" : has("Pro") ? "airpods.pro" : "airpods" }
+        return canSurround && !has("Beats") ? "airpods.pro" : kind.symbol
+    }
+
     /// 出力一覧の1回の読み。nil は「情報なし」で、決まっている出力先は動かさない。
     ///
     /// 自分の仮想デバイスが1つでも混じる読み（逃がしている最中の途中経過）と、

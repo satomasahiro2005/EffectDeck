@@ -331,7 +331,7 @@ final class SurroundTests: XCTestCase {
 
         let plain = ETOutputPlan.make(layout: nil, hardware: 2, canSpatialize: false)
         let named = ETOutputRowText(device: pods, plan: plain, style: nil, correction: nil)
-        XCTAssertEqual([named.name, named.symbol], ["AirPods Pro", "headphones"])
+        XCTAssertEqual([named.name, named.symbol], ["AirPods Pro", "airpods.pro"])
         let speaker = ETOutputCorrectionDevice(key: "speaker", name: "Speaker", kind: "speaker")
         XCTAssertEqual(ETOutputRowText(device: speaker, plan: plain, style: nil, correction: nil).symbol, "speaker.wave.2")
         XCTAssertEqual(ETOutputRowText(device: nil, plan: plain, style: nil, correction: nil), ETOutputRowText())

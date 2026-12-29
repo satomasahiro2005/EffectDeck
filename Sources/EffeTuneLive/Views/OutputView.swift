@@ -153,6 +153,7 @@ struct OutputRow: View {
 /// AirPods を初めてつないだときの案内。1 回だけ出す（OutputCorrection.surroundOffered）。
 struct SurroundBanner: View {
     let device: String
+    let symbol: String
     let turnOn: () -> Void
     let close: () -> Void
     /// 大きい文字サイズでは縦に積む（BypassBanner と同じ）。
@@ -164,7 +165,7 @@ struct SurroundBanner: View {
                              : AnyLayout(HStackLayout(spacing: 12))
         Card {
             layout {
-                Image(systemName: "headphones")
+                Image(systemName: symbol)
                     .etFont(size: 20)
                     .foregroundStyle(.tint)
                     .frame(width: stacked ? nil : 26)

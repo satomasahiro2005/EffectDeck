@@ -461,12 +461,13 @@ struct PipelineView: View {
         .onReceive(OutputCorrection.shared.$device
             .combineLatest(OutputCorrection.shared.$bindings, OutputCorrection.shared.$isOn,
                            OutputCorrection.shared.$surround)
-            .combineLatest(io.$plan)) { parts, plan in
+            .combineLatest(io.$plan, OutputCorrection.shared.$known)) { parts, plan, known in
             let (device, bindings, isOn, style) = parts
             let preset = device.flatMap { d in bindings.first(where: { $0.key == d.key })?.preset }
                 .map(ETUserPresetName.leaf)
             let next = ETOutputRowText(device: device, plan: plan, style: style?.name,
-                                       correction: isOn ? preset : nil)
+                                       correction: isOn ? preset : nil,
+                                       canSurround: known.contains { $0.canSurround && $0.device.key == device?.key })
             if output != next { output = next }
         }
         .onReceive(io.$canSurround
@@ -1066,7 +1067,7 @@ struct PipelineView: View {
 
             // 入れたらそのまま出力先の画面を開く。広げ方を聴き比べられるように。
             if offersSurround && hasPeer && !isRemote {
-                SurroundBanner(device: output.name, turnOn: {
+                SurroundBanner(device: output.name, symbol: output.symbol, turnOn: {
                     OutputCorrection.shared.setSurround(.upmix)
                     presentSheet(.outputCorrection)
                 }, close: { OutputCorrection.shared.dismissSurroundOffer() })

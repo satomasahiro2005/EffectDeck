@@ -103,6 +103,24 @@ final class OutputDeviceTests: XCTestCase {
         XCTAssertEqual(ETOutputDevice.Kind.other.symbol, "speaker")
     }
 
+    func testAirPodsSymbol() {
+        func symbol(_ name: String, _ kind: String = "bluetooth", surround: Bool = true) -> String {
+            ETOutputDevice.symbol(for: ETOutputCorrectionDevice(key: "k", name: name, kind: kind), canSurround: surround)
+        }
+        XCTAssertEqual(symbol("My AirPods Pro"), "airpods.pro")
+        XCTAssertEqual(symbol("AirPods Max", surround: false), "airpods.max")
+        XCTAssertEqual(symbol("airpods"), "airpods")
+        // 名前を付け替えてあるもの。
+        XCTAssertEqual(symbol("書斎のイヤホン"), "airpods.pro")
+        XCTAssertEqual(symbol("書斎のイヤホン", "bluetoothLE"), "airpods.pro")
+        XCTAssertEqual(symbol("WH-1000XM5", surround: false), "headphones")
+        XCTAssertEqual(symbol("Beats Studio Pro"), "headphones")
+        // Bluetooth でないものは、名前に関わらず口の種類の絵。
+        XCTAssertEqual(symbol("AirPods Max", "wired"), "headphones")
+        XCTAssertEqual(symbol("Speaker", "speaker", surround: false), "speaker.wave.2")
+        XCTAssertEqual(symbol("?", ""), "speaker")
+    }
+
     func testKindRawValuesRoundTrip() {
         // 端末に残す文字列。綴りを変えると保存済みの紐付けが読めなくなる。
         let all: [ETOutputDevice.Kind] = [.speaker, .wired, .lineOut, .bluetooth, .bluetoothLE, .hfp, .usb, .car, .hdmi, .other]

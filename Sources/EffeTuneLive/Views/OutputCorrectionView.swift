@@ -104,7 +104,7 @@ struct OutputCorrectionList: View {
         let chosen = [oc.surround(for: d.key)?.name, preset.map(ETUserPresetName.leaf)]
             .compactMap { $0 }.joined(separator: " · ")
         return HStack(spacing: 12) {
-            Image(systemName: ETOutputDevice.Kind(rawValue: d.kind)?.symbol ?? "speaker")
+            Image(systemName: ETOutputDevice.symbol(for: d, canSurround: oc.canSurround(d.key)))
                 .font(.title3)
                 .foregroundStyle(.tint)
                 .frame(width: iconWidth)

@@ -303,7 +303,8 @@ private struct ETMinimapCorrectionRow: View {
 
     var body: some View {
         HStack(spacing: 2) {
-            Image(systemName: oc.device.flatMap { ETOutputDevice.Kind(rawValue: $0.kind) }?.symbol ?? "headphones")
+            Image(systemName: oc.device.map { ETOutputDevice.symbol(for: $0, canSurround: oc.canSurround($0.key)) }
+                ?? "headphones")
                 .etFont(size: 15)
                 .foregroundStyle(.tint)
                 .frame(width: ETMetrics.hitTarget, height: ETMinimapRow.height)

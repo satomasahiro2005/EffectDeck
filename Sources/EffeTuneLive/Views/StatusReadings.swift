@@ -331,10 +331,11 @@ struct ETOutputRowText: Equatable {
 
     /// - Parameter style: 選んである広げ方の名前。掛かっているとき（plan.spreads）だけ出す。
     /// - Parameter correction: 掛かっている出力補正の名前。無ければ nil。
-    init(device: ETOutputCorrectionDevice?, plan: ETOutputPlan, style: String?, correction: String?) {
+    init(device: ETOutputCorrectionDevice?, plan: ETOutputPlan, style: String?, correction: String?,
+         canSurround: Bool = false) {
         if let device {
             if !device.name.isEmpty { name = device.name }
-            symbol = ETOutputDevice.Kind(rawValue: device.kind)?.symbol ?? "speaker"
+            symbol = ETOutputDevice.symbol(for: device, canSurround: canSurround)
         }
         let how: String
         if plan.spreads {
